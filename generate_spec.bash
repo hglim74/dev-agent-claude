@@ -1223,6 +1223,10 @@ get_step_filepath() {
         idx = index(line, ":")
         if (idx == 0) idx = index(line, "：")
         if (idx > 0) line = substr(line, idx + 1)
+        # 백틱으로 감싼 첫 경로가 있으면 그 내부만 사용 (굵게 표시 ** 등 마크다운 잔여물 배제)
+        if (match(line, /`[^`]+`/)) {
+          line = substr(line, RSTART + 1, RLENGTH - 2)
+        }
         gsub(/`/, "", line)
         gsub(/\*/, "", line)
         gsub(/^[[:space:]]+/, "", line)
@@ -1505,6 +1509,11 @@ run_document_step() {
   if [[ -z "$doc_rel" ]]; then
     doc_rel="${SPEC_DIR}/doc-step-${step_num}.md"
     echo -e "${YELLOW}[경고] Step ${step_num}에 '파일 경로' 메타가 없어 '${doc_rel}'로 대체합니다.${NC}"
+  fi
+  # 경로 검증: SPEC_DIR/ 로 시작하고 공백·'*' 등 비정상 문자가 없어야 함
+  if [[ "$doc_rel" != "${SPEC_DIR}/"* || "$doc_rel" == *"*"* || "$doc_rel" == *" "* || "$doc_rel" == *".."* ]]; then
+    echo -e "${YELLOW}[경고] Step ${step_num}의 파일 경로 '${doc_rel}'가 올바르지 않습니다('${SPEC_DIR}/'로 시작, 공백·'*'·'..' 불가). 기본 경로로 대체합니다.${NC}"
+    doc_rel="${SPEC_DIR}/doc-step-${step_num}.md"
   fi
   local doc_abs
   doc_abs=$(resolve_step_abs_path "$doc_rel")

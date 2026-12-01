@@ -19,10 +19,12 @@ Claude Code CLI(`claude -p`)를 반복 호출해 **요구사항 → `plan.md` �
 
 ## 설치와 기준 경로
 
-스크립트를 `PATH`에 두고 **작업할 프로젝트 폴더에서 실행**합니다. 기준 경로는 항상 호출한 현재 디렉터리이며, 아래 산출물이 모두 그곳에 생깁니다.
+공용 도구는 계정 홈의 `~/dev_tools/`에 한 번만 설치해 모든 프로젝트에서 함께 사용합니다. **작업할 프로젝트 폴더에서 실행**합니다. 기준 경로는 항상 호출한 현재 디렉터리이며, 아래 산출물이 모두 그곳에 생깁니다.
 
 ```bash
-install -m 755 run_plan.bash ~/.local/bin/run_plan.bash
+./install.bash            # run_plan/generate_spec/loop_task를 ~/dev_tools/에 설치하고 ~/.bashrc에 PATH 등록
+./install.bash --link     # (선택) 복사 대신 심볼릭 링크 - 이 저장소 수정이 즉시 반영
+# 설치 위치 변경: DEV_TOOLS_DIR=/다른/경로 ./install.bash
 cd ~/project/my-app
 run_plan.bash --req-file spec.md
 ```
@@ -321,7 +323,7 @@ echo "로그인 API에 rate limit 추가" > task/open/rate-limit.md
 | `--task-dir` | 작업 큐 폴더 (기본 `task`; 하위 `open`/`in-progress`/`close` 자동 생성) |
 | `--poll-interval` | `task/open` 확인 주기(초, 기본 10) — `inotifywait` 설치 시 더 빠르게 감지 |
 | `--fail-retry-delay` | 실패/중단 후 재시도 전 대기 시간(초, 기본 60) |
-| `--run-plan-bin` | `run_plan.bash` 경로 직접 지정 (기본: PATH 탐색 → 이 스크립트와 같은 폴더) |
+| `--run-plan-bin` | `run_plan.bash` 경로 직접 지정 (기본: `~/dev_tools` → PATH → 이 스크립트와 같은 폴더) |
 | `--run-plan-log-dir` | `run_plan.bash`의 `LOG_DIR` 경로 (기본 `.claude-plan-logs`) — 락 파일 위치 확인용, 커스터마이즈했다면 맞춰야 함 |
 | `--once` | 대기 중인 작업을 최대 1개(재개 포함)만 처리하고 종료 |
 | `--tmux [세션명]`, `--stop`, `--status` | tmux 백그라운드 시작 / PID 파일 기준 종료·상태 확인 |

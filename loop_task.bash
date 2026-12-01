@@ -35,6 +35,7 @@ trap '' HUP
 TASK_DIR="${TASK_DIR:-task}"
 POLL_INTERVAL="${POLL_INTERVAL:-10}"          # task/open 확인 주기(초, inotifywait 없을 때 폴링 간격)
 FAIL_RETRY_DELAY="${FAIL_RETRY_DELAY:-60}"    # run_plan.bash 실패 시 재시도 전 대기 시간(초)
+DEV_TOOLS_DIR="${DEV_TOOLS_DIR:-$HOME/dev_tools}"   # 공용 도구 설치 폴더 (모든 프로젝트에서 공유)
 RUN_PLAN_BIN="${RUN_PLAN_BIN:-}"              # run_plan.bash 실행 파일 경로 (비우면 자동 탐색)
 RUN_PLAN_LOG_DIR="${RUN_PLAN_LOG_DIR:-.claude-plan-logs}" # run_plan.bash의 LOG_DIR(기본값과 동일) - 락 파일 위치 확인용
 LOG_DIR="${LOG_DIR:-.claude-loop-task-logs}"
@@ -72,7 +73,7 @@ usage() {
       --task-dir <경로>        작업 큐 폴더 (기본값: ${TASK_DIR}; 하위에 open/in-progress/close 자동 생성)
       --poll-interval <초>     task/open 확인 주기 (기본값: ${POLL_INTERVAL}초; inotifywait 설치 시 더 빠르게 감지)
       --fail-retry-delay <초>  run_plan.bash가 실패/중단으로 끝났을 때 재시도 전 대기 시간 (기본값: ${FAIL_RETRY_DELAY}초)
-      --run-plan-bin <경로>    run_plan.bash 실행 파일 경로 (기본값: PATH에서 탐색, 없으면 이 스크립트와 같은 폴더)
+      --run-plan-bin <경로>    run_plan.bash 실행 파일 경로 (기본값: ${DEV_TOOLS_DIR} → PATH → 이 스크립트와 같은 폴더 순으로 탐색)
       --run-plan-log-dir <경로> run_plan.bash의 LOG_DIR 경로 (기본값: ${RUN_PLAN_LOG_DIR}; run_plan.bash를 환경변수
                                 LOG_DIR로 커스터마이즈했다면 반드시 같은 값으로 맞춰야 락 상태를 정확히 감지함)
       --once                   대기 중인 작업을 최대 1개(재개 포함)만 처리하고 종료 (테스트/cron용)
@@ -294,7 +295,7 @@ check_environment() {
   if resolved="$(resolve_run_plan_bin 2>/dev/null)"; then
     echo -e " - run_plan.bash   : ${GREEN}✓ 발견 (${resolved})${NC}"
   else
-    echo -e " - run_plan.bash   : ${RED}✗ 찾을 수 없음 (PATH에 설치하거나 --run-plan-bin으로 경로 지정)${NC}"
+    echo -e " - run_plan.bash   : ${RED}✗ 찾을 수 없음 (~/dev_tools에 설치(install.bash)하거나 --run-plan-bin으로 경로 지정)${NC}"
   fi
 
   if is_run_plan_locked "$RUN_PLAN_LOCK_FILE"; then
@@ -307,7 +308,7 @@ check_environment() {
   echo -e "${BLUE}======================================================================${NC}"
 }
 
-# run_plan.bash 실행 파일 경로 탐색: 1) --run-plan-bin/환경변수  2) PATH  3) 이 스크립트와 같은 폴더
+# run_plan.bash 실행 파일 경로 탐색: 1) --run-plan-bin/환경변수  2) ~/dev_tools(DEV_TOOLS_DIR)  3) PATH  4) 이 스크립트와 같은 폴더
 resolve_run_plan_bin() {
   if [[ -n "$RUN_PLAN_BIN" ]]; then
     if [[ -x "$RUN_PLAN_BIN" ]] || command -v "$RUN_PLAN_BIN" >/dev/null 2>&1; then
@@ -315,6 +316,11 @@ resolve_run_plan_bin() {
       return 0
     fi
     return 1
+  fi
+
+  if [[ -x "${DEV_TOOLS_DIR}/run_plan.bash" ]]; then
+    echo "${DEV_TOOLS_DIR}/run_plan.bash"
+    return 0
   fi
 
   if command -v run_plan.bash >/dev/null 2>&1; then
@@ -395,7 +401,7 @@ if [[ "$USE_TMUX" == "true" && -z "${TMUX:-}" && "$DRY_RUN" != "true" ]]; then
 fi
 
 if ! RUN_PLAN_BIN="$(resolve_run_plan_bin)"; then
-  echo -e "${RED}[오류] 'run_plan.bash'를 찾을 수 없습니다. PATH에 설치하거나 --run-plan-bin으로 경로를 지정해 주세요.${NC}" >&2
+  echo -e "${RED}[오류] 'run_plan.bash'를 찾을 수 없습니다. ~/dev_tools에 설치(install.bash)하거나 --run-plan-bin으로 경로를 지정해 주세요.${NC}" >&2
   exit 1
 fi
 

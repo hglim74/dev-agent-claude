@@ -89,7 +89,7 @@ NC='\033[0m'
 ORIGINAL_ARGS=("$@")
 
 # 기준 경로(Base Path): 스크립트를 호출한 현재 디렉터리(프로젝트 폴더).
-# 스크립트 자체는 PATH 어디에 있어도 되며, plan.md / decisions.md / 로그 / claude 작업 디렉터리는
+# 스크립트 자체는 공용 설치 폴더(~/dev_tools, install.bash로 설치)나 PATH 어디에 있어도 되며, plan.md / decisions.md / 로그 / claude 작업 디렉터리는
 # 모두 호출 위치 기준이다. (SCRIPT_PATH는 --tmux 재실행용 스크립트 실제 경로)
 SCRIPT_PATH="$(readlink -f "${BASH_SOURCE[0]}")"
 
