@@ -98,8 +98,8 @@ flowchart TB
 | 푸시 서비스 | 브라우저 제조사의 Web Push 중계 | 알림 모듈의 요청 | 알림 → 브라우저 |
 
 - 외부에서 호스트로 들어오는 경로는 리버스 프록시 하나뿐이다. 서버는 `127.0.0.1`에만 바인딩한다.
-- DNS·포트 개방이 불가능한 네트워크에서의 터널 방식 사용 여부는 **확인 필요**(C9)이며 Step 11·15에서 확정한다.
-- iOS에서 Web Push를 받기 위한 조건(홈 화면 설치 등)은 **확인 필요**이다.
+- DNS·포트 개방이 불가능한 네트워크에서의 접속 가능 여부는 설치 환경에서 **확인 필요**(C9)하며, 터널 방식의 조건은 `spec/operations/11-security.md` 4절, 설치 절차는 `spec/operations/15-deployment-migration.md` 6절을 따른다.
+- iOS의 Web Push 조건(홈 화면 설치 등)은 `spec/design/13-ui-ux.md` 7절을 따른다.
 
 ## 5. 기술 스택
 
@@ -154,6 +154,8 @@ flowchart TB
 └── spec/
 ```
 
+운영하는 실행본은 개발 저장소와 분리해 `/home/hennylim/apps/devserver/{releases,current}`에 둔다(`spec/operations/15-deployment-migration.md`). 시험 폴더와 주입 인터페이스는 `spec/quality/17-test-roadmap.md`를 따른다.
+
 ### 6.2 컨벤션
 
 | 항목 | 규칙 |
@@ -174,6 +176,7 @@ flowchart TB
 | 서버 데이터 루트 | `/home/hennylim/.local/share/devserver/` | `dataRoot` |
 | 작업용 worktree | `<dataRoot>/worktrees/<slug>/<티켓키>/` | `worktreeRoot` |
 | 서버 설정 파일(비밀값 포함, 권한 600) | `/home/hennylim/.config/devserver/server.env` | — |
+| `claude` 토큰, 암호화 마스터 키, 서명 키(11) | `/home/hennylim/.config/devserver/`의 `claude.env`, `master.key`, `keys/` | — |
 
 `<slug>`는 `^[a-z0-9][a-z0-9-]{1,39}$` 형식이며 프로젝트 간에 중복될 수 없다. 티켓키 형식은 Step 4에서 정한다(아래의 `SHOP-12`는 예시).
 
@@ -190,9 +193,13 @@ flowchart TB
 /home/hennylim/.local/share/devserver/
 ├── db/devserver.sqlite
 ├── worktrees/shop-app/SHOP-12/       # 티켓 브랜치 checkout
-├── logs/server/                      # 서버 로그
+├── logs/server/                      # server-·access-·client-YYYYMMDD.jsonl
 ├── logs/runs/<run-id>/               # 프롬프트, 원본 출력, 검증 출력
 ├── attachments/<project-slug>/
+├── artifacts/<slug>/<티켓키>/<attempt_no>/   # 릴리즈 산출물 보관(10)
+├── cache/<slug>/                     # 샌드박스의 Gradle·pub·npm 캐시(11)
+├── claude-config/<slug>/             # claude 세션 기록(11)
+├── trash/                            # 30일 휴지통(03)
 └── backups/
 ```
 
@@ -210,9 +217,11 @@ flowchart TB
 ```text
 systemd: devserver.service
 └─ node (웹/API + 큐 + 워커)
-   ├─ claude  (작업마다 별도 프로세스 그룹) ─ 하위 도구 프로세스
-   └─ 빌드·검증 명령 (작업마다 별도 프로세스 그룹)
+   ├─ bwrap ─ claude  (작업마다 별도 프로세스 그룹) ─ 하위 도구 프로세스
+   └─ bwrap ─ 빌드·검증 명령 (작업마다 별도 프로세스 그룹)
 ```
+
+`bwrap` 샌드박스의 접근 범위는 `spec/operations/11-security.md` 5절을 따른다.
 
 **작업(`job`)** 은 큐에 들어가는 실행 단위다. 작업 1개는 `run`(`spec/01-overview.md` 5절)을 1회 이상 만든다. 워커는 프로세스를 띄울 때 PID, 프로세스 그룹 ID, 프로세스 시작 시각, 세션 ID를 DB에 기록한다. 세션 ID는 서버가 미리 만들어 `--session-id`로 전달하므로 spawn 전에 기록한다.
 
@@ -224,16 +233,16 @@ systemd: devserver.service
 | 프로젝트당 동시 작업 | 1 | 고정 | C5. worktree가 달라도 같은 프로젝트는 1개 |
 | 전체 동시 빌드(`maxConcurrentBuilds`) | 1 | 1~4, 전역 설정 | Flutter·Gradle의 메모리 사용 제한 |
 
-- 대기 작업은 프로젝트 안에서는 등록 순(FIFO), 프로젝트 사이에서는 가장 오래 대기한 작업부터 배정한다. 우선순위 규칙은 Step 8에서 확장할 수 있다.
+- 대기 작업은 중단 복구 작업, 티켓 우선순위, 대기 시각(FIFO) 순으로 배정한다(`spec/design/08-agent-engine.md` 3.3절).
 - 사용량 한도에 도달하면 모든 프로젝트의 `claude` 작업 배정을 해제 예정 시각까지 멈춘다. 빌드 작업은 계속 배정한다.
 - 답변·승인·한도 해제를 기다리는 작업은 프로세스를 종료한 상태로 DB에 남고 슬롯을 반납한다(AP-5). 같은 프로젝트의 다른 티켓은 자기 worktree에서 실행할 수 있다.
-- 같은 폴더에서 수동 실행 중인 스크립트(`.claude-plan-logs/run_plan.lock`, `.claude-spec-logs/generate_spec.lock`)가 락을 잡고 있으면 그 프로젝트의 작업을 배정하지 않는다(INH-29, 처리 상세는 Step 8).
+- 같은 폴더에서 수동 실행 중인 스크립트(`.claude-plan-logs/run_plan.lock`, `.claude-spec-logs/generate_spec.lock`, `.claude-loop-task-logs/loop_task.lock`)가 락을 잡고 있으면 그 프로젝트의 작업을 배정하지 않는다(INH-29, 처리 상세는 Step 8).
 
 ### 8.3 서버 종료·재시작 시 실행 중 작업
 
 **결정: AI·빌드 프로세스는 서버와 수명을 같이한다.** 서버가 멈추면 실행 중 프로세스도 종료하고, 재시작 후 서버가 이어서 실행한다. 분리 실행(서버가 죽어도 계속 실행)은 하지 않는다. 출력 파이프를 잃은 프로세스를 다시 연결할 수 없고 중복 실행 위험(KPI-5)이 생기기 때문이다.
 
-systemd 설정은 `KillMode=control-group`, `Restart=always`, `RestartSec=5`, `TimeoutStopSec=30`이다.
+systemd 설정은 `KillMode=control-group`, `Restart=always`, `RestartSec=5`, `TimeoutStopSec=30`, `Type=notify`, `NotifyAccess=all`, `WatchdogSec=60`이다.
 
 | 상황 | 실행 중 작업의 처리 |
 |---|---|
@@ -257,7 +266,7 @@ systemd 설정은 `KillMode=control-group`, `Restart=always`, `RestartSec=5`, `T
 
 ### 9.1 우선순위
 
-뒤의 계층이 앞의 값을 덮어쓴다. "전역 → 프로젝트 → 티켓"이 C8의 "서버 기본값 + 프로젝트별 재정의"를 이루며, 티켓 계층은 표에서 허용한 키만 덮어쓴다.
+뒤의 계층이 앞의 값을 덮어쓴다. "전역 → 프로젝트 → 티켓"이 C8의 "서버 기본값 + 프로젝트별 재정의"를 이루며, 티켓 계층은 9.2절의 허용 키만 덮어쓴다.
 
 1. 코드에 내장된 기본값
 2. **전역**: 관리자가 웹에서 바꾼 서버 기본값(DB)
@@ -266,23 +275,10 @@ systemd 설정은 `KillMode=control-group`, `Restart=always`, `RestartSec=5`, `T
 
 - 값이 없으면(`null`) 상위 계층 값을 상속한다. 화면에는 유효 값과 출처 계층을 함께 표시한다.
 - 유효 설정은 run 시작 시 계산해 run에 스냅샷으로 저장한다. 실행 중 설정 변경은 다음 run부터 적용한다.
-- 기동 설정(`PORT`, `dataRoot`, 비밀값: 세션 키, VAPID 키, Slack 토큰, Play 서비스 계정 키 경로)은 `server.env`에서만 읽으며 위 계층에 포함하지 않는다. 비밀값은 `claude` 자식 프로세스의 환경 변수에 전달하지 않는다. 파일 접근 차단은 Step 11에서 정한다.
+- 기동 설정(포트, `dataRoot`, 공개 주소, 비밀값 등. 키 목록은 `spec/operations/15-deployment-migration.md` 4절)은 `server.env`에서만 읽으며 위 계층에 포함하지 않는다. 비밀값은 `claude` 자식 프로세스의 환경 변수에 전달하지 않는다. 파일 접근 차단은 `spec/operations/11-security.md` 5절을 따른다.
 
-### 9.2 주요 설정 키
+### 9.2 설정 키
 
-| 키 | 코드 기본값 | 전역 | 프로젝트 | 티켓 |
-|---|---|---|---|---|
-| `model`, `planModel`, `fallbackModel` | 미지정(CLI 기본) | O | O | O |
-| `maxBudgetUsd`(호출당) | 없음 | O | O | O |
-| `onConflict` | `ask` | O | O | O |
-| `permissionStrategy` | `bypass`(Step 11에서 확정) | O | O | X |
-| `maxTurns`(계획 / 단계 / spec) | 60 / 25 / 30 | O | O | O |
-| `maxRetries` | 2 | O | O | O |
-| `maxSteps`(구현 / spec) | 30 / 20 | O | O | X |
-| `maxLimitWaits` | 24 | O | O | X |
-| `verifyCommand` | 없음 | X | O | X |
-| `worktreeCopyFiles` | `[]` | X | O | X |
-| `maxConcurrentRuns`, `maxConcurrentBuilds` | 2, 1 | O | X | X |
-| `projectsRoot`, `allowedRoots`, `worktreeRoot` | 7절 | O | X | X |
+설정 키의 타입·기본값·허용 계층·적용 시점은 `spec/requirements/03-projects.md` 7절이 단일 출처이며, 저장 구조는 `spec/design/07-data-model.md`에서 정의한다. 티켓에서 재정의할 수 있는 키는 그 표의 계층에 `T`가 있는 키다.
 
-예: 전역 `maxTurns.step=25`, 프로젝트 `shop-app`이 40, 티켓 `SHOP-12`가 미지정이면 `SHOP-12`의 유효 값은 40(출처: 프로젝트)이다. 전체 설정 항목 목록과 편집 화면은 Step 3, 저장 구조는 Step 7에서 정의한다.
+예: 전역 `maxTurns.step=25`, 프로젝트 `shop-app`이 40, 티켓 `SHOP-12`가 미지정이면 `SHOP-12`의 유효 값은 40(출처: 프로젝트)이다.

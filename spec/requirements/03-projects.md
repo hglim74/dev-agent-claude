@@ -79,7 +79,7 @@
 | 1. 기본 정보 | 표시 이름, `slug`(형식은 `spec/02-architecture.md` 7절, 이름에서 자동 제안), 설명, 스택(`flutter`·`android`·`node`·`other`), 티켓키 접두어(형식은 Step 4) | 형식·중복 검사, `<projectsRoot>/<slug>`가 없거나 빈 폴더인지 확인. 통과하면 `setup` 프로젝트와 설정 티켓 생성 | 항목별 오류 표시 후 입력 수정. 만든 것이 없으므로 롤백 없음 | 불가 |
 | 2. 표준 폴더 생성 | 없음(생성될 트리 미리보기 확인) | 5절 파일 생성 → `git init -b main` → commit `chore: 프로젝트 초기 구조` | 원인(권한, 디스크, Git 사용자 미설정 등) 표시. 이번 시도에서 만든 파일·`.git`만 삭제하고 재시도 | 불가 |
 | 3. `claude` 초기화 | 만들 제품 설명(20~4000자), 기술 제약(선택, 0~2000자), 사용 모델(선택) | 입력을 담은 한국어 프롬프트로 `claude` run 1회(자동 재시도는 `maxRetries`). `CLAUDE.md`만 commit `docs: CLAUDE.md 초기화`. `CLAUDE.md` 외의 변경은 되돌림 | `CLAUDE.md`를 템플릿 상태로 복원하고 run 로그 링크 표시. 재시도 가능. 사용량 한도면 해제 시각을 표시하고 자동 재개(INH-21) | 가능(템플릿 `CLAUDE.md` 유지) |
-| 4. GitHub 저장소 | 소유자(`gh` 로그인 계정 또는 소속 조직), 저장소 이름(기본 `slug`), 공개 범위(기본 private) | `gh repo create <owner>/<name> --private --source <폴더> --remote origin --push`(public 선택 시 `--public`) | 이름 중복: 다른 이름 입력. 인증·권한 오류: 호스트에서 `gh auth login` 안내. 생성 성공 후 push 실패: 저장소는 유지하고 재시도에서 push만 수행 | 가능(원격 미연결) |
+| 4. GitHub 저장소 | 소유자(`gh` 로그인 계정 또는 소속 조직), 저장소 이름(기본 `slug`), 공개 범위(기본 private) | `gh repo create <owner>/<name> --private --source <폴더> --remote origin`(public 선택 시 `--public`) 후 push를 따로 실행(`spec/operations/11-security.md` SEC-25) | 이름 중복: 다른 이름 입력. 인증·권한 오류: 호스트에서 `gh auth login` 안내. 생성 성공 후 push 실패: 저장소는 유지하고 재시도에서 push만 수행 | 가능(원격 미연결) |
 | 5. 기타 설정 | 7절 항목 중 검증·빌드·테스트·준비 명령, 모델, 권한 전략, 충돌 처리, 예산, 알림, 배포 대상. 명령은 7.3절의 스택별 제안값을 보여 주고 "제안 적용"을 눌러야 채워짐 | 타입·범위 검사 후 프로젝트 설정 저장. 명령은 저장만 하고 실행하지 않음(소스가 아직 없음) | 항목별 오류 표시. 저장 전 상태 유지 | 가능(모두 기본값) |
 | 6. 확인·완료 | "완료" 버튼 | 폴더 점검(FR-PRJ-14) 후 `active`로 전환, 설정 티켓 종료, 첫 개발 요구 티켓 작성 화면 링크 제공 | 점검 실패 항목과 해결 방법 표시. `setup` 유지 | 불가 |
 
@@ -138,7 +138,7 @@
 
 | 단계 | 입력 | 처리 | 실패 시 |
 |---|---|---|---|
-| 1. 폴더 선택 | `allowedRoots` 아래의 폴더(목록에서 선택 또는 절대 경로 입력) | 실제 경로(링크 해석)가 `allowedRoots` 안인지, 읽기·쓰기 가능한지, 등록된 프로젝트와 같거나 포함 관계가 아닌지, `dataRoot`·worktree가 아닌지 확인 | 사유를 표시하고 다시 선택. 만든 것 없음 |
+| 1. 폴더 선택 | `allowedRoots` 아래의 폴더(목록에서 선택 또는 절대 경로 입력) | 실제 경로(링크 해석)가 `allowedRoots` 안인지, 읽기·쓰기 가능한지, 등록된 프로젝트와 같거나 포함 관계가 아닌지, `dataRoot`·worktree가 아닌지, 실행 중인 서버의 설치 폴더를 포함하지 않는지(SEC-24) 확인 | 사유를 표시하고 다시 선택. 만든 것 없음 |
 | 2. 자동 감지 | 없음 | 6.3절 항목 감지 | 개별 항목 실패는 "감지 실패(사유)"로 표시하고 계속. 폴더를 읽을 수 없으면 1단계로 |
 | 3. 확인·부족 정보 입력 | 감지값 수정, 필수값: 표시 이름, `slug`(폴더명에서 제안), 스택, 티켓키 접두어, 기본 브랜치. 선택값: 설명, 7절 설정 | 형식·중복 검사. 통과하면 `setup` 프로젝트와 설정 티켓 생성(DB에만 기록) | 항목별 오류 표시, 입력값 유지 |
 | 4. 선택적 보완 | 아래 6.4절 항목 체크(필수 조건 외 모두 기본 해제), 추가·수정될 파일 미리보기 확인 | 선택한 항목만 실행 | 실패 항목만 재시도 또는 해제. 성공한 항목은 유지 |
@@ -162,7 +162,7 @@ import에서는 `slug`가 폴더 이름과 달라도 된다. 폴더 경로는 �
 | 구현 계획 | `plan.md` | 기존 스크립트와 같은 체크박스 패턴으로 완료·미완료 수 | 표시 안 함 |
 | 의사결정 | `decisions.md` | 존재 여부. 이후 run이 참조(INH-25) | 표준 파일 추가 제안 |
 | 작업 큐 | `task/open/`, `task/in-progress/`, `task/close/`의 `*.md` | 폴더별 파일 수 | 표시 안 함 |
-| 실행 중 스크립트 | `.claude-plan-logs/run_plan.lock`, `.claude-spec-logs/generate_spec.lock`, `.claude-loop-task-logs/loop_task.pid` | 락 보유 또는 PID 생존 | — |
+| 실행 중 스크립트 | `.claude-plan-logs/run_plan.lock`, `.claude-spec-logs/generate_spec.lock`, `.claude-loop-task-logs/loop_task.lock` | `flock` 보유 | — |
 
 - 미완료 `plan.md`·`task/` 문서는 import에서 티켓으로 바꾸지 않고 개수만 알린다. 전환 방법은 Step 15.
 - 실행 중 스크립트가 있어도 등록할 수 있다. 4단계의 쓰기 작업은 막고, 스크립트가 끝날 때까지 작업을 배정하지 않는다(INH-29).
@@ -190,7 +190,7 @@ import에서는 `slug`가 폴더 이름과 달라도 된다. 폴더 경로는 �
 | A1 | 저장 이후 시작하는 run부터(실행 중 run은 시작 시 스냅샷 유지) |
 | A2 | 이후 새로 만드는 worktree·티켓 브랜치부터 |
 | A3 | 저장 직후의 다음 알림부터 |
-| A4 | 이후 시작하는 릴리즈 티켓부터(진행 중 릴리즈는 시작 시 값 유지) |
+| A4 | 이후 시작하는 릴리즈 시도부터(진행 중 시도는 시작 시 값 유지. 시도의 정의는 10 3절) |
 | A5 | 저장 직후의 다음 작업 배정·생성 요청부터 |
 
 ### 7.2 설정 항목표
@@ -200,7 +200,7 @@ import에서는 `slug`가 폴더 이름과 달라도 된다. 폴더 경로는 �
 | `model` | 구현·문서 작업 모델 | 문자열 또는 없음(1~100자) | 없음(CLI 기본) | G P T | A1 |
 | `planModel` | 계획 수립 모델 | 문자열 또는 없음 | 없음(`model` 사용) | G P T | A1 |
 | `fallbackModel` | 대체 모델 | 문자열 또는 없음 | 없음 | G P T | A1 |
-| `permissionStrategy` | 권한 전략(INH-02) | `bypass`·`auto`·`acceptEdits`·`allowed` | `bypass`(Step 11에서 확정) | G P | A1 |
+| `permissionStrategy` | 권한 전략(INH-02) | `bypass`·`auto`·`acceptEdits`·`allowed` | `bypass`(SEC-22에서 확정) | G P | A1 |
 | `allowedTools` | `allowed` 전략의 도구 | 문자열 배열(1개 이상) | `["Bash","Read","Edit","Write"]` | G P | A1 |
 | `maxTurns.plan` / `.step` / `.spec` | 최대 턴 | 정수 1~500 | 60 / 25 / 30 | G P T | A1 |
 | `maxBudgetUsd` | 호출당 예산 | 0 초과 숫자 또는 없음 | 없음 | G P T | A1 |
@@ -217,6 +217,7 @@ import에서는 `slug`가 폴더 이름과 달라도 된다. 폴더 경로는 �
 | `commandTimeoutMinutes` | 위 4개 명령과 배포 빌드의 제한 시간 | 정수 1~240 | 30 | G P | A1 |
 | `worktreeCopyFiles` | worktree에 복사할 Git 제외 파일 | 상대 경로 배열(`..`·절대 경로 거부) | `[]` | P | A2 |
 | `git.defaultBranch` | 머지 대상 브랜치 | 존재하는 브랜치 이름 | `main`(import는 감지값) | P | A2 |
+| `git.mergeMode` | 머지 방식(09 11절) | `direct`·`pr`(`pr`은 GitHub 원격 필요) | `direct` | P | A2 |
 | `notify.webPush` | 웹 푸시 알림 | boolean | `true` | G P | A3 |
 | `notify.slack` | Slack 알림·답글 수신 | boolean(`server.env`에 Slack 값이 있어야 `true` 가능) | `false` | G P | A3 |
 | `notify.slackChannel` | Slack 채널 ID | 문자열 또는 없음 | 없음(`server.env`의 `SLACK_CHANNEL`) | G P | A3 |
@@ -231,6 +232,13 @@ import에서는 `slug`가 폴더 이름과 달라도 된다. 폴더 경로는 �
 | `projectsRoot` | 새 프로젝트 루트 | `allowedRoots` 안의 절대 경로 | `spec/02-architecture.md` 7절 | G | A5 |
 | `allowedRoots` | import·삭제 허용 루트 | 절대 경로 배열(1개 이상, `dataRoot` 미포함) | 같음 | G | A5 |
 | `worktreeRoot` | worktree 루트 | `allowedRoots` 밖의 절대 경로 | 같음 | G | A2 |
+| `logs.runRetentionDays` | run·명령 로그 보존 일수(14) | 정수 7~365 | 90 | G | A5 |
+| `logs.serverRetentionDays` | 서버 로그 보존 일수(14) | 정수 7~180 | 30 | G | A5 |
+| `logs.maxTotalGb` | 로그 총량 상한(14) | 정수 1~100 | 10 | G | A5 |
+| `backup.dir` | 백업 위치(14) | 절대 경로 | `<dataRoot>/backups/` | G | A5 |
+| `backup.externalDir` | 백업 복사 위치(14) | 절대 경로 또는 없음 | 없음 | G | A5 |
+
+`allowedRoots`는 `/`, 홈 전체, `~/.config`, `~/.ssh`, `dataRoot`를 포함하거나 그 하위일 수 없다(SEC-24).
 
 - 비밀값(Slack 토큰·Webhook URL, Google Play 서비스 계정 키, 서명 키)은 이 표의 설정이 아니다. 화면에는 "설정됨/미설정"만 표시한다(`spec/02-architecture.md` 9.1절, 관리 방법은 Step 10·11).
 - `deploy.*`의 트랙 값과 버전 갱신 방법은 Step 10에서 확정한다. Google Play의 트랙 제약은 **확인 필요**.

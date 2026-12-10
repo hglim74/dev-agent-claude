@@ -97,16 +97,31 @@ CREATE TABLE auth_sessions (                    -- 웹 로그인 세션(AI 세�
   created_at INTEGER NOT NULL,
   last_seen_at INTEGER NOT NULL,
   expires_at INTEGER NOT NULL,
-  revoked_at INTEGER
+  revoked_at INTEGER,
+  reauth_at INTEGER                             -- 마지막 재인증 시각(SEC-34)
 ) STRICT;
 CREATE INDEX ix_auth_sessions_user ON auth_sessions(user_id, expires_at);
 
-CREATE TABLE server_state (                     -- 예: dispatch_paused, last_purge_at
+CREATE TABLE server_state (                     -- 서버 전역 상태(아래 키 목록)
   key TEXT PRIMARY KEY,
   value_json TEXT NOT NULL CHECK (json_valid(value_json)),
   updated_at INTEGER NOT NULL
 ) STRICT;
+
+CREATE TABLE idempotency_keys (                 -- 12 1.6절, 24시간 보관
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  key TEXT NOT NULL,
+  method TEXT NOT NULL,
+  path TEXT NOT NULL,
+  body_hash TEXT NOT NULL,
+  status_code INTEGER,                          -- NULL = 첫 요청 처리 중
+  response_json TEXT,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (user_id, key)
+) STRICT;
 ```
+
+`server_state`에 두는 값: 배정 일시중지(`dispatch_paused`), 마지막 정리 시각(`last_purge_at`), `ai_blocked`·`max_turns_unsupported`(08), 디스크 부족 `disk_blocked`·정상 종료 표시·마지막 `bootId`·마지막 백업 결과(14), 로그인 실패 횟수·기기 쿠키 해시·사용한 TOTP 구간(11), 로그인 `challengeToken` 해시(5분, 12). `updated_at`은 같은 행의 직전 값보다 항상 크게 기록한다(12 1.5절의 `ETag`).
 
 ### 3.2 프로젝트, 설정, 비밀정보
 
@@ -234,6 +249,7 @@ CREATE TABLE tickets (
   request_changed_at INTEGER,                  -- 05 9.4절, 처리하면 NULL
   steps_since_confirm INTEGER NOT NULL DEFAULT 0,  -- maxSteps(T-C-08)
   auto_fix_count INTEGER NOT NULL DEFAULT 0,       -- T-NEW-12의 수정 하위 티켓 수
+  revert_of_sha TEXT,                          -- 되돌리기 티켓의 대상 merge commit(09)
   created_by TEXT REFERENCES users(id) ON DELETE SET NULL,  -- NULL = 서버
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
@@ -435,6 +451,8 @@ CREATE TABLE approvals (
   return_status TEXT CHECK (return_status IN ('implementing','documenting')),      -- T-NEW-14
   version_name TEXT,                           -- release만
   artifact_sha256 TEXT,                        -- release만
+  track TEXT CHECK (track IN ('internal','alpha','beta','production')),  -- 승격 승인의 대상 트랙(10)
+  user_fraction REAL,                          -- 승격 승인의 출시 비율 0~1(10)
   decided_by TEXT REFERENCES users(id) ON DELETE SET NULL,
   decided_at INTEGER,
   expired_reason TEXT,
@@ -559,7 +577,7 @@ CREATE INDEX ix_command_runs_job ON command_runs(job_id, started_at);
 
 - 답변·승인·한도·일시정지처럼 같은 작업을 이어 가는 대기는 `jobs.state='waiting'`이다. 재시도를 소진했거나 명령이 실패하면 `failed`로 끝내고, "재시도"는 새 작업을 만든다. 그래서 실패 분석 작업(`failure_analysis`)을 같은 티켓에 등록할 수 있다.
 - run 성공률(04 9절)은 `succeeded`와 `failed`만 센다.
-- 한도 대기·답변 후 이어하기를 새 run으로 만들지는 Step 8이 정한다. 어느 쪽이든 이 스키마로 저장할 수 있다(새 행 또는 같은 행의 갱신).
+- 한도 대기·답변 후 이어하기는 같은 세션을 이어받는 새 run 행을 만든다(08).
 - 보관 프로젝트의 작업은 `queued`로 둔 채 배정 질의에서 `projects.status='active'`(설정 작업은 `'setup'`)로 거른다.
 
 ### 3.7 브랜치, commit, spec 개정
@@ -573,6 +591,7 @@ CREATE TABLE ticket_branches (
   head_commit TEXT NOT NULL,                   -- 서버가 마지막으로 본 HEAD(외부 변경 감지)
   state TEXT NOT NULL CHECK (state IN ('active','merged','preserved','deleted')),
   merge_commit_sha TEXT,
+  pr_number INTEGER,                           -- git.mergeMode='pr'의 PR 번호(09)
   pushed_at INTEGER,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
@@ -668,8 +687,10 @@ CREATE TABLE releases (
   tag_name TEXT,
   tag_commit_sha TEXT,
   tag_pushed_at INTEGER,
-  artifact_path TEXT,
+  artifact_path TEXT,                          -- dataRoot 기준 보관 사본 경로(10 6절)
   artifact_sha256 TEXT,
+  user_fraction REAL,                          -- 단계적 출시 비율 0~1(10)
+  rollout_status TEXT,                         -- 원격 출시 상태(10)
   deploy_state TEXT NOT NULL DEFAULT 'not_started' CHECK (deploy_state IN
     ('not_started','uploading','uploaded','verified','skipped','unknown')),
   remote_ref TEXT,                             -- 원격 식별자(Step 10)
@@ -683,6 +704,7 @@ CREATE TABLE release_manual_steps (             -- R16.2
   ticket_id TEXT NOT NULL REFERENCES releases(ticket_id) ON DELETE CASCADE,
   instructions TEXT NOT NULL,
   verify_hint TEXT NOT NULL,
+  guide_id TEXT,                               -- 수동 단계 안내 식별자(10)
   completed_at INTEGER,
   completed_by TEXT REFERENCES users(id) ON DELETE SET NULL,
   created_at INTEGER NOT NULL
@@ -799,7 +821,7 @@ CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit_logs
 | 테이블 | `CASCADE` | `SET NULL` | `RESTRICT` |
 |---|---|---|---|
 | `users`, `server_state`, `projects`, `limit_events`, `events`, `audit_logs` | FK 없음 | — | — |
-| `auth_sessions` | `user_id` | — | — |
+| `auth_sessions`, `idempotency_keys` | `user_id` | — | — |
 | `wizard_steps`, `wizard_artifacts`, `trash_entries`, `secret_refs` | — | — | `project_id` |
 | `tickets` | `parent_id` | `created_by` | `project_id` |
 | `ticket_labels` | `ticket_id` | — | — |
@@ -844,7 +866,7 @@ CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit_logs
 | `claude`가 아닌 명령 출력 | `<dataRoot>/logs/runs/<command-run-id>/` | `command_runs.log_path` | Step 14 |
 | 서버 로그 | `<dataRoot>/logs/server/` | 저장하지 않음 | Step 14 |
 | 첨부 파일 | `<dataRoot>/attachments/<project-slug>/` | `attachments` 메타데이터 | 백업 필수 |
-| 빌드 산출물(AAB 등) | 티켓 worktree(보관 방식은 Step 10) | `releases.artifact_path`, `artifact_sha256` | Step 10 |
+| 빌드 산출물(AAB 등) | `<dataRoot>/artifacts/<slug>/<티켓키>/<attempt_no>/`(worktree 산출물의 보관 사본, 10 6절) | `releases.artifact_path`, `artifact_sha256` | 10 6절·14 7.1절 |
 | 기동 비밀값 | `/home/hennylim/.config/devserver/server.env` | `secret_refs`(이름·위치만) | 관리자가 별도 보관 |
 | 마지막으로 본 보기, 편집 임시 저장 | 브라우저 저장소 | 저장하지 않음 | — |
 
@@ -887,6 +909,7 @@ CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit_logs
 | 앱 내 알림·발송 기록 | 90일 | 읽지 않았어도 삭제. 미해결 요청은 `waitingFor`로 계속 보인다 |
 | `events` | 24시간 | 삭제. 더 오래 끊긴 클라이언트는 전체를 다시 조회 |
 | `auth_sessions` | 만료·폐기 후 7일 | 삭제 |
+| `idempotency_keys` | 24시간 | 삭제 |
 | `jobs`, `runs`, `command_runs` 행 | 프로젝트가 있는 동안 | 로그 파일의 보존 기간은 Step 14. 파일을 지워도 행은 남기고 "로그 만료" 표시 |
 | `audit_logs` | 계속 | 삭제·수정하지 않음(트리거) |
 
@@ -895,7 +918,7 @@ CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit_logs
 1. 해당 프로젝트의 `tickets` 행을 삭제한다(티켓에 속한 데이터가 `CASCADE`로 삭제된다).
 2. `notifications`, `spec_approvals`, `spec_documents`, `git_commits`(`spec_revisions` 포함), `settings`, `secret_refs`, `wizard_steps`, `wizard_artifacts`와 처리가 끝난(`purged_at`이 있는) `trash_entries`를 삭제한다.
 3. `projects` 행은 남기고 `purged_at`을 기록한다. `slug`·접두어 중복 검사(FR-PRJ-1)에 필요하기 때문이다.
-4. 트랜잭션 후 첨부 폴더와 해당 run 로그 폴더를 삭제한다. 프로젝트 폴더와 GitHub 저장소는 건드리지 않는다.
+4. 트랜잭션 후 첨부 폴더, 산출물 폴더(`artifacts/<slug>/`), 해당 run 로그 폴더를 삭제한다. 프로젝트 폴더와 GitHub 저장소는 건드리지 않는다.
 
 ## 7. 기능 대응 확인표
 

@@ -34,10 +34,12 @@
 | GP-2 | 다음 명령은 서버가 쓰지 않는다: `push --force`, `branch -D`, `worktree remove --force`, `reset --hard`, `clean`, `rebase`, `commit --amend`, `gh pr merge --admin`. |
 | GP-3 | ref를 옮기거나 지울 때는 예상 commit 해시를 함께 지정한다. 해시가 다르면 아무것도 바꾸지 않는다. |
 | GP-4 | 대화형 입력을 막는다: `GIT_TERMINAL_PROMPT=0`, `GIT_SSH_COMMAND='ssh -o BatchMode=yes'`, `GH_PROMPT_DISABLED=1`. 네트워크 명령(`fetch`, `push`, `ls-remote`, `gh`)의 제한 시간은 5분이다. |
-| GP-5 | 저장소의 Git hook은 건너뛰지 않는다(`--no-verify` 금지). hook 거부는 해당 명령의 실패다. |
+| GP-5 | 저장소의 Git hook은 건너뛰지 않는다(`--no-verify` 금지). hook 거부는 해당 명령의 실패다. 인증 명령의 hook은 SEC-25의 방식(`pre-push`를 샌드박스에서 먼저 실행)으로 지킨다. |
 | GP-6 | `<기본>`을 바꾸기 직전에 기존 스크립트의 락을 다시 확인한다(INH-29, 08 3.5절). |
 
 run 종료 후 서버는 08 7.1절 7번에 더해 ① worktree의 HEAD가 `ticket/<키>`인지 ② `<기본>`·태그 ref가 run 전과 같은지 확인한다. 다르면 run을 `failed`로 판정하고 `error` 코멘트에 전후 해시를 남긴다. 옮겨진 `<기본>`·태그는 서버가 자동으로 되돌리지 않는다.
+
+실행 위치는 `spec/operations/11-security.md`를 따른다. 로컬 `git`은 샌드박스 안에서(SEC-17), 인증을 쓰는 `git`·`gh`는 샌드박스 밖에서 SEC-25의 옵션으로 실행한다.
 
 ## 3. 이름과 메시지 규약
 
@@ -94,7 +96,7 @@ run 종료 후 서버는 08 7.1절 7번에 더해 ① worktree의 HEAD가 `ticke
 | 로컬이 앞섬 | 로컬에서 분기. 단, `push_failed` 티켓의 머지 commit이 끝에 있으면 그 첫 번째 부모에서 분기 |
 | 갈라짐 | T-C-06. 관리자가 정리한 뒤 "재시도" |
 
-3. `git worktree add -b ticket/<키> <worktreeRoot>/<slug>/<키> <분기점>`.
+3. `git worktree add --no-track -b ticket/<키> <worktreeRoot>/<slug>/<키> <분기점>`.
 4. 공용 Git 폴더의 `info/attributes`에 `decisions.md merge=union` 줄이 없으면 덧붙인다. 여러 티켓이 `decisions.md` 끝에 덧붙여도 양쪽 줄을 모두 남겨 충돌 없이 머지하기 위해서다. 추적 파일은 바꾸지 않는다.
 5. `worktreeCopyFiles`를 복사한다. `git check-ignore`에 해당하지 않는 파일은 commit될 수 있으므로 거부한다.
 6. `setupCommand`를 실행한다.
@@ -140,7 +142,7 @@ run 종료 후 서버는 08 7.1절 7번에 더해 ① worktree의 HEAD가 `ticke
 1. 5.1절 확인.
 2. `<기본>`의 현재 해시 `D`를 정한다(5.4절).
 3. `git switch --detach D`.
-4. `git merge --no-ff -F <메시지 파일> ticket/<키>` → 머지 commit `M`. fast-forward·squash·rebase는 쓰지 않는다(06 5절의 버전 규칙).
+4. `git merge --no-ff -F <메시지 파일> ticket/<키>` → 머지 commit `M`. fast-forward·squash·rebase는 쓰지 않는다(06 6.1절의 버전 규칙).
 5. `M`에서 `testCommand`, `buildCommand`를 차례로 실행한다. 빈 값은 건너뛰고 코멘트에 "시험(빌드) 명령 없음"을 표시한다. 릴리즈는 승인한 산출물을 그대로 배포하므로 이 단계를 생략한다(T-REL-03·04에서 확인).
 6. 명령이 추적 파일을 바꿨으면 diff를 명령 로그 폴더에 patch로 저장한 뒤 `git restore`로 되돌린다. 명령이 새로 만든 미추적 파일(`.gitignore` 제외)은 같은 로그 폴더로 옮긴다. MC-4로 시작 시점이 깨끗함을 확인했으므로 대상은 명령의 부산물이다. `M`의 내용은 바뀌지 않는다. PR 방식(11절 3단계)에도 같이 적용한다.
 7. `<기본>`을 `M`으로 옮긴다.
@@ -159,7 +161,7 @@ run 종료 후 서버는 08 7.1절 7번에 더해 ① worktree의 HEAD가 `ticke
 1. 충돌 파일 목록(`git diff --name-only --diff-filter=U`) 또는 실패 명령의 로그 끝 200줄을 `error` 코멘트에 남기고 5.2절의 되돌리기를 한다.
 2. T-NEW-12(T-ISS-15, T-ENH-16)에 따라 `implementing`으로 돌아가 수정용 하위 티켓 1개를 추가한다(`auto_fix_count`가 `maxRetries`를 넘으면 T-C-06). 제목 예: `머지 충돌 해결(lib/auth.dart 외 2개)`, `머지 전 시험 실패 수정`.
 3. 수정 하위 티켓의 첫 run 직전에 서버가 티켓 worktree에서 `git merge --no-ff --no-commit <기본>`을 실행한다. 충돌 표시가 남은 상태로 AI에게 넘긴다. 이어하기·재시도에서 `MERGE_HEAD`가 있으면 다시 실행하지 않는다.
-4. 성공 판정은 08 7절에 더해 미해결 경로(`git ls-files -u`)가 없고 `git diff --check`에 충돌 표시가 없어야 한다.
+4. AI는 `.git`을 쓸 수 없으므로 서버가 `git add -A`(3.2절의 제외 대상은 뺌, SEC-26)를 한 뒤 판정한다. 성공 판정은 08 7절에 더해 미해결 경로(`git ls-files -u`)가 없고 `git diff --check`에 충돌 표시가 없어야 한다.
 5. 서버가 머지 commit으로 저장한다. 이 commit은 06 7.1절의 `spec/` 분리 commit 규칙을 적용하지 않는다. 충돌 해결에서 바뀐 `spec/`은 05 9.2절의 승인 판정 대상이다.
 6. 이후 `merging`에 다시 들어가 5.1절부터 수행한다.
 
@@ -312,7 +314,7 @@ sequenceDiagram
 
 ### 10.1 저장소 생성·연결
 
-- 온보딩 생성은 03 4.2절 4단계(`gh repo create … --source <폴더> --remote origin --push`), import와 사후 연결은 FR-PRJ-6·12를 따른다. GitHub Projects 보드는 만들지 않는다.
+- 온보딩 생성은 03 4.2절 4단계(`gh repo create … --source <폴더> --remote origin` 후 별도 push, SEC-25), import와 사후 연결은 FR-PRJ-6·12를 따른다. GitHub Projects 보드는 만들지 않는다.
 - 연결 시 `git ls-remote origin`과 `gh repo view <owner>/<repo> --json defaultBranchRef,viewerPermission,mergeCommitAllowed`를 확인한다. 권한이 `WRITE`·`MAINTAIN`·`ADMIN`이 아니면 저장을 거부한다.
 - 기존 원격에 commit이 있고 로컬과 공통 이력이 없으면 연결을 거부한다.
 - `github.com`이 아닌 원격은 fetch·push만 지원하며 저장소 생성과 PR 방식은 쓸 수 없다.
@@ -331,7 +333,7 @@ sequenceDiagram
 - 추가 권한은 해당 기능을 쓸 때만 요구한다: `.github/workflows/` 변경 push는 `workflow`, 저장소 삭제는 `delete_repo`(03 3.1절).
 - 상태 점검은 `gh auth status`와 프로젝트별 `git ls-remote`다. 실패하면 해당 프로젝트에 "GitHub 인증 필요"를 표시한다.
 - 토큰이 포함된 원격 URL(`https://<토큰>@github.com/…`)은 등록을 거부하고, 명령 출력의 토큰 형태 문자열은 로그에서 가린다.
-- `claude` 프로세스도 같은 계정의 인증에 접근할 수 있다. 이 제한은 Step 11이 정의한다.
+- `claude` 프로세스도 같은 계정의 인증에 접근할 수 있다. 샌드박스가 `claude`에서 이 인증을 차단한다(`spec/operations/11-security.md` 5.2절).
 
 ## 11. 보호 브랜치 저장소: PR 방식 (FR-GIT-14)
 
@@ -368,12 +370,3 @@ Git 작업을 먼저 하고 DB에 기록하므로(SY-4), `merge` 작업을 다�
 | 그 commit이 `origin/<기본>`에 있음 | 9단계(정리)부터 |
 | 브랜치가 이미 없고 머지 commit이 `<기본>`에 있음 | DB만 `deleted`로 기록 |
 | PR 방식에서 PR이 `MERGED` | 11절의 `MERGED` 처리 |
-
-## 13. 다른 문서에 반영할 항목
-
-| 대상 | 추가 내용 |
-|---|---|
-| `spec/requirements/03-projects.md` 7절 | 설정 `git.mergeMode`(`direct`·`pr`, 기본 `direct`, 프로젝트 계층, 적용 A2) |
-| `spec/design/07-data-model.md` | `ticket_branches.pr_number INTEGER`, 되돌리기 대상 `tickets.revert_of_sha TEXT` |
-| `spec/design/08-agent-engine.md` | 이 문서 2절의 run 후 ref 확인, 5.3절·8절의 run 직전 서버 merge·revert |
-| `spec/design/12-api.md`, `spec/design/13-ui-ux.md` | "변경 되돌리기", "브랜치 삭제" 동작 |

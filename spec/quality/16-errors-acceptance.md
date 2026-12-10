@@ -255,11 +255,3 @@
 | R14.1 | ACC-WEB-3 | R16.1 | ACC-REL-1·4 |
 | R17 | ACC-LOG-1 | R16.2 | ACC-REL-3 |
 | R17.1 | ACC-LOG-1·2 | | |
-
-## 6. 다른 문서에 반영할 항목
-
-| 대상 | 추가 내용 |
-|---|---|
-| `spec/design/08-agent-engine.md` 7.4절 | 같은 작업의 환경 오류가 연속 3회면 그 작업을 `action`/`failed`로 둔다(ERR-AUTH-2) |
-| `spec/design/12-api.md` | 대기 사유 `queue.blockedBy`에 `disk_blocked` 추가(ERR-DSK-2) |
-| `spec/quality/17-test-roadmap.md` | 2절 `ERR-*`와 4절 `ACC-*`를 시험 항목으로 연결 |

@@ -28,7 +28,7 @@
 | 구분 | 경로 | 승인 상태 | 개정 이력·diff·복원 |
 |---|---|---|---|
 | spec 문서 | `spec/**/*.md` | 있음 | 있음 |
-| spec 인덱스 | `spec/README.md` | 없음(9.2절 판정에서도 제외) | 있음 |
+| spec 인덱스 | `spec/README.md` | 없음(05 9.2절 판정에서도 제외) | 있음 |
 | 가이드 | `docs/install.md`, `docs/usage.md` | 없음 | 있음 |
 | 의사결정 기록 | `decisions.md` | 없음 | 있음(읽기 전용 표시) |
 | 첨부 자료 | `spec/` 아래의 `.md`가 아닌 파일 | 없음 | 내려받기와 이력만 |
@@ -113,7 +113,7 @@
 - **확정 버전 `vN`**: 기본 브랜치 first-parent 이력에서 그 파일을 바꾼 N번째 commit(이름 변경은 추적). 티켓 머지 1회는 문서당 버전 1개가 된다.
 - **개정안 `vN+M`**: 티켓 브랜치가 갈라진 시점의 확정 버전이 `vN`이고 브랜치의 M번째 개정이면 `vN+M`. 새 문서는 `v0+1`부터다. 머지하면 다음 확정 버전 번호를 받는다.
 - 이력 목록의 열: 버전, 시각, 작업자(AI·관리자·외부), 변경 요약, 티켓키, commit 해시(7자), run 링크, 승인 상태, 추가·삭제 줄 수.
-- Step 9의 머지 방식은 `--no-ff` 머지 commit이어야 한다(fast-forward·squash·rebase 금지). 개정 commit 해시가 브랜치 삭제 후에도 남아야 하기 때문이다.
+- 머지 방식은 `--no-ff` 머지 commit이다(fast-forward·squash·rebase 금지, 09 5.2절). 개정 commit 해시가 브랜치 삭제 후에도 남아야 하기 때문이다.
 - 취소한 티켓의 개정은 보존된 브랜치에 남으며 티켓 화면에서 "미반영"으로 표시한다.
 
 ### 6.2 diff 보기 (FR-SPEC-8)
@@ -154,7 +154,7 @@ Spec-Action: write
 | `Restore-From` | `restore`만. 원본 commit 해시 |
 
 - 구현 run이 소스와 `spec/`을 함께 바꾸면 서버는 `spec/` 변경을 별도의 `docs(spec)` commit으로 나눈다.
-- AI가 run 중에 직접 만든 commit은 메시지를 다시 쓰지 않고, 서버가 run 전후의 HEAD 범위로 티켓·run에 연결해 DB에 기록한다.
+- commit은 서버가 만든다(AI는 `.git`에 쓸 수 없다, 11 5.2절). 그 밖의 경로로 run 중에 생긴 commit은 메시지를 다시 쓰지 않고, 서버가 run 전후의 HEAD 범위로 티켓·run에 연결해 DB에 기록한다.
 
 ### 7.2 양방향 조회
 

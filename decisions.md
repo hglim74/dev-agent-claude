@@ -9,3 +9,24 @@
 - "github 프로젝트 생성": GitHub 저장소 생성으로 해석한다 (GitHub Projects 보드가 아니며, 티켓 관리는 서버가 담당).
 - 사용자 범위: 초기 버전은 관리자 계정만 지원하고 다중 역할 권한은 범위에서 제외한다.
 - 언어: UI·AI 코멘트·문서는 기존 컨벤션대로 한국어로 한다.
+- (Step 1) 성공 지표 목표값(알림 60초, 360px 화면 등)은 원문에 없어 초기 인수 기준으로 정했고, 승계 매핑에서 `loop_task.bash`의 무제한 재시도는 서버에 두지 않고 재시도 상한 후 사람의 조치를 기다리는 것으로 했다.
+- (Step 2) 단일 Node 프로세스(Fastify·SQLite 큐·SSE·Caddy·systemd), AI 프로세스는 서버와 함께 종료 후 세션 재개, 전체 동시 run 2개, worktree는 프로젝트 폴더 밖 서버 데이터 루트(산출물은 머지로 프로젝트에 반영), 설정의 티켓 재정의는 일부 키만 허용, 서버 코드는 이 저장소의 `apps/`·`packages/`에 둔다.
+- (Step 3) 삭제는 기본 '등록만 삭제'(폴더·GitHub는 별도 선택, 폴더는 30일 휴지통), `slug`·폴더 경로 변경 불가, 템플릿은 소스 골격 없이 지침·문서만 생성, 온보딩·import의 run은 시스템 전용 `setup` 티켓에 기록(KPI-1, Step 4·5에 반영 필요), import는 비파괴이며 Git 저장소 구성은 필수, 감지한 기본 브랜치를 'main' 머지 대상으로 본다.
+- (Step 4) 티켓키 접두어는 설정 티켓 생성 후 변경 불가, 하위 티켓은 구현 계획만(spec 문서 계획 제외), 코멘트는 상태 대신 `waitingFor`를 바꾸고 상태 값은 Step 5가 정의, 관리자 `note`만 편집·삭제 가능, 승인은 웹 버튼만(Slack 불가), Slack 해결 스레드는 24시간 추가 수집, 첨부 20MB·10개, 미해결 요청 24시간 후 1회 재알림.
+- (Step 5) 실패·일시정지·질문은 상태가 아닌 `waitingFor`+`holdReason`으로 표현, `done`·`canceled`는 재개 불가, 칸반 드래그는 취소만, 조건부 spec 승인은 파일 추가·삭제/30줄 초과/요구사항 ID 증감/동작·데이터·보안 변경 등으로 판정, 릴리즈 태그·머지 push는 배포 승인 후이며 프로젝트당 진행 중 릴리즈 1개, 티켓 옵션 "계획 후 멈춤"·"spec 변경 시 항상 승인" 추가.
+- (Step 6) 원본은 프로젝트 Git 저장소(기본 브랜치=확정본), 웹 편집은 승인 전 단계의 티켓 브랜치에서만 하고 그 밖에는 수정 요청 티켓 생성, 버전은 `vN`/`vN+M`, 티켓 머지는 `--no-ff`(Step 9에 반영 필요), 승인 상태는 DB의 경로+blob 기록, 외부·import 문서는 "현재 내용 승인" 버튼(감사 기록), 외부 미커밋 변경은 자동 commit하지 않음.
+- (Step 7) ULID 키·UTC 밀리초·STRICT 테이블, 삭제된 프로젝트는 30일 후 물리 삭제(프로젝트 행·감사 로그는 유지, setup 취소 건은 보존), 알림 90일·SSE 이벤트 24시간 보관, 비밀정보 테이블은 위치 참조와 암호문만(방식은 Step 11), 마이그레이션은 Drizzle 전진 적용 + 적용 전 백업.
+- (Step 8) `claude` 프로세스 1회=run 1행(이어하기도 새 run), 결정 질문은 텍스트 마커 대신 `--json-schema` 구조화 출력, 배정은 우선순위→FIFO(24시간 대기 시 승격), run 120분·무출력 30분 제한, `verifyCommand`는 구현과 소스 변경 run에만, 변경 없는 구현 항목은 빈 commit, 실행 환경 오류는 재시도 소모 없이 AI 배정 중단, 스크립트 락 파일은 있을 때만 서버가 잡음, `plan.md`는 읽기 전용 호환, 토큰은 `runs.result_json.usage`에 저장.
+- (Step 9) 브랜치 `ticket/<키>`(하위 티켓은 상위 브랜치에 commit), 머지는 티켓 worktree의 detached HEAD에서 `--no-ff` 후 시험·빌드하고 기본 브랜치에 반영, 브랜치 자동 삭제는 머지·원격 반영 확인 시만(취소·미머지는 기한 없이 보존), 미push 외부 commit은 서버가 공개하지 않음, `decisions.md`는 union 머지, 설정 `git.mergeMode=direct|pr` 추가(Step 3·7 반영 필요).
+- (Step 10) Play API v3를 서버가 직접 호출(fastlane 미사용), AAB만·업로드 키만 보관(Play App Signing), 서명 값은 배포 빌드 환경 변수로만 전달, 산출물은 `<dataRoot>/artifacts`에 보관(최근 10개/90일), 스토어 등록정보 자동화는 범위 제외, 단계적 출시는 버튼으로만 조절·`done` 티켓에서 "출시 관리"·"승격", 릴리즈 설정 스냅샷은 시도 단위, `bundletool` 설치 필요.
+- (Step 11) AI·설정 명령·로컬 git은 `bwrap` 샌드박스 필수(계정 분리·Docker 미채택), 그 안에서 권한 전략 기본값 `bypass` 확정, TOTP 필수와 호스트 CLI 계정 생성·복구, `claude` 토큰은 `claude.env`로 분리, DB 비밀값만 AES-256-GCM(파일 비밀값은 권한 600), AI의 `.claude/`·`.mcp.json`·workflow 파일 변경 금지, 배포 승인 등 재인증과 서명 빌드 전 빌드 파일 확인 추가, 포트 개방이 안 되면 Cloudflare Tunnel (Step 2·3·7~10 반영 필요).
+- (Step 12) API는 `/api/v1`·epoch 밀리초·커서 페이지네이션, 동시 수정은 `If-Match`(`updatedAt`)와 대상 확인, 멱등성은 `Idempotency-Key`(`idempotency_keys` 테이블 추가), 상태 SSE와 실행 로그 SSE(바이트 위치 재개) 분리, 비율은 0~1 소수, spec 파일 저장은 multipart (Step 7·13·14 반영 필요).
+- (Step 13) 브레이크포인트 360~767/768~1199/1200px 이상, 모바일은 하단 탭·1열 칸반(드래그 없이 메뉴로 취소), 목록 기본 보기는 리스트, 푸시 권한은 버튼을 눌렀을 때만 요청, 푸시 알림에 답변·승인 버튼 없음, 오프라인은 앱 셸만 캐시, 접근성은 WCAG 2.1 AA 항목 기준, 테마는 OS 설정을 따름.
+- (Step 14) 서버 로그의 웹 조회·진단 묶음을 요구에 포함, 로그 보존 run 90일·서버 30일·합계 10GB(여유 5GB 미만이면 배정 중단), 장애 티켓은 관리자 버튼으로만 생성, DB 백업 6시간·첨부 매일·외부 백업 위치는 선택(미설정 시 경고), 로그·worktree는 백업 제외, 가용성 99%·RTO 30분/4시간 (Step 2·3·7·8·11~13·15 반영 필요).
+- (Step 15) 실행본(`~/apps/devserver/releases`·`current`)과 개발 저장소 분리, 도메인은 포트포워딩+Caddy 권장(CGNAT·포트 차단 시 Cloudflare Tunnel), 업데이트는 태그 단위 수동·롤백은 마이그레이션 시 DB 복원, 장애 시 스크립트는 `--auto-commit` 없이 실행, `devserver init`·`check`·`admin dispatch status`와 `server.env`의 `PUBLIC_ORIGIN`·`CLIENT_IP_HEADER` 추가 (Step 2·11·14·17 반영 필요).
+- (Step 16) 예외 ID `ERR-*`·수용 기준 `ACC-*` 도입, 인수는 `ACC-*` 전부+KPI-1~7 통과, 같은 작업의 실행 환경 오류가 연속 3회면 `action`/`failed`(무한 반복 방지), 대기 사유에 `disk_blocked` 추가 (Step 8·12·17 반영 필요).
+- (Step 17) 마일스톤 M0~M4(MVP=M1은 이슈 `no_change`·`no_action` 흐름까지, M2 spec·신규 개발, M3 워크플로우 확장·첫 프로젝트 전환, M4 릴리즈·인수), 미지원 티켓 유형은 생성 거부, 시험은 가짜 `claude`·`gh` 실행 파일+bare 저장소+가짜 HTTP 서버를 코드 주입으로 사용, 커버리지 핵심 분기 90%·전체 라인 75%, 인수의 Play 확인은 `internal` 트랙까지 (Step 2 반영 필요).
+- (문서 간 검사) "다른 문서에 반영할 항목"을 대상 문서에 반영: DB 열·`idempotency_keys`, 설정 키(`git.mergeMode`·`logs.*`·`backup.*`), 로그·백업 API와 화면, 샌드박스·보안 규칙, 디렉터리·systemd 설정.
+- (문서 간 검사) AI는 `.git`에 쓸 수 없으므로 commit은 서버만 만든다(06·08의 "AI가 직접 만든 commit" 표현 정정).
+- (문서 간 검사) 스크립트 실행 감지는 PID 파일이 아니라 `loop_task.lock`의 `flock`으로 통일, 계정이 없으면 로그인 포함 API가 503.
+- (최종 정리) 문서 끝의 "다른 문서에 반영할 항목" 이력 절은 삭제하고, 설정 키는 03 7.2절(티켓 재정의는 계층 T), 로그 API는 12 11.3절을 단일 출처로 하며, 칸반 드래그는 05 2.3절의 "취소"만 허용한다.

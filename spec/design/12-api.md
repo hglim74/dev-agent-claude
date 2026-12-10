@@ -29,6 +29,7 @@
 
 - 역할은 `admin` 1개다. AI와 `claude` 프로세스는 이 API를 호출하지 않는다(인증 수단을 주지 않는다).
 - 관리자 계정이 없으면 모든 `/api/v1` 요청(로그인 제외)은 `503 setup_required`이며 `details`에 생성 명령 `devserver admin create`를 담는다(SEC-1). 로그인 요청도 같은 코드로 응답한다.
+- 모든 응답에 서버가 만든 `X-Request-ID` 헤더를 붙인다. 값은 오류 본문의 `requestId`와 같다(14).
 - `Host`가 허용 값이 아니면 `421`(SEC-10). CORS 헤더는 보내지 않는다. 모든 API 응답은 `Cache-Control: no-store`(SEC-14).
 - 세션당 분당 600회를 넘으면 `429 rate_limited`와 `Retry-After`(SEC-11).
 
@@ -84,7 +85,7 @@
 ### 1.6 멱등성
 
 - `Idempotency-Key: <UUID>` 헤더가 **필수**인 요청: 엔드포인트 표의 경로 뒤에 `ⓘ`를 붙인 것(생성, `202` 작업 시작, 승인·답변, 외부 시스템 변경). 없으면 `400 validation_failed`.
-- 서버는 `(userId, key)`별로 메서드·경로·본문 해시와 응답(상태 코드, 본문)을 24시간 저장한다(`idempotency_keys`, 13절). 같은 키의 재요청은 저장한 응답을 `Idempotent-Replayed: true` 헤더와 함께 돌려주고 다시 실행하지 않는다.
+- 서버는 `(userId, key)`별로 메서드·경로·본문 해시와 응답(상태 코드, 본문)을 24시간 저장한다(`idempotency_keys`, 07 3.1절). 같은 키의 재요청은 저장한 응답을 `Idempotent-Replayed: true` 헤더와 함께 돌려주고 다시 실행하지 않는다.
 - 같은 키로 다른 본문을 보내면 `422 idempotency_mismatch`, 첫 요청이 처리 중이면 `409 idempotency_in_progress`.
 - 권한·검증 실패(4xx)는 저장하지 않는다. 클라이언트는 네트워크 오류로 재전송할 때만 같은 키를 쓴다.
 - 비밀값을 응답하는 요청(2단계 인증 등록, 복구 코드)에는 적용하지 않는다.
@@ -136,7 +137,7 @@ interface Ticket extends TicketSummary {
   dependsOn: TicketRef[]; relates: TicketRef[]; childWaiting: boolean;   // "하위 대기"
   attachments: Attachment[];                                             // 설명의 첨부
   openDecision: DecisionRequest | null; pendingApproval: Approval | null;
-  queue: { jobId: string; state: Job['state']; blockedBy: 'dependency' | 'script_lock' | 'limit' | 'slot' | 'ai_blocked' | 'dispatch_paused' | null } | null;
+  queue: { jobId: string; state: Job['state']; blockedBy: 'dependency' | 'script_lock' | 'limit' | 'slot' | 'ai_blocked' | 'dispatch_paused' | 'disk_blocked' | null } | null;
   allowedActions: TicketAction[];              // 5.3절. 화면은 이 목록의 버튼만 활성화
 }
 interface TicketRef { id: string; key: string; title: string; status: TicketStatus; }
@@ -287,7 +288,7 @@ POST /api/v1/auth/totp/verify  {"challengeToken": "q1w2...", "code": "493201"}
 
 ### 4.4 설정과 비밀정보 (FR-PRJ-5)
 
-`SettingItem = {key, value, source:'default'|'global'|'project'|'ticket', inheritedValue, overridable, applies:'A1'|…|'A5', requiresReauth}`. 키·타입·계층은 03 7.2절과 `git.mergeMode`(09 11절)다.
+`SettingItem = {key, value, source:'default'|'global'|'project'|'ticket', inheritedValue, overridable, applies:'A1'|…|'A5', requiresReauth}`. 키·타입·계층은 03 7.2절을 따른다.
 
 | 메서드·경로 | 권한 | 요청 → 응답 | 주요 오류 |
 |---|---|---|---|
@@ -302,7 +303,7 @@ POST /api/v1/auth/totp/verify  {"challengeToken": "q1w2...", "code": "493201"}
 | `DELETE /projects/{project}/secrets/{name}` | 재인증 | → `204` | `409 secret_managed_by_env` |
 | `POST /projects/{project}/deploy/check` ⓘ | 관리자 | "연결 확인" → `200 {items: [{item:'settings'\|'tools'\|'signing'\|'service_account', ok, message, guideId}]}`(10 9.4절) | `409 deploy_target_none` |
 
-`재인증*`의 대상 키: `setupCommand`, `verifyCommand`, `testCommand`, `buildCommand`, `deploy.buildCommand`, `permissionStrategy`, `allowedTools`, `allowedRoots`, `worktreeRoot`, `worktreeCopyFiles`(SEC-34). Slack 토큰 등 `server.env` 값은 웹에서 바꾸지 않는다.
+`재인증*`의 대상 키: `setupCommand`, `verifyCommand`, `testCommand`, `buildCommand`, `deploy.buildCommand`, `permissionStrategy`, `allowedTools`, `allowedRoots`, `worktreeRoot`, `worktreeCopyFiles`, `backup.dir`, `backup.externalDir`(SEC-34). Slack 토큰 등 `server.env` 값은 웹에서 바꾸지 않는다.
 
 ```json
 PATCH /api/v1/projects/shop-app/settings
@@ -640,7 +641,18 @@ Slack 답글 수신 경로는 없다(서버가 폴링, SEC-15).
 | `POST /system/check` ⓘ | 관리자 | 도구·`claude`·`gh`·샌드박스 "다시 확인" → `SystemStatus` | — |
 | `PUT /system/dispatch` | 관리자 | `{paused}` → `SystemStatus`(`server_state.dispatch_paused`) | — |
 
-`SystemStatus = {dispatchPaused, aiBlocked: {reason, since} | null, limit: {resumeAt, detectedAt} | null, running: {ai, build}, max: {ai, build}, queued, tools: [{name, ok, version, message}], checkedAt}`.
+`SystemStatus = {dispatchPaused, aiBlocked: {reason, since} | null, limit: {resumeAt, detectedAt} | null, running: {ai, build}, max: {ai, build}, queued, tools: [{name, ok, version, message}], disk: {freeBytes, blocked}, lastBackup: {at, ok, sizeBytes} | null, checkedAt}`.
+
+로그·진단·백업(`spec/operations/14-nfr-logging.md`):
+
+| 메서드·경로 | 권한 | 요청 → 응답 |
+|---|---|---|
+| `POST /client-errors` | 관리자 | `{message, stack, route, appVersion, userAgent, at, lastRequestId?}`(8KB, 세션당 분당 20건) → `204` |
+| `GET /system/logs?source=server\|access\|client&level&requestId&runId&ticketKey&from&to&limit&cursor` | 관리자 | 조건에 맞는 로그 줄을 최신순으로 반환. `from`~`to`는 최대 7일, `limit` 기본 200·최대 1000 |
+| `GET /system/logs/download?source&date` | 관리자 | 하루치 gzip 파일 |
+| `GET /tickets/{ticket}/diagnostics` | 관리자 | zip 진단 묶음(14 3.4절) |
+| `PUT /system/log-level` | 관리자 | `{level:'info'\|'debug'}` → `204` |
+| `GET /system/backups`, `POST /system/backups` ⓘ | 관리자 | 백업 목록·마지막 결과 조회 / "지금 백업" |
 
 ```json
 GET /api/v1/dashboard
@@ -687,11 +699,3 @@ GET /api/v1/dashboard
 | FR-REL-4·10 | `…/release/artifact`, 4.4 비밀정보·`deploy/check` |
 
 다음은 서버가 자동으로 수행해 호출 API가 없다: FR-SPEC-1·6, FR-ENG-2~4·6~9·13, FR-GIT-1~8·10·15, FR-REL-2·3·5·7·9·12.
-
-## 13. 다른 문서에 반영할 항목
-
-| 대상 | 추가 내용 |
-|---|---|
-| `spec/design/07-data-model.md` | `idempotency_keys(user_id TEXT, key TEXT, method TEXT, path TEXT, body_hash TEXT, status_code INTEGER, response_json TEXT, created_at INTEGER, PRIMARY KEY(user_id, key))`(24시간 보관). `updated_at`은 단조 증가로 기록. 이 API가 쓰는 09 13절(`ticket_branches.pr_number`, `tickets.revert_of_sha`)·10 13절(`releases.user_fraction`·`rollout_status`, `release_manual_steps.guide_id`, `approvals.track`·`user_fraction`)·11 11절(`auth_sessions.reauth_at`)의 열. 로그인 `challengeToken` 해시는 `server_state`(5분) |
-| `spec/design/13-ui-ux.md` | `allowedActions` 기반 버튼, `412`·`409` 때 최신 값 표시, `reset`·재연결 처리 |
-| `spec/operations/14-nfr-logging.md` | `requestId`를 서버 로그에 기록. 서버 로그의 웹 조회를 요구로 정하면 이 문서 11.1절에 엔드포인트 추가 |

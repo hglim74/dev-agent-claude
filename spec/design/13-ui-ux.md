@@ -78,7 +78,7 @@
 | S-21 알림 | `/notifications` | `GET /notifications`, `POST /notifications/{id}/read`, `/read-all` | 로딩, 빈, 읽지 않음, 오류 |
 | S-22 전역 설정 | `/settings` | `GET`·`PATCH /settings`, `GET /secrets` | S-13과 같음 |
 | S-23 계정·보안 | `/account` | `GET /session`, `PATCH /me`, `/auth/sessions`, `/auth/password`, `/auth/totp/reset`·`confirm`, `/auth/recovery-codes`, `/auth/logout`, `/push/public-key`, `/push/subscriptions` | 로딩, 재인증, 푸시 미지원·차단·구독됨 |
-| S-24 시스템 | `/system` | `GET /system/status`, `POST /system/check`, `PUT /system/dispatch` | 정상, 도구 실패, AI 배정 중단, 배정 일시중지, 한도 대기 |
+| S-24 시스템 | `/system` | `GET /system/status`, `POST /system/check`, `PUT /system/dispatch`, `GET /system/logs`, `GET /system/logs/download`, `PUT /system/log-level`, `GET·POST /system/backups` | 정상, 도구 실패, AI 배정 중단, 배정 일시중지, 한도 대기, 디스크 부족 |
 
 - 첨부는 `GET /attachments/{id}/content`, 삭제는 `DELETE /attachments/{id}`를 쓴다. 인용·코멘트 편집은 `PATCH`·`DELETE /comments/{id}`, `GET /comments/{id}/revisions`, 티켓별 설정은 `GET`·`PATCH /tickets/{ticket}/settings`, 승인 이력은 `GET /tickets/{ticket}/approvals`를 쓴다.
 - 없는 라우트는 "페이지를 찾을 수 없습니다"와 대시보드 링크를 보여 준다. 세션이 없으면 `/login?next=<원래 경로>`로 보내고 로그인 후 돌아온다. `next`는 `/`로 시작하고 `//`로 시작하지 않는 값만 허용한다.
@@ -600,13 +600,14 @@ SHOP-30 릴리즈 1.2.0 (12) · production 10%        [일시정지] [⋯]
 ```
 
 - "run" 탭은 `GET /runs`, "명령" 탭은 티켓을 검색해 고른 뒤 그 ID로 `GET /command-runs?ticketId&kind`를 조회한다. "실패한 티켓"은 `GET /tickets?projectId&waitingFor=action`이다.
-- 만료된 로그는 "로그 보존 기간이 지났습니다"를 보여 주고 요약 정보는 유지한다. 서버 자체 로그의 웹 조회는 Step 14가 요구로 정하면 추가한다.
+- 만료된 로그는 "로그 보존 기간이 지났습니다"를 보여 주고 요약 정보는 유지한다. 서버 자체 로그는 시스템 화면(S-24)의 "서버 로그" 영역에서 조회한다(14 3.3절).
+- 실패한 run·명령, 실패 코멘트, 서버 로그의 `error` 줄에는 "장애 티켓 만들기"(14 3.5절), 티켓 상세에는 "진단 내려받기"(14 3.4절)를 둔다.
 
 ### 5.17 알림·계정·시스템 (FR-UI-18, S-21, S-23, S-24)
 
 - 알림: 읽지 않음 우선 표시 목록, "모두 읽음". 누르면 읽음 처리 후 `/t/:t#comment-<commentId>`로 간다.
 - 계정·보안: 세션 목록(기기·IP·마지막 사용, 개별·전체 폐기), 암호·TOTP·복구 코드(재인증), Slack 사용자 ID(재인증), 이 기기의 푸시 켜기·끄기, 구독 기기 목록, 로그아웃.
-- 시스템: 도구 상태표와 "다시 확인", 실행 중 `n/max`, 대기열, 한도 재개 시각, "새 작업 배정 일시중지" 스위치(확인 1회).
+- 시스템: 도구 상태표와 "다시 확인", 실행 중 `n/max`, 대기열, 한도 재개 시각, "새 작업 배정 일시중지" 스위치(확인 1회), 디스크 여유 공간·부족 경고, 마지막 백업 결과와 "지금 백업"("외부 백업 없음" 경고 포함), 서버 로그 조회·내려받기·로그 수준.
 
 ## 6. 반응형 (FR-UI-19)
 
@@ -688,7 +689,7 @@ SHOP-30 릴리즈 1.2.0 (12) · production 10%        [일시정지] [⋯]
 | 8 | 대기열 | 위에 해당하지 않고 `queue.state='queued'` | ○ 회색 | `blockedBy` 문구 |
 | 9 | 하위 대기 | `childWaiting=true`(위 2~8과 함께 보조 배지로도 표시) | ❓ 테두리 | 대기 중인 하위 링크 |
 
-`blockedBy` 문구: `dependency` "선행 SHOP-3 대기", `script_lock` "기존 스크립트 실행 중", `limit` "한도 해제 대기", `slot` "실행 순서 대기", `ai_blocked` "AI 실행 환경 점검 필요", `dispatch_paused` "배정 일시중지".
+`blockedBy` 문구: `dependency` "선행 SHOP-3 대기", `script_lock` "기존 스크립트 실행 중", `limit` "한도 해제 대기", `slot` "실행 순서 대기", `ai_blocked` "AI 실행 환경 점검 필요", `dispatch_paused` "배정 일시중지", `disk_blocked` "디스크 부족".
 
 `queue`는 `Ticket`(상세)에만 있다. 목록·칸반은 8순위를 생략하고 상태명만 보여 준다. "점멸"은 2초 주기이며 `prefers-reduced-motion`이면 정지한다.
 

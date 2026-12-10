@@ -154,7 +154,7 @@ E2E 파일 이름은 `ACC` ID를 따른다(예: `acc-tkt-4.spec.ts`). `claude`·
 
 합격: 페이지 가로 스크롤 0건(`scrollWidth ≤ clientWidth`, 칸반 열 영역 제외), 콘솔 오류 0건.
 
-수동 점검(M1 완료 판정과 PWA·푸시 코드를 바꾼 배포): Android Chrome과 iOS Safari 실기기에서 홈 화면 설치 → 푸시 허용 → 질문 알림 60초 이내 수신 → 눌러 티켓 이동 → 답변. iOS 푸시 조건은 확인 필요(02 4절)이며, iOS에서 받을 수 없으면 Slack 알림을 사용하도록 가이드에 적는다.
+수동 점검(M1 완료 판정과 PWA·푸시 코드를 바꾼 배포): Android Chrome과 iOS Safari 실기기에서 홈 화면 설치 → 푸시 허용 → 질문 알림 60초 이내 수신 → 눌러 티켓 이동 → 답변. iOS 푸시 조건(13 7절)은 이 점검에서 실기기로 확인하며, iOS에서 받을 수 없으면 Slack 알림을 사용하도록 가이드에 적는다.
 
 ### 6.2 성능
 
@@ -281,9 +281,3 @@ flowchart LR
 | RK-9 | M4 | Play 정책·API 제약이 가정과 다름(10 11절 V-1~9) | M3 중에 V-1·4·6을 시험 앱으로 먼저 확인 | 해당 단계를 수동 가이드로 전환 |
 | RK-10 | M4 | 계정 요건(비공개 테스트 12명·14일)·심사로 프로덕션 지연 | M3 시작 때 H-8 확인 | 인수 범위는 `internal` 트랙, 프로덕션 출시는 인수 조건에서 제외 |
 | RK-11 | 전체 | 모의와 실제 서비스의 차이로 결함 누락 | `test:live`·실사용에서 모의가 통과한 실패 발생 | 실제 응답을 고정 샘플에 추가하고 재현 시험 작성(TP-5) |
-
-## 11. 다른 문서에 반영할 항목
-
-| 대상 | 추가 내용 |
-|---|---|
-| `spec/02-architecture.md` 6.1절 | `apps/server/test/{int,fakes,harness,fixtures}`, `apps/web/e2e`, 주입 인터페이스 `Clock`·`DiskProbe`·`IdGen`·`SandboxRunner`, 개발 도구 `autocannon`·axe·Lighthouse |

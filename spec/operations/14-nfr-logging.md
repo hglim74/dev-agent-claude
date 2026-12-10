@@ -1,6 +1,6 @@
 # 14. 비기능 요구사항: 로깅, 모니터링, 성능, 백업
 
-이 문서는 문제의 원인을 추적해 고칠 수 있게 하는 로깅과 모니터링·성능·가용성·백업의 비기능 요구(`NFR-N`)를 정의한다. 용어와 ID는 `spec/01-overview.md`, 경로·프로세스 모델은 `spec/02-architecture.md`, 테이블은 `spec/design/07-data-model.md`, run·재시도·한도는 `spec/design/08-agent-engine.md`, 마스킹·감사 로그·비밀값은 `spec/operations/11-security.md`(`SEC-N`)를 따른다. API 형식은 `spec/design/12-api.md`, 화면은 `spec/design/13-ui-ux.md`다. 원문 항목 R13을 다룬다.
+이 문서는 문제의 원인을 추적해 고칠 수 있게 하는 로깅과 모니터링·성능·가용성·백업의 비기능 요구(`NFR-N`)를 정의한다. 용어와 ID는 `spec/01-overview.md`, 경로·프로세스 모델은 `spec/02-architecture.md`, 테이블은 `spec/design/07-data-model.md`, run·재시도·한도는 `spec/design/08-agent-engine.md`, 마스킹·감사 로그·비밀값은 `spec/operations/11-security.md`(`SEC-N`)를 따른다. API 형식은 `spec/design/12-api.md`, 화면은 `spec/design/13-ui-ux.md`다. 원문 항목 R17, R17.1을 다룬다.
 
 설치·systemd 설정 절차(Step 15)와 시험 구성(Step 17)은 각 담당 문서가 정의한다.
 
@@ -19,9 +19,9 @@
 | LOG-7 | 감사 | SEC-36의 사건 | DB `audit_logs` | 원본이 DB |
 | LOG-8 | 프론트 오류 | 브라우저의 처리되지 않은 예외, Promise 거부, 렌더링 오류 | `<dataRoot>/logs/server/client-YYYYMMDD.jsonl` | 저장하지 않음 |
 
-**git 기록 규칙**: 티켓 작업에 속한 상태 변경 명령(`worktree add/remove`, `commit`, `merge`, `push`, `fetch`, `tag`, `branch -d`, `gh repo create`)은 `command_runs` 1행과 출력 파일 1개를 남긴다. 조회 명령(`status`, `diff`, `log`, `ls-remote`, `rev-parse`)은 LOG-1에 `debug`로 남기고, 실패하면 `warn`으로 stderr 앞 4KB를 담는다. 작업(`jobs`)이 없는 git 동작(외부 변경 동기화 등)은 LOG-1에 `info`로 남긴다.
+**git 기록 규칙**: 티켓 작업에 속한 상태 변경 명령(`worktree add/remove`, `commit`, `merge`, `push`, `fetch`, `tag`, `update-ref`, `gh repo create`)은 `command_runs` 1행과 출력 파일 1개를 남긴다. 조회 명령(`status`, `diff`, `log`, `ls-remote`, `rev-parse`)은 LOG-1에 `debug`로 남기고, 실패하면 `warn`으로 stderr 앞 4KB를 담는다. 작업(`jobs`)이 없는 git 동작(외부 변경 동기화 등)은 LOG-1에 `info`로 남긴다.
 
-**프론트 오류 수집**: `POST /api/v1/client-errors`(로그인·CSRF 필요, SEC-12)로 `{message, stack, route, appVersion, userAgent, at, lastRequestId?}`를 보낸다. 본문 8KB 이하, 세션당 분당 20건을 넘으면 `429`다. 오프라인·로그인 전 오류는 브라우저에 최근 20건을 두었다가 로그인 후 보낸다. 입력란의 값과 URL 쿼리 문자열은 담지 않는다.
+**프론트 오류 수집**: `POST /api/v1/client-errors`(로그인·CSRF 필요, SEC-12)로 보낸다(본문 항목·크기·빈도 제한은 12 11.3절, 초과하면 `429`). 오프라인·로그인 전 오류는 브라우저에 최근 20건을 두었다가 로그인 후 보낸다. 입력란의 값과 URL 쿼리 문자열은 담지 않는다.
 
 ## 2. 형식, 상관관계 ID, 레벨, 마스킹
 
@@ -111,14 +111,7 @@
 ### 3.3 화면 조회와 다운로드
 
 - run·명령·감사 로그는 12 11.1절의 API와 13 5.16절의 화면(S-19, S-20)을 쓴다. gzip 파일은 서버가 풀어서 준다.
-- **서버 로그의 웹 조회를 요구로 한다**(터미널 없이 원인을 찾기 위해, KPI-2). 시스템 화면(S-24)에 "서버 로그" 영역을 두고 12 11.1절에 다음을 추가한다.
-
-| 메서드·경로 | 권한 | 요청 → 응답 |
-|---|---|---|
-| `GET /system/logs?source=server\|access\|client&level&requestId&runId&ticketKey&from&to&limit&cursor` | 관리자 | 조건에 맞는 줄을 최신순으로 반환. `from`~`to`는 최대 7일, `limit` 기본 200·최대 1000 |
-| `GET /system/logs/download?source&date` | 관리자 | 하루치 파일(gzip) 내려받기 |
-| `GET /tickets/{ticket}/diagnostics` | 관리자 | zip 진단 묶음(3.4절) |
-| `PUT /system/log-level` | 관리자 | `{level:'info'\|'debug'}` → `204` |
+- **서버 로그의 웹 조회를 요구로 한다**(터미널 없이 원인을 찾기 위해, KPI-2). 시스템 화면(S-24)에 "서버 로그" 영역을 둔다. 로그 조회·내려받기·진단 묶음·로그 수준 변경 API는 12 11.3절이 정의한다.
 
 화면의 오류 알림에는 `requestId`를 표시하고, 누르면 복사한다.
 
@@ -132,7 +125,7 @@ AI는 티켓을 만들 수 없으므로(04 2절) **관리자의 버튼**으로�
 
 1. 실패한 run·명령, 실패 코멘트, 서버 로그의 `error` 줄에 "장애 티켓 만들기"를 둔다.
 2. 누르면 `issue` 티켓 생성 화면이 다음 값으로 채워진다. 제목: `[장애] <원인 1줄, 80자 이내>`. 설명: 발생 시각, 원본 티켓키, `runId`/`commandRunId`/`requestId`, 종료 코드, `failure_summary`, 로그 마지막 50줄(마스킹본). 관계: 원본 티켓이 같은 프로젝트면 `relates`.
-3. 관리자가 확인·수정 후 저장하면 `POST /projects/{project}/tickets`(12절)로 생성하고 이슈 워크플로우를 따른다.
+3. 관리자가 확인·수정 후 저장하면 `POST /projects/{project}/tickets`(`spec/design/12-api.md`)로 생성하고 이슈 워크플로우를 따른다.
 4. 서버 자체의 오류는 서버 저장소를 `active` 프로젝트로 등록한 경우 그 프로젝트에 만든다. 등록하지 않았으면 3.4절의 내려받기만 제공한다.
 
 ## 4. 대표 장애의 추적 방법
@@ -294,17 +287,4 @@ DB가 과거 시점으로 돌아가므로 서버는 배정 재개 전에 다음�
 - push·태그·Play 업로드가 걸린 티켓은 원격 상태를 조회해 이미 반영된 단계를 다시 실행하지 않는다. 확인할 수 없으면 `action` 상태로 관리자에게 묻는다.
 - 백업 시각 이후의 티켓·코멘트는 복구되지 않는다는 점을 시스템 알림에 백업 시각과 함께 남긴다.
 
-`devserver admin dispatch pause|resume`, `devserver admin backup`, `devserver admin restore-check <파일>`(임시 위치에 풀어 `integrity_check`와 행 수 확인)을 호스트 CLI에 둔다. 분기마다 1회 `restore-check`와 절차 A의 연습을 한다.
-
-## 8. 다른 문서에 반영할 항목
-
-| 대상 | 추가 내용 |
-|---|---|
-| `spec/02-architecture.md` | `logs/server/`의 파일 구성, systemd `Type=notify`·`NotifyAccess=all`·`WatchdogSec=60`, `backups/` |
-| `spec/requirements/03-projects.md` | 전역 설정 `logs.runRetentionDays`, `logs.serverRetentionDays`, `logs.maxTotalGb`, `backup.dir`, `backup.externalDir`(`backup.*` 변경은 SEC-34의 재인증 대상) |
-| `spec/design/07-data-model.md` | `server_state.disk_blocked`, 정상 종료 표시·마지막 `bootId`, 마지막 백업 결과. 시스템 알림은 `notifications.project_id`·`ticket_id`가 `NULL` |
-| `spec/design/08-agent-engine.md` | 배정 조건에 `disk_blocked` 추가, run 로그 크기 상한(3.1절) |
-| `spec/operations/11-security.md` | 감사 `action` `system.backup`, `system.log_download`, `system.log_purge`, `system.log_level` |
-| `spec/design/12-api.md` | `POST /client-errors`, 3.3절의 API, `GET·POST /system/backups`, `X-Request-ID` 헤더, `SystemStatus`에 `disk`, `lastBackup` |
-| `spec/design/13-ui-ux.md` | 시스템 화면의 서버 로그·백업·디스크 영역, "장애 티켓 만들기", "진단 내려받기", 오류 알림의 `requestId` |
-| `spec/operations/15-deployment-migration.md` | watchdog 설정, journald 한도, 외부 백업 위치, 수동 비밀 백업, 외부 감시(선택), 복구 CLI |
+`devserver admin dispatch pause|resume`, `devserver admin backup`, `devserver admin restore-check <파일>`(임시 위치에 풀어 `integrity_check`와 행 수 확인)을 호스트 CLI에 둔다. 설치용 `devserver init`·`devserver check`와 `devserver admin dispatch status`도 같은 CLI이며, `dispatch pause`는 서버가 중지된 상태에서도 동작한다(15). 분기마다 1회 `restore-check`와 절차 A의 연습을 한다.

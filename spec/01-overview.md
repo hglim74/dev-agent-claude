@@ -151,7 +151,7 @@
 | INH-10 | 계획 파일 미저장 시 다른 위치 탐색 → `--continue`로 저장 재요청 | RP `locate_or_recover_plan_file`, GS `locate_or_recover_spec_plan_file`, `--recover-plan` | 개선 | 계획 결과를 검증하고 누락·형식 오류면 같은 세션에 재요청. 파일 위치 탐색은 하지 않음 | 8 |
 | INH-11 | 체크박스·`파일 경로:` 누락 시 형식 정규화 요청, 잘못된 문서 경로는 기본 경로로 대체 | RP `ensure_checkbox_format`, GS `ensure_plan_checkbox_format`·`run_document_step` | 개선 | 계획 결과의 스키마 검증과 경로 검증(`spec/` 밖·`..` 거부) | 8 |
 | INH-12 | 계획만 생성·확인 후 실행·기존 계획에 추가·덮어쓰기 전 백업 | RP·GS `--plan-only`, `--confirm-plan`, `--append-plan`, 백업 | 개선 | 계획 검토·추가를 티켓에서 수행, 이전 계획은 이력으로 보존 | 5, 7 |
-| INH-13 | 선택적 이전 세션 이어하기(`--continue`) | RP `CONTINUE_SESSION` | 개선 | 여러 프로젝트가 섞이지 않도록 이어할 세션을 run 기록으로 특정(CLI 지원 방식 **확인 필요**) | 8 |
+| INH-13 | 선택적 이전 세션 이어하기(`--continue`) | RP `CONTINUE_SESSION` | 개선 | 여러 프로젝트가 섞이지 않도록 이어할 세션을 run 기록으로 특정(`--session-id`·`--resume`, `spec/design/08-agent-engine.md`) | 8 |
 | INH-14 | 선택적 자동 커밋(계획, 단계·문서마다) | RP·GS `--auto-commit` | 개선 | 티켓 브랜치에 항상 커밋하고 티켓·run과 연결, 완료 후 main 머지·브랜치 삭제 | 9 |
 
 ### 6.2 spec 생성 4단계

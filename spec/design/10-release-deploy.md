@@ -55,6 +55,7 @@
 - 같은 프로젝트에 종료되지 않은 릴리즈 티켓이 있으면 생성을 거부한다(05 7절).
 - `deploy.target=none`이면 트랙·비율·출시 노트를 받지 않는다. 버전 파일이 없는 `other` 프로젝트는 `versionName`만 받아 태그만 만든다.
 - 입력값은 `deploy.*` 스냅샷과 함께 `releases.config_json`에 저장한다(A4). 입력값은 `open`, `release_rework`, 태그를 만들기 전의 `versioning` 실패 상태에서만 바꿀 수 있다.
+- 생성과 "다시 시작" 때는 직전 릴리즈 태그 이후의 빌드 관련 파일 변경 목록을 보여 주고 확인과 재인증을 받는다(`spec/operations/11-security.md` SEC-35).
 - A4의 "시작 시"는 **시도(`attempt_no`)의 시작**이다. "다시 시작"과 태그를 만들기 전의 "재시도"는 프로젝트의 현재 `deploy.*`를 다시 읽고, 태그를 만든 뒤의 "재시도"는 저장한 값을 쓴다.
 
 ## 4. 버전 결정·반영·태그 (FR-REL-2)
@@ -160,7 +161,7 @@
 **승인 없는 배포 금지**
 
 1. 사람의 승인 없이 배포는 **어떤 경로로도 실행되지 않는다**. AI, Slack 답글, `onConflict=auto`, 설정, 재시작 복구, "재시도"는 승인을 대신할 수 없다(APR-2, KPI-6).
-2. 승인은 로그인한 관리자의 웹 "승인" 버튼뿐이며 감사 로그에 남는다.
+2. 승인은 로그인한 관리자의 웹 "승인" 버튼뿐이며 감사 로그에 남는다. 배포 승인·승격과 출시 비율 확대·재개·전체 출시에는 재인증이 필요하다(11 7절). 출시 중단은 긴급 조치라 재인증하지 않는다.
 3. 서버는 `merging`·`deploying` 진입 시와 Play 쓰기 호출(업로드, 트랙 변경, edit commit) 직전에 `approvals`에서 `state='approved'`이고 버전·commit·SHA-256이 일치하는 행을 확인한다. 없으면 호출하지 않고 T-C-06이며 감사 로그에 `result='denied'`를 남긴다.
 4. 대상이 달라지면 요청을 만료한다(T-REL-06).
 5. 8.5절의 단계적 출시 조절은 버튼 확인 1회가 그 변경에 대한 승인이며 감사 로그에 전후 값을 남긴다.
@@ -269,7 +270,7 @@ Play App Signing을 사용해 앱 서명 키는 Google이 보관하고, 서버�
 | 비밀값 | 위치 | `secret_refs` |
 |---|---|---|
 | 업로드 키 저장소(`.jks`) | `/home/hennylim/.config/devserver/keys/<slug>/upload.jks`(폴더 700, 파일 600) | `name='android_keystore'`, `storage='file'` |
-| 키 저장소 암호, 키 별칭, 키 암호 | DB 암호문(방식은 Step 11) | `name='android_store_password'`·`'android_key_alias'`·`'android_key_password'`, `storage='db'` |
+| 키 저장소 암호, 키 별칭, 키 암호 | DB 암호문(11 SEC-28) | `name='android_store_password'`·`'android_key_alias'`·`'android_key_password'`, `storage='db'` |
 | Play 서비스 계정 JSON 키 | `server.env`의 `PLAY_SERVICE_ACCOUNT_FILE`(전역) 또는 `…/keys/<slug>/play-sa.json`(프로젝트, 우선) | `name='play_service_account'`, `storage='env'` 또는 `'file'` |
 
 - 이 파일들은 프로젝트 폴더, worktree, 로그, `dataRoot`의 산출물 폴더에 두지 않는다. `worktreeCopyFiles`에 `*.jks`, `*.keystore`, `*service-account*.json`, `key.properties`를 지정하면 거부한다.
@@ -288,7 +289,7 @@ Play App Signing을 사용해 앱 서명 키는 Google이 보관하고, 서버�
 
 - `claude`, `setupCommand`, `verifyCommand`, `testCommand`, `buildCommand`에는 서명 변수와 서비스 계정 경로를 전달하지 않는다.
 - Play API 호출은 서버 프로세스 안에서만 한다.
-- `claude`와 빌드 스크립트는 같은 OS 계정이라 파일을 읽을 수 있는 위험이 남는다. 파일 접근 차단 방법은 Step 11이 정한다. `deploy.buildCommand`는 태그 commit의 코드를 서명 값과 함께 실행하므로, 승인 요청의 "포함 변경"에 빌드 스크립트(`*.gradle*`, `gradle/`, `pubspec.yaml`) 변경 여부를 따로 표시한다.
+- 키 파일은 샌드박스로 `claude` 실행에서 가리고 배포 빌드에만 읽게 한다(11 5.2절, 남는 위험은 11 9절). `deploy.buildCommand`는 태그 commit의 코드를 서명 값과 함께 실행하므로, 승인 요청의 "포함 변경"에 빌드 스크립트(`*.gradle*`, `gradle/`, `pubspec.yaml`) 변경 여부를 따로 표시한다.
 
 ### 9.4 서비스 계정 요구와 사전 점검
 
@@ -421,16 +422,3 @@ interface DeployAdapter {                        // adapters/deploy/<id>/
 
 - 초기 구현은 `google_play`와 `none`(배포 없음: 머지·태그까지)이다. `none`은 AAB 검사·Play 호출·콘솔 가이드를 모두 생략한다.
 - Apple App Store, 서버 배포 등은 범위 제외(`spec/01-overview.md` X3)다.
-
-## 13. 다른 문서에 반영할 항목
-
-| 대상 | 추가 내용 |
-|---|---|
-| `spec/design/07-data-model.md` | 산출물 폴더 `artifacts/`, `releases.artifact_path`는 보관 사본 경로. `releases`에 `user_fraction REAL`, `rollout_status TEXT`. `release_manual_steps`에 `guide_id TEXT`. `approvals`에 `track TEXT`, `user_fraction REAL`(승격 승인) |
-| `spec/design/08-agent-engine.md` | `deploy` 작업의 "출시 관리"·"승격"은 `done` 티켓에도 등록 가능 |
-| `spec/requirements/05-workflows.md` | `done` 릴리즈의 "출시 관리"·"승격"은 티켓 상태를 바꾸지 않는 동작 |
-| `spec/requirements/04-tickets.md` | 릴리즈 생성의 추가 필수값(3절) |
-| `spec/requirements/03-projects.md` 7.1절 | A4의 "시작 시"는 릴리즈의 시도 시작(3절) |
-| `spec/design/12-api.md`, `spec/design/13-ui-ux.md` | 릴리즈 생성 폼, 배포 승인 화면, 산출물 다운로드, "출시 관리", "승격", "완료 알림", "연결 확인" |
-| `spec/operations/11-security.md` | 9절 비밀값의 암호화·파일 접근 차단 |
-| `spec/operations/15-deployment-migration.md` | 호스트에 `bundletool` 설치, `server.env`의 `BUNDLETOOL_JAR`·`PLAY_SERVICE_ACCOUNT_FILE` |

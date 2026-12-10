@@ -108,6 +108,8 @@ stateDiagram-v2
 | `version`, `merge`, `deploy` | 해당 상태 | `other` | Step 9·10 | — | — | Step 9·10 |
 | `build`, `test` | `building`, `testing` | `build` | worktree | — | — | 빌드 산출물 |
 
+릴리즈의 "출시 관리"·"승격"을 처리하는 `deploy` 작업은 `done` 티켓에도 등록할 수 있다(10).
+
 `planModel`이 없으면 `model`, 둘 다 없으면 `--model`을 생략한다.
 
 ### 3.2 동시 실행 제한
@@ -128,7 +130,7 @@ AI 작업 안에서 실행하는 `verifyCommand`는 그 AI 슬롯에 포함하�
 1. `state='queued'`이고 `not_before_at`이 없거나 지났다.
 2. 프로젝트가 `active`(설정 작업은 `setup`)이고 폴더 점검에 실패하지 않았다.
 3. 같은 프로젝트에 `running` 작업이 없다.
-4. `server_state.dispatch_paused`가 꺼져 있다.
+4. `server_state.dispatch_paused`와 `disk_blocked`(`spec/operations/14-nfr-logging.md`)가 꺼져 있다.
 5. 선행 티켓이 모두 `done`이고, 하위 티켓은 T-SUB-01을 만족한다.
 6. 스크립트 락이 비어 있다(3.5절).
 7. `ai` 작업: 열린 `limit_events`가 없고, `server_state.ai_blocked`(7.4절)가 없고, 슬롯이 남았다.
@@ -191,6 +193,7 @@ AI 작업 안에서 실행하는 `verifyCommand`는 그 AI 슬롯에 포함하�
 | `--dangerously-skip-permissions`, `--permission-mode`, `--allowedTools`, `--disallowedTools` | 권한(INH-02) | 확정 |
 | `--permission-prompts none` | 승인 창이 필요한 동작을 자동 거부 | 확정 |
 | `--add-dir <dir>` | 첨부 입력 폴더 접근 | 확정 |
+| `--setting-sources user`, `--strict-mcp-config` | 저장소 설정·MCP 차단(SEC-21). `CLAUDE.md`를 계속 읽는지는 11의 V-1 | 확정 |
 | `--max-turns <n>` | 최대 턴(INH-04). 기존 스크립트는 사용하지만 도움말에 없다 | **확인 필요** |
 
 - `--max-turns`가 거부되면(첫 이벤트 전에 종료하고 stderr에 알 수 없는 옵션 오류) `server_state.max_turns_unsupported`를 기록하고 해당 옵션 없이 즉시 다시 실행한다. 이 run은 재시도 횟수를 쓰지 않으며, 이후 폭주 방지는 4.5절의 시간 제한과 `maxBudgetUsd`가 담당한다.
@@ -205,6 +208,7 @@ AI 작업 안에서 실행하는 `verifyCommand`는 그 AI 슬롯에 포함하�
 
 ```text
 claude -p --output-format stream-json --verbose
+  --setting-sources user --strict-mcp-config   # 저장소 안의 설정·hook·MCP 차단(SEC-21)
   (--session-id <uuid> | --resume <uuid>)
   --json-schema <작업 유형의 JSON Schema>
   --max-turns <n>
@@ -226,7 +230,8 @@ claude -p --output-format stream-json --verbose
 ### 4.3 실행 환경
 
 - 작업 디렉터리: 3.1절(INH-01).
-- 환경 변수는 허용 목록만 전달한다: `PATH`, `HOME`, `USER`, `SHELL`, `LANG`, `LC_ALL`, `TZ`, `TERM`, `ANTHROPIC_*`, `CLAUDE_*`. `server.env`의 비밀값은 전달하지 않는다.
+- 환경 변수는 허용 목록만 전달한다: `PATH`, `HOME`, `USER`, `SHELL`, `LANG`, `LC_ALL`, `TZ`, `TERM`, `ANTHROPIC_*`, `CLAUDE_*`. `server.env`의 비밀값은 전달하지 않는다. `claude` 인증 토큰은 `claude.env`에서 읽어 환경 변수로만 전달한다(11 5.2절).
+- `claude`와 `verifyCommand`는 `bwrap` 샌드박스 안에서만 실행한다(SEC-17). run 로그와 명령 로그는 비밀값을 가린 뒤 저장한다(SEC-32). 로그 크기 상한은 `spec/operations/14-nfr-logging.md` 3.1절을 따른다.
 - 새 프로세스 그룹(`detached`)으로 띄우고 `pid`, `pgid`, `proc_start_ticks`를 즉시 기록한다. 세션 ID는 spawn 전에 `ai_sessions`에 저장한다.
 - 첨부: 해당 티켓과 상위 티켓의 첨부를 `logs/runs/<run-id>/inputs/`에 복사하고 경로·이름·크기를 프롬프트에 적는다. `zip`은 풀지 않고 파일 그대로 둔다.
 - 로그 폴더 `logs/runs/<run-id>/`: `prompt.md`, `args.json`, `stream.jsonl`(stdout 원본), `stderr.log`, `result.json`. 검증 명령 출력은 `command_runs.log_path`에 둔다. 출력은 수신하는 즉시 파일에 덧붙인다.
@@ -404,12 +409,14 @@ CLI 옵션이 아니라 서버의 타이머이며, 값은 엔진 상수다.
 4. 시간 초과, 종료 코드 ≠ 0, 결과 이벤트 없음, 오류 결과 → `failed`
 5. 출력 계약 위반(6.4절) → `failed`
 6. `outcome=needs_decision`: `ask`·`pause`면 `needs_decision`, `auto`면 `failed`
-7. 허용 범위 밖 파일 변경 → 그 run이 바꾼 범위 밖 파일을 run 전 상태로 되돌리고 `failed`
+7. 허용 범위 밖 파일 변경(`.claude/**`, `.mcp.json`, `.github/workflows/**`는 어느 유형에서도 범위 밖, SEC-21) → 그 run이 바꾼 범위 밖 파일을 run 전 상태로 되돌리고 `failed`
 8. 유형별 검사(7.2절) 불합격 → `failed`
 9. `verifyCommand` 실패 → `failed`
 10. commit 실패 → `failed`. 모두 통과하면 `succeeded`
 
 7번의 "run 전 상태"는 spawn 직전의 HEAD(`head_before`)와 작업 트리 스냅샷(임시 `GIT_INDEX_FILE`에 `git add -A` 후 `git write-tree`, 추적·미추적 파일 포함)으로 비교·복원한다. 실제 index와 범위 안의 이전 미커밋 변경은 건드리지 않는다. `.gitignore` 대상 파일은 검사하지 않는다.
+
+Git 상태에 관한 추가 처리는 `spec/design/09-git-github.md`를 따른다: run 후 HEAD 브랜치·`<기본>`·태그 ref 확인(2절), 충돌 해결·되돌리기 run 직전의 서버 merge·revert와 run 후 `git add`(5.3절·8절).
 
 ### 7.2 유형별 검사와 완료 처리
 
@@ -429,7 +436,7 @@ CLI 옵션이 아니라 서버의 타이머이며, 값은 엔진 상수다.
 - `spec_cross_check`·`spec_optimize`는 모든 `spec_doc`이 끝난 뒤에만 등록한다. `specCrossCheck`·`specOptimize`가 `false`면 생략하고 코멘트를 남긴다.
 - `verifyCommand`는 `implement`에서 항상, 다른 유형에서는 `spec/`·`docs/`·`decisions.md`·`CLAUDE.md` 밖의 파일이 바뀐 경우에 실행한다. 작업 디렉터리에서 `bash -c`로 실행하고 `runs.verify_exit_code`에 기록한다. 빈 값이면 `NULL`로 두고 종료 코멘트에 "검증 명령 없음"을 표시한다.
 - 성공한 run이 `decisions.md`를 바꿨으면 유형과 관계없이 `docs(decisions)` commit으로 저장한다.
-- commit 메시지·trailer·spec 분리 commit은 `spec/requirements/06-spec-docs.md` 7.1절을 따른다. AI가 직접 만든 commit은 `head_before..head_after`로 연결한다.
+- commit 메시지·trailer·spec 분리 commit은 `spec/requirements/06-spec-docs.md` 7.1절을 따른다. 샌드박스에서 `.git`이 읽기 전용이므로(11 5.2절) commit은 서버만 만든다. 그 밖의 경로로 run 중 HEAD가 바뀐 commit은 `head_before..head_after`로 연결한다.
 - 항목(문서·하위 티켓)이 성공할 때마다 요청 티켓의 `steps_since_confirm`을 1 늘린다. `maxSteps`에 도달하고 남은 항목이 있으면 다음 작업을 `waiting`(`action`)으로 등록하고 요청 티켓을 `action` / `step_limit`로 둔다. "계속"을 누르면 0으로 돌린다(INH-09, T-C-08).
 
 ### 7.3 재시도와 에스컬레이션 (FR-ENG-9)
@@ -447,6 +454,7 @@ CLI 옵션이 아니라 서버의 타이머이며, 값은 엔진 상수다.
 - run은 `interrupted`(`interrupt_count`는 늘리지 않음), 작업은 `queued`로 되돌린다.
 - `server_state.ai_blocked = {reason, since}`를 기록해 모든 `ai` 배정을 멈추고 `action_required` 알림을 1회 보낸다.
 - 5분마다, 그리고 관리자의 "다시 확인" 때 실행 파일·옵션·로그인 상태(`claude auth` 하위 명령, 출력 형식 **확인 필요**)를 검사해 통과하면 해제한다.
+- 같은 작업에서 실행 환경 오류가 연속 3회면(차단이 풀린 뒤의 재실행 포함) 그 작업만 `failed`, 티켓은 `action` / `failed`로 둔다(`spec/quality/16-errors-acceptance.md` ERR-AUTH-2).
 
 ## 8. 사용량 한도 (FR-ENG-10)
 

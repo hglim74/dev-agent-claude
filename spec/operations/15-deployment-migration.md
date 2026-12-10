@@ -586,12 +586,3 @@ git log --oneline main..ticket/<키>                # 이미 commit된 항목
 | DM-3 | `setup-token` 만료 주기(11 V-2) | 5.6절 | `ANTHROPIC_API_KEY` |
 | DM-4 | `claude` 자동 업데이트 차단 방법과 버전 지정 설치 | 5.7·8.3절 | 서버가 버전 변경을 감지해 점검 결과에 표시 |
 | DM-5 | 터널 경유 SSE 지연 | 6.3절 | 방식 A 사용 |
-
-## 13. 다른 문서에 반영할 항목
-
-| 대상 | 추가 내용 |
-|---|---|
-| `spec/02-architecture.md` | 실행본 경로 `~/apps/devserver/{releases,current}`, `deploy/devserver.service`·`Caddyfile`, `server.env` 키 `PUBLIC_ORIGIN`·`CLIENT_IP_HEADER` |
-| `spec/operations/11-security.md` | 터널 방식의 클라이언트 IP는 `cf-connecting-ip`(SEC-10), 도구 마운트에 `~/.local/share/claude` 포함 |
-| `spec/operations/14-nfr-logging.md` | CLI `devserver init`, `check`, `admin dispatch status`. `dispatch pause`는 서버 중지 상태에서도 동작 |
-| `spec/quality/17-test-roadmap.md` | 5.11절 설치 점검, 업데이트·롤백 시험, 9.5절 전환 연습 |

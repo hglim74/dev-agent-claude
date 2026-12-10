@@ -42,7 +42,7 @@ flowchart LR
 
 | ID | 요구 | 수용 기준 |
 |---|---|---|
-| SEC-1 | **최초 계정 생성**은 호스트 터미널의 `devserver admin create`로만 한다. 웹 가입·기본 계정·기본 암호는 없다. 암호는 12~128자이며 서버에 내장한 흔한 암호 목록과 `username`을 포함한 값은 거부한다. 저장은 Argon2id(메모리 19MiB, 반복 2, 병렬 1). | 계정이 없으면 로그인 외 API는 503이고 화면에 생성 명령을 안내한다. |
+| SEC-1 | **최초 계정 생성**은 호스트 터미널의 `devserver admin create`로만 한다. 웹 가입·기본 계정·기본 암호는 없다. 암호는 12~128자이며 서버에 내장한 흔한 암호 목록과 `username`을 포함한 값은 거부한다. 저장은 Argon2id(메모리 19MiB, 반복 2, 병렬 1). | 계정이 없으면 로그인을 포함한 API는 503(`setup_required`)이고 화면에 생성 명령을 안내한다. |
 | SEC-2 | **2단계 인증은 필수**다. TOTP(RFC 6238, 30초, 6자리, 앞뒤 1구간 허용)를 최초 로그인 때 등록한다. 등록을 끝내기 전에는 다른 화면·API를 쓸 수 없다. 이미 사용한 시간 구간의 코드는 다시 받지 않는다. 1회용 복구 코드 10개를 발급해 한 번만 보여 준다. | 암호만으로는 세션이 생기지 않는다. 같은 TOTP 코드의 두 번째 사용은 실패한다. |
 | SEC-3 | **세션**: 256비트 난수 토큰을 `__Host-ds_session` 쿠키(`Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/`)로 주고 DB에는 SHA-256만 저장한다(`auth_sessions`). 유휴 7일, 최대 30일에 만료한다. 로그인할 때마다 새 토큰을 발급한다. | 만료·폐기한 토큰의 요청은 401이며, 열려 있는 SSE 연결도 60초 이내에 끊는다. |
 | SEC-4 | 설정 화면에서 활성 세션(기기, IP, 마지막 사용)을 보고 개별·전체 폐기할 수 있다. 암호·2단계 인증을 바꾸면 현재 세션 외의 세션을 모두 폐기한다. | 폐기한 기기의 다음 요청이 401이다. |
@@ -58,7 +58,7 @@ flowchart LR
 | ID | 요구 | 수용 기준 |
 |---|---|---|
 | SEC-9 | 인터넷에 여는 포트는 443과 80(인증서 발급, HTTPS 전환)뿐이다. 서버는 `127.0.0.1:8720`에만 바인딩한다. SSH는 외부에 열지 않거나 키 인증만 허용한다. Caddy의 관리 API는 끈다(`admin off`). 인증 없이 응답하는 경로는 로그인 API, 정적 파일(PWA), `/healthz`(본문 `ok`만)다. | 외부 포트 검사에서 80·443(과 선택한 SSH)만 열려 있다. 그 밖의 API는 401이다. |
-| SEC-10 | **TLS** 1.2 이상, 인증서는 Caddy가 자동 발급·갱신한다. HTTP는 HTTPS로 전환하고 `Strict-Transport-Security: max-age=31536000`을 보낸다. `Host`가 `dev.devcarrot26.com`(개발 모드는 `localhost`)이 아니면 거부한다. 클라이언트 IP는 `127.0.0.1`의 프록시가 보낸 값만 믿는다. | 다른 `Host`의 요청은 421이다. |
+| SEC-10 | **TLS** 1.2 이상, 인증서는 Caddy가 자동 발급·갱신한다. HTTP는 HTTPS로 전환하고 `Strict-Transport-Security: max-age=31536000`을 보낸다. `Host`가 `dev.devcarrot26.com`(개발 모드는 `localhost`)이 아니면 거부한다. 클라이언트 IP는 `127.0.0.1`의 프록시가 보낸 값만 믿는다(헤더 이름은 `CLIENT_IP_HEADER`: Caddy는 `x-forwarded-for`, 터널은 `cf-connecting-ip`, 15 참조). | 다른 `Host`의 요청은 421이다. |
 | SEC-11 | 모든 입력은 Zod 스키마로 검증한다. 경로 입력은 심볼릭 링크를 해석한 뒤 허용 폴더 안인지 검사한다. 자식 프로세스는 인자 배열로 실행한다(예외는 관리자가 저장한 명령 설정, 02 6.2절). JSON 본문은 1MB, 첨부는 04 4.3절의 제한을 따른다. 로그인한 세션의 요청은 분당 600회로 제한한다. | 제목에 `$(id)`를 넣어도 문자 그대로 저장된다. |
 
 C9(DNS·포트 개방)를 충족할 수 없는 네트워크에서는 호스트에서 밖으로 연결하는 터널(Cloudflare Tunnel)을 `127.0.0.1:8720`에 연결한다. 이때도 SEC-1~15를 그대로 적용한다. TLS가 터널 사업자에서 종료된다는 점을 설치 가이드에 적는다. 개방 가능 여부는 **확인 필요**다.
@@ -105,7 +105,7 @@ C9(DNS·포트 개방)를 충족할 수 없는 네트워크에서는 호스트�
 | `logs/runs/<run-id>/inputs/`(첨부 사본) | 읽기 | 차단 | 차단 | 차단 |
 | `<dataRoot>/cache/<slug>/`(Gradle·pub·npm 캐시) | 읽기·쓰기 | 읽기·쓰기 | 읽기·쓰기 | 차단 |
 | `<dataRoot>/claude-config/<slug>/`(세션 기록) | 읽기·쓰기(`settings.json`은 읽기) | 차단 | 차단 | 차단 |
-| `/usr`, `/etc`, 도구(`claude`, Node, JDK, Flutter, Android SDK) | 읽기 | 읽기 | 읽기 | 읽기(`/usr`, `/etc`) |
+| `/usr`, `/etc`, 도구(`claude`(`~/.local/bin/claude`, `~/.local/share/claude`), Node, JDK, Flutter, Android SDK) | 읽기 | 읽기 | 읽기 | 읽기(`/usr`, `/etc`) |
 | `/tmp` | 실행별 빈 폴더 | 같음 | 같음 | 같음 |
 | 업로드 키 저장소(해당 프로젝트) | 차단 | 차단 | 읽기 | 차단 |
 | 다른 프로젝트 폴더·worktree·캐시 | 차단 | 차단 | 차단 | 차단 |
@@ -200,7 +200,7 @@ AI가 바꾼 파일을 서버가 높은 권한으로 읽거나 실행하면 격�
 | 배포 승인(머지·태그 push·업로드), 트랙 승격 | 10 7.2절의 정보 확인 + "승인" | O | 불가(새 버전 출시) |
 | 출시 비율 확대·재개·전체 출시 | 전후 값 확인 | O | 출시 중단(신규 설치만 차단) |
 | 출시 중단 | 확인 1회 | X(긴급 조치) | 재개 |
-| 명령 설정, `permissionStrategy`, `allowedTools`, `allowedRoots`, `worktreeRoot`, `worktreeCopyFiles`, 비밀값, 2단계 인증, 암호 변경 | 전후 값 확인(비밀값 제외) | O | 다시 변경 |
+| 명령 설정, `permissionStrategy`, `allowedTools`, `allowedRoots`, `worktreeRoot`, `worktreeCopyFiles`, `backup.dir`·`backup.externalDir`, 비밀값, 2단계 인증, 암호 변경 | 전후 값 확인(비밀값 제외) | O | 다시 변경 |
 
 ## 8. 감사 로그
 
@@ -218,6 +218,7 @@ AI가 바꾼 파일을 서버가 높은 권한으로 읽거나 실행하면 격�
 | Git | `git.merge`, `git.push`, `git.tag_push`, `git.branch_delete`, `git.repo_create`, `git.repo_delete` |
 | 배포 | `release.build_script_confirm`, `release.deploy`, `release.promote`, `release.rollout`, `release.store_checked` |
 | 실행 통제 | `ticket.cancel`, `engine.dispatch_pause`, `engine.sandbox_check_failed`, `engine.scope_violation` |
+| 시스템 운영 | `system.backup`, `system.log_download`, `system.log_purge`, `system.log_level` |
 
 `audit_logs`는 같은 계정의 서버 프로세스에 대한 위변조 방지가 아니다. 샌드박스 안의 프로세스는 DB에 접근할 수 없다.
 
@@ -241,17 +242,3 @@ AI가 바꾼 파일을 서버가 높은 권한으로 읽거나 실행하면 격�
 | V-4 | SEC-16의 systemd 제한을 켠 서비스 안에서 `bwrap`이 동작하는지 | 5.5절 자가 점검 | 충돌하는 마운트 제한(`PrivateTmp`, `ProtectSystem`)만 해제. `NoNewPrivileges`와 소켓 차단은 유지 |
 | V-5 | snap으로 설치한 `gradle`은 샌드박스에서 실행되지 않을 수 있음 | 빌드 시험 | 프로젝트의 `./gradlew` 사용 |
 | V-6 | DNS 등록과 80·443 개방(C9) | 설치 시 | 4.1절의 터널 |
-
-## 11. 다른 문서에 반영할 항목
-
-| 대상 | 추가 내용 |
-|---|---|
-| `spec/02-architecture.md` | `claude.env`·`master.key`·`keys/` 경로, `<dataRoot>/cache/`·`claude-config/`, `bwrap`을 거치는 프로세스 구조 |
-| `spec/requirements/03-projects.md` | 온보딩 4단계의 저장소 생성과 push 분리(SEC-25), `allowedRoots` 제한과 import 거부(SEC-24) |
-| `spec/design/07-data-model.md` | `auth_sessions.reauth_at INTEGER`. 로그인 실패 횟수·기기 쿠키 해시·사용한 TOTP 구간은 `server_state`에 저장 |
-| `spec/design/08-agent-engine.md` | `--setting-sources user --strict-mcp-config`, 샌드박스 실행(SEC-17), `claude.env` 주입, 변경 범위 제외 경로(SEC-21), 로그 마스킹 후 저장(SEC-32) |
-| `spec/design/09-git-github.md` | SEC-25의 인증 명령 옵션과 `pre-push` 실행, SEC-26의 `git add`, `git worktree add --no-track` |
-| `spec/design/10-release-deploy.md` | 릴리즈 생성·"다시 시작"의 빌드 파일 확인(SEC-35), 배포 승인·승격·비율 조절의 재인증 |
-| `spec/design/12-api.md`, `spec/design/13-ui-ux.md` | 로그인·2단계 인증·재인증·세션 관리·감사 로그 조회 API와 화면, CSRF 토큰 |
-| `spec/operations/14-nfr-logging.md` | 마스킹 규칙, 마스터 키 분리 백업 |
-| `spec/operations/15-deployment-migration.md` | `bwrap` 설치·AppArmor 확인, `devserver admin` CLI, `master.key` 생성, `claude setup-token`, systemd 제한, Caddy `admin off`, 방화벽 |
