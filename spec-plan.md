@@ -55,7 +55,7 @@ Node.js 22 + TypeScript 단일 서버와 반응형 React PWA, SQLite, 서버 내
 - [x] Step 9: Git 브랜치·머지 및 GitHub 연동 설계
 - [x] Step 10: 릴리즈 빌드 및 Google Play 배포 자동화 설계
 - [x] Step 11: 보안, 인증, 외부 접속 요구사항
-- [ ] Step 12: REST API 및 실시간 이벤트 설계
+- [x] Step 12: REST API 및 실시간 이벤트 설계
 - [ ] Step 13: UI/UX 화면 설계 (지라 스타일, 반응형)
 - [ ] Step 14: 비기능 요구사항: 로깅, 모니터링, 성능, 백업
 - [ ] Step 15: 설치, 도메인 연결, 운영 및 기존 방식 전환 가이드
