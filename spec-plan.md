@@ -51,7 +51,7 @@ Node.js 22 + TypeScript 단일 서버와 반응형 React PWA, SQLite, 서버 내
 - [x] Step 5: 기능 요구사항: 개발 워크플로우와 티켓 상태 머신
 - [x] Step 6: 기능 요구사항: spec 문서 관리와 개정 이력
 - [x] Step 7: 데이터 모델 및 저장소 설계
-- [ ] Step 8: AI 실행 엔진 설계
+- [x] Step 8: AI 실행 엔진 설계
 - [ ] Step 9: Git 브랜치·머지 및 GitHub 연동 설계
 - [ ] Step 10: 릴리즈 빌드 및 Google Play 배포 자동화 설계
 - [ ] Step 11: 보안, 인증, 외부 접속 요구사항
