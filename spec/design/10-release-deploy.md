@@ -1,6 +1,6 @@
 # 10. 릴리즈 빌드 및 Google Play 배포 자동화 설계
 
-이 문서는 릴리즈 티켓의 버전 결정, 빌드, 산출물 보관, 최종 시험, 배포 승인, Google Play 배포, 사람이 해야 하는 단계의 안내를 정의한다. 용어와 ID는 `spec/01-overview.md`, 설정 키 `deploy.*`는 `spec/requirements/03-projects.md` 7절, 상태·전이(`T-REL-*`, `holdReason`, `APR-2`)는 `spec/requirements/05-workflows.md` 7절, 테이블은 `spec/design/07-data-model.md` 3.8절, 작업·명령 실행은 `spec/design/08-agent-engine.md`, 브랜치·태그·머지·push는 `spec/design/09-git-github.md`를 따른다. 원문 항목 R15.4.1, R16.2를 다룬다.
+이 문서는 릴리즈 티켓의 버전 결정, 빌드, 산출물 보관, 최종 시험, 배포 승인, Google Play 배포, 사람이 해야 하는 단계의 안내를 정의한다. 용어와 ID는 `spec/01-overview.md`, 설정 키 `deploy.*`는 `spec/requirements/03-projects.md` 7절, 상태·전이(`T-REL-*`, `holdReason`, `APR-2`)는 `spec/requirements/05-workflows.md` 7절, 테이블은 `spec/design/07-data-model.md` 3.8절, 작업·명령 실행은 `spec/design/08-agent-engine.md`, 브랜치·태그·머지·push는 `spec/design/09-git-github.md`, 병렬 실행·빌드 슬롯·자원 일시정지는 `spec/design/19-scheduling-resources.md`, 디스크 정리는 `spec/operations/20-disk-cleanup.md`, 서버 자신의 운영 반영은 `spec/operations/21-self-healing.md`를 따른다. 원문 항목 R15.4.1, R16.2와 R19·R21~R24의 릴리즈 부분을 다룬다.
 
 비밀값 암호화·접근 차단(Step 11), API(Step 12), 화면(Step 13), 로그·백업(Step 14)은 각 담당 문서가 정의한다.
 
@@ -22,6 +22,8 @@
 | FR-REL-10 | 서명 키·서비스 계정 | 저장소 밖에 보관하고 AI와 로그에 노출하지 않는다. | 9 |
 | FR-REL-11 | 수동 단계 안내 | 자동화할 수 없는 단계마다 가이드 문서를 티켓에 만들고 재개 조건을 검사한다. | 10 |
 | FR-REL-12 | 배포 어댑터 | Google Play 이외 대상을 같은 인터페이스로 추가할 수 있다. | 12 |
+| FR-REL-13 | 대상 commit 고정 | 다른 티켓이 병렬로 머지되어도 빌드·시험·승인·업로드의 대상은 태그 commit과 그 산출물 하나다. | 7.3 |
+| FR-REL-14 | 빌드·배포 보호 | 실행 중인 릴리즈 작업은 자원 부족으로 멈추지 않고, 산출물·서명 키는 디스크 정리가 지우지 않는다. | 5.3, 6, 9.1 |
 
 ## 2. 전체 단계와 자동·사람 구분
 
@@ -33,13 +35,13 @@
 | RS-04 | 릴리즈 빌드·산출물 검사 | `building` | 자동 | — |
 | RS-05 | 최종 시험 | `testing` | 자동 | — |
 | RS-06 | 배포 승인 | `release_approval` | 사람 | G-APR(10.4절) → "승인" 또는 "반려" |
-| RS-07 | 머지·태그 push | `merging` | 자동 | push 실패 시 `push_failed`(09 6.3절) |
+| RS-07 | 머지·태그 push | `merging` | 자동 | 다른 머지가 실행 중이면 대기(`merge_queue`). push 실패 시 `push_failed`(09 6.3절) |
 | RS-08 | 업로드·트랙 반영 | `deploying` | 자동 | — |
 | RS-09 | 반영 확인 | `deploying` | 자동 | 조회할 수 없으면 G-VERIFY |
 | RS-10 | 콘솔 작업(최초 등록, 등록정보, 설문, 심사 등) | `manual_step` | 사람 | 10.3절의 가이드별 재개 조건 |
 | RS-11 | 단계적 출시 조절 | `done` 이후 | 사람(버튼) → 자동 실행 | 8.5절 |
 
-자동 단계에는 `claude`를 쓰지 않는다. 릴리즈에서 AI가 하는 일은 실패 원인 분석(`failure_analysis`, 파일 변경 없음)뿐이다(05 7절).
+자동 단계에는 `claude`를 쓰지 않는다. 릴리즈에서 AI가 하는 일은 실패 원인 분석(`failure_analysis`, 파일 변경 없음)뿐이며, 그 역할은 `release_engineer`다(05 7절, 18).
 
 ## 3. 릴리즈 생성 입력 (FR-REL-1)
 
@@ -50,7 +52,7 @@
 | `versionCode` | `flutter`·`android`만 | 정수, 4.2절 | 4.2절의 제안값 |
 | 트랙 | `google_play`만 | `internal`·`alpha`(비공개)·`beta`(공개)·`production` | `deploy.track` |
 | 출시 비율 | X | `production`만. 0 초과 100 이하 %, 100은 전체 출시 | 100 |
-| 출시 노트 | `google_play`만 | 언어별 1~500자(글자 수 상한은 **확인 필요**). `ko-KR` 필수, 다른 언어 추가 가능 | 직전 태그 이후 `done` 티켓의 제목 목록(500자에서 자름) |
+| 출시 노트 | `google_play`만 | 언어별 1~500자(글자 수 상한은 **확인 필요**). `ko-KR` 필수, 다른 언어 추가 가능 | 생성 시점의 `<기본>`에 직전 릴리즈 태그 이후 머지된 티켓의 제목 목록(500자에서 자름) |
 
 - 같은 프로젝트에 종료되지 않은 릴리즈 티켓이 있으면 생성을 거부한다(05 7절).
 - `deploy.target=none`이면 트랙·비율·출시 노트를 받지 않는다. 버전 파일이 없는 `other` 프로젝트는 `versionName`만 받아 태그만 만든다.
@@ -95,8 +97,9 @@
 - `building` 작업(`jobs.kind='build'`, `resource='build'`, `command_runs.kind='deploy_build'`)이 티켓 worktree를 태그 commit에 detach하고 `deploy.buildCommand`(`deploy.target=none`이면 `buildCommand`)를 `bash -c`로 실행한다. 제한 시간은 `commandTimeoutMinutes`다.
 - Android 우선 지원: `flutter build appbundle --release`, `./gradlew bundleRelease`. 업로드 형식은 AAB만 지원한다(APK 업로드는 초기 버전에서 제외).
 - 빌드 전에 worktree의 기존 `deploy.artifactPath` 파일을 지워 이전 산출물이 섞이지 않게 한다. 이 경로가 Git 추적 파일이면 지우지 않고 T-C-06이다.
-- 서명 값은 9.2절의 방법으로 **이 명령에만** 전달한다.
-- 자동 재시도는 없다(08 7.3절). 실패하면 로그 끝 200줄을 코멘트에 남기고 `failure_analysis`를 1회 등록한다.
+- 빌드 전에 worktree 안의 `build/`, `app/build/`, `android/build/`, `android/app/build/` 중 Git 추적 파일이 0개인 폴더를 지운다. 이전 시도의 중간 산출물을 재사용하지 않기 위해서다.
+- 서명 값은 9.2절의 방법으로 **이 명령에만** 전달한다. SEC-35의 확인은 생성 시점의 `<기본>` 기준이므로, 그 뒤 브랜치 생성(T-REL-01) 전에 다른 티켓이 빌드 관련 파일을 바꿔 머지했으면 서명 값을 주지 않고 T-C-06이다. 이때 "재시도"는 같은 결과이므로 "다시 시작"에서 변경 목록을 다시 확인한다.
+- 자동 재시도는 없다(08 7.3절). 실패하면 로그 끝 200줄을 코멘트에 남기고 `failure_analysis`를 1회 등록한다. 유일한 예외는 19 9절의 캐시 락 실패(`Timeout waiting to lock`) 30초 후 1회 재실행이다.
 
 ### 5.2 산출물 검사
 
@@ -112,6 +115,26 @@
 
 - `bundletool`(JAR)은 호스트에 별도 설치한다. 서버 설정 `server.env`의 `BUNDLETOOL_JAR`로 지정하며, 없으면 RS-02 사전 점검에서 불합격이다.
 - `deploy.target=none`은 AC-5만 검사하고, `deploy.artifactPath`가 있으면 그 파일을 6절에 따라 보관한다.
+
+### 5.3 병렬 실행 중의 빌드와 자원 (FR-REL-14)
+
+릴리즈 중에도 같은 프로젝트와 다른 프로젝트의 티켓은 계속 실행·머지된다. 서버는 개발 티켓의 배정이나 머지를 릴리즈 때문에 막지 않는다.
+
+| 항목 | 규칙 |
+|---|---|
+| 빌드 슬롯 | `build`·`test` 작업은 `maxConcurrentBuilds`(기본 1)의 슬롯을 잡는다. 없으면 `queue.blockedBy=build_slot`(`빌드 순서 대기`)이다. |
+| 격리 | 릴리즈 티켓 전용 worktree와 샌드박스를 쓴다. 산출물 폴더를 다른 worktree와 공유·링크하지 않는다. |
+| 시험 포트 | `testCommand`와 배포 빌드에도 19 9절의 `DEVSERVER_PORT_BASE`·`DEVSERVER_PORT_COUNT`·`PORT`를 전달한다. |
+| `exclusiveTests=true` | `deploy.buildCommand`도 `testCommand`와 같이 그 프로젝트에서 한 번에 1개만 실행한다. |
+| Gradle | 배포 빌드에는 `GRADLE_OPTS=-Dorg.gradle.daemon=false -Dorg.gradle.caching=false`를 전달한다. 서명 값을 가진 데몬을 남기지 않고, 다른 티켓이 만든 빌드 캐시 결과를 쓰지 않는다(V-10). |
+| 의존성 캐시 | `<dataRoot>/cache/<slug>/`는 같은 프로젝트의 AI·명령도 쓸 수 있다(11 5.2절). 받은 의존성의 변조는 7.3절의 보장 범위 밖의 남는 위험이다. |
+
+**자원 일시정지 금지**: 릴리즈 티켓의 `version`·`build`·`test`·`merge`·`deploy` 작업은 **실행을 시작한 뒤에는** 메모리·부하·디스크 부족(비상 정지 포함)을 이유로 멈추지 않는다. 일시정지 대상은 19 7.1절 순서의 다른 작업에서 고른다.
+
+- 개발 티켓의 `build`·`test` 작업은 기존대로 일시정지 대상이다. 릴리즈의 `failure_analysis`(AI)도 대상이다.
+- 시작 전에는 19 6.3절의 배정 조건을 똑같이 적용한다. 예: `E=2.1GiB`면 릴리즈 빌드는 `자원 대기`로 기다린다.
+- 자원 부족으로 명령이 실패하면(OOM 종료, `ENOSPC`) T-C-06이며 "재시도"가 같은 태그 commit에서 처음부터 빌드한다. 부분 산출물은 보관·승인하지 않는다.
+- 관리자의 "일시정지"·"취소"는 05 10절대로 할 수 있다.
 
 ## 6. 산출물 보관 (FR-REL-4)
 
@@ -129,6 +152,8 @@
 | `done` | 프로젝트별 최근 10개 릴리즈는 계속 보관, 그보다 오래된 것은 완료 90일 후 파일 삭제 |
 | `canceled`, 이전 `attempt_no` | 30일 후 파일 삭제 |
 | 프로젝트 삭제 | 07 6절의 물리 삭제 때 함께 삭제 |
+
+**디스크 정리 보호**: `<dataRoot>/artifacts/` 전체(AAB, `release.json`, 매핑 파일)는 20의 자동 삭제 허용 목록에도 삭제 후보에도 넣지 않는다. 여유 공간이 2GB 미만이어도, 관리자 승인으로도 정리 화면에서 지울 수 없다. 삭제는 위 표의 보존 기간 만료와 프로젝트 삭제뿐이며, 디스크가 부족해도 기간을 줄이지 않는다. 종료되지 않은 릴리즈 티켓의 worktree와 프로젝트 캐시는 진행 중 프로젝트로 보호된다(20 3.1절).
 
 파일을 지워도 `releases` 행과 SHA-256은 남기고 화면에 "산출물 만료"를 표시한다. 매핑 파일의 Play 업로드(`edits.deobfuscationfiles`)는 파일이 있을 때 8.3절에서 함께 하며, 실패는 경고만 남긴다.
 
@@ -151,7 +176,7 @@
 | 트랙, 출시 비율 | `production`, 10% |
 | 대상 commit, 태그 | `a1b2c3d`, `v1.2.0` |
 | 산출물 | 파일명, 크기, SHA-256, 서명 인증서 SHA-256, 다운로드 링크 |
-| 포함 변경 | 직전 릴리즈 태그 이후 `done` 티켓 목록과 commit 수 |
+| 포함 변경 | 머지 commit이 태그 commit의 조상이고 직전 릴리즈 태그의 조상이 아닌 티켓 목록과 commit 수(`done` 시각이 아니라 Git 이력으로 판정) |
 | 빌드·시험 결과 | 명령, 종료 코드, 소요 시간, 로그 링크, "시험 명령 없음" 경고 |
 | 출시 노트 | 언어별 전문 |
 | 경고 | 이 빌드에 없는 기본 브랜치 commit 수, 원격 버전 미확인, 직전 단계적 출시가 진행·중단 상태 |
@@ -160,12 +185,39 @@
 
 **승인 없는 배포 금지**
 
-1. 사람의 승인 없이 배포는 **어떤 경로로도 실행되지 않는다**. AI, Slack 답글, `onConflict=auto`, 설정, 재시작 복구, "재시도"는 승인을 대신할 수 없다(APR-2, KPI-6).
-2. 승인은 로그인한 관리자의 웹 "승인" 버튼뿐이며 감사 로그에 남는다. 배포 승인·승격과 출시 비율 확대·재개·전체 출시에는 재인증이 필요하다(11 7절). 출시 중단은 긴급 조치라 재인증하지 않는다.
+1. 사람의 승인 없이 배포는 **어떤 경로로도 실행되지 않는다**. AI, 코멘트 본문, `onConflict=auto`, 설정, 재시작 복구, "재시도", 자가 장애의 자동 반영(13절)은 승인을 대신할 수 없다(APR-2, KPI-6).
+2. Slack은 발송 전용이다(04 6.1절). 승인 요청·수동 단계 알림은 요약(500자 이내)과 웹 링크만 보낸다. 승인은 로그인한 관리자의 웹 "승인" 버튼뿐이며 감사 로그에 남는다. 배포 승인·승격과 출시 비율 확대·재개·전체 출시에는 재인증이 필요하다(11 7절). 출시 중단은 긴급 조치라 재인증하지 않는다.
 3. 서버는 `merging`·`deploying` 진입 시와 Play 쓰기 호출(업로드, 트랙 변경, edit commit) 직전에 `approvals`에서 `state='approved'`이고 버전·commit·SHA-256이 일치하는 행을 확인한다. 없으면 호출하지 않고 T-C-06이며 감사 로그에 `result='denied'`를 남긴다.
 4. 대상이 달라지면 요청을 만료한다(T-REL-06).
 5. 8.5절의 단계적 출시 조절은 버튼 확인 1회가 그 변경에 대한 승인이며 감사 로그에 전후 값을 남긴다.
 6. `claude` 프로세스는 서비스 계정 키와 서명 키를 받지 않는다(9.3절).
+
+### 7.3 병렬 실행 중 대상 commit 고정 (FR-REL-13)
+
+대상 commit `T`는 `releases.tag_commit_sha`(버전 태그가 가리키는 commit)다. `<기본>`이 얼마나 앞서 가도 한 시도(`attempt_no`) 안에서 `T`는 바뀌지 않는다.
+
+| ID | 시점 | 확인 | 어긋나면 |
+|---|---|---|---|
+| PIN-1 | 빌드 직전·직후, 시험 직전 | worktree HEAD = 로컬 태그의 commit = `T`. 직전에는 `git status --porcelain`도 빈 값(직후의 추적 파일 변경은 AC-5) | T-C-06, 산출물을 보관·승인하지 않음 |
+| PIN-2 | 산출물 보관 | 임시 이름으로 복사한 뒤 이름을 바꿔 확정하고 `release.json`에 `T`와 SHA-256 기록. 확정한 파일은 덮어쓰지 않는다. 승인 요청 전의 "재시도"로 다시 빌드하면 새 파일과 SHA-256으로 통째로 교체한다 | T-C-06 |
+| PIN-3 | 승인 요청·승인 | `approvals.commit_sha=T`, `artifact_sha256`=보관 파일의 값 | 요청 만료(T-REL-06) |
+| PIN-4 | `merging` | 로컬 태그 = `T`이고 `ticket/<키>`가 `T`를 포함 | T-C-06 |
+| PIN-5 | Play 쓰기 호출 직전 | 7.2절 3항 | 호출하지 않음 |
+
+**다른 티켓의 머지 처리**
+
+| 상황 | 처리 | 승인 |
+|---|---|---|
+| 브랜치 생성 후 다른 티켓이 `<기본>`에 머지 | 릴리즈 브랜치에 가져오지 않는다. 산출물에 포함하지 않으며 다음 릴리즈 대상이다 | 유지 |
+| 승인 대기 중 다른 머지 | 승인 화면이 열릴 때마다 `git rev-list --count T..<기본>`으로 "이 빌드에 없는 commit 수"를 다시 계산해 표시 | 유지(만료 사유 아님) |
+| 그 변경도 넣고 싶음 | 관리자가 "반려" → "다시 시작". 새 `T`로 빌드·시험·승인을 다시 한다 | 만료 |
+| 릴리즈 `merge` 차례에 `<기본>`이 앞서 있음 | 최신 `D`에 `--no-ff`로 머지(09 5.0절). 머지 commit `M`은 배포 대상이 아니며 다시 빌드·시험하지 않는다. 태그는 `T`에 그대로 둔다 | 유지 |
+| 머지 충돌 | 수정 티켓 없이 T-C-06. "다시 시작" 또는 "취소"(09 5.3절) | "다시 시작"이면 만료 |
+| 그 사이 원격 `<기본>` 변경으로 push 거부 | 09 6.3절 "다시 머지". `T`와 산출물은 같다 | 유지 |
+
+예: `SHOP-30`이 `T=a1b2c3d`로 승인 대기 중일 때 `SHOP-31`의 수정이 `main`에 머지된다. 승인하면 `a1b2c3d`에서 만든 AAB가 올라가고 `v1.2.0`도 `a1b2c3d`를 가리킨다. `main`에는 두 변경이 모두 있으며, `SHOP-31`은 `v1.2.0`의 "포함 변경"에 없다.
+
+확인 시나리오: 빌드·승인 대기·머지의 각 시점에 다른 티켓의 머지를 주입해도, 업로드한 파일의 SHA-256 = 승인 값이고 태그 commit = `approvals.commit_sha`여야 한다.
 
 ## 8. Google Play 배포 (FR-REL-7)
 
@@ -273,6 +325,7 @@ Play App Signing을 사용해 앱 서명 키는 Google이 보관하고, 서버�
 | 키 저장소 암호, 키 별칭, 키 암호 | DB 암호문(11 SEC-28) | `name='android_store_password'`·`'android_key_alias'`·`'android_key_password'`, `storage='db'` |
 | Play 서비스 계정 JSON 키 | `server.env`의 `PLAY_SERVICE_ACCOUNT_FILE`(전역) 또는 `…/keys/<slug>/play-sa.json`(프로젝트, 우선) | `name='play_service_account'`, `storage='env'` 또는 `'file'` |
 
+- **디스크 정리 보호**: 키 저장소와 서비스 계정 키는 `~/.config/devserver/` 아래에만 둔다. 이 위치는 20 3.2절 P4의 보호 대상이라 자동 삭제와 삭제 후보에서 항상 빠진다. `PLAY_SERVICE_ACCOUNT_FILE`이 이 폴더 밖을 가리키면 사전 점검(9.4절)에서 불합격이다.
 - 이 파일들은 프로젝트 폴더, worktree, 로그, `dataRoot`의 산출물 폴더에 두지 않는다. `worktreeCopyFiles`에 `*.jks`, `*.keystore`, `*service-account*.json`, `key.properties`를 지정하면 거부한다.
 - 화면은 "설정됨/미설정"과 인증서 SHA-256 지문만 보여 준다. 저장한 비밀값을 다시 내려받는 기능은 없다.
 - 업로드 키의 백업은 관리자의 책임이며 설정 화면에 안내한다. 분실 시 콘솔의 업로드 키 재설정을 쓴다(G-KEY, 절차는 **확인 필요**).
@@ -302,7 +355,7 @@ RS-02 사전 점검(프로젝트 설정 화면의 "연결 확인"과 동일):
 | 설정 | `deploy.packageName`·`buildCommand`·`artifactPath`·`versionFile`이 있음 |
 | 도구 | 빌드 도구(`flutter` 또는 `gradlew`), JDK, `bundletool` |
 | 서명 | 키 파일을 읽을 수 있고 암호·별칭으로 `keytool -list` 성공 |
-| 서비스 계정 | 토큰 발급 → `edits.insert` 후 `edits.delete` 성공. 404면 최초 등록 전으로 판정해 점검은 통과시키고 승인 요청에 표시(G-APP) |
+| 서비스 계정 | 키 파일이 `~/.config/devserver/` 아래에 있음. 토큰 발급 → `edits.insert` 후 `edits.delete` 성공. 404면 최초 등록 전으로 판정해 점검은 통과시키고 승인 요청에 표시(G-APP) |
 
 ## 10. 수동 단계 가이드 (FR-REL-11)
 
@@ -392,6 +445,7 @@ RS-02 사전 점검(프로젝트 설정 화면의 "연결 확인"과 동일):
 | V-7 | `versionCode` 상한, 출시 노트 길이, 할당량, 번들 응답의 `sha256` | API 문서 | 2,100,000,000 / 500자 / 429 재시도 / 없으면 비교 생략 |
 | V-8 | 정책 설문의 API 지원 범위, 업로드 키 재설정 절차 | Play Console 도움말 | 수동 |
 | V-9 | 대상 API 수준 등 업로드 거부 정책 | 업로드 오류, 정책 공지 | 거부 사유를 그대로 표시하고 이슈 티켓 제안 |
+| V-10 | `GRADLE_OPTS`의 `-Dorg.gradle.caching=false`가 `flutter`·`gradlew` 빌드에 적용되는지(Google Play 제약이 아닌 빌드 도구 확인) | `--info` 빌드 로그에 `FROM-CACHE`가 없는지 확인 | 적용됨. 적용되지 않으면 서버 생성 init 스크립트로 끈다 |
 
 ## 12. 비 Android 배포 어댑터 확장 지점 (FR-REL-12)
 
@@ -422,3 +476,18 @@ interface DeployAdapter {                        // adapters/deploy/<id>/
 
 - 초기 구현은 `google_play`와 `none`(배포 없음: 머지·태그까지)이다. `none`은 AAB 검사·Play 호출·콘솔 가이드를 모두 생략한다.
 - Apple App Store, 서버 배포 등은 범위 제외(`spec/01-overview.md` X3)다.
+
+## 13. 서버 자신의 운영 반영과의 구분
+
+자가 장애 수정을 이 서비스에 반영하는 절차(21 7·8절)는 이 문서의 릴리즈와 별개다. 21의 "낮음" 등급 자동 반영은 Google Play의 "승인 없는 배포 금지"(7.2절)에 예외를 만들지 않는다.
+
+| 구분 | 릴리즈·Google Play 배포(이 문서) | 서버 운영 반영(21) |
+|---|---|---|
+| 대상 | 관리자가 만든 `release` 티켓의 프로젝트 | 기본 프로젝트(이 서비스)의 자가 장애 수정. 기본 프로젝트는 릴리즈 티켓을 만들 수 없다 |
+| 승인 | 항상 필요(APR-2, `approvals.kind='release'`) | AA-1~AA-8을 모두 통과하면 불필요, 아니면 `approvals.kind='apply'` |
+| 태그 | `v<versionName>` | `devserver-vX.Y.Z`(09 3.4절) |
+| 상태 | 티켓 상태(`versioning`~`done`) | `applyState` |
+| 설정 | `deploy.*` | `selfHeal.*`(`selfHeal.autoApply`는 Play 배포에 영향 없음) |
+
+- 운영 반영은 실행 중 작업이 0개가 될 때까지 기다리고 강제 중단하지 않으므로(21 8.2절 4단계) 실행 중인 릴리즈 빌드·업로드를 끊지 않는다. 대기 중 새 릴리즈 작업은 `dispatch_paused`로 기다린다.
+- 서버가 재시작되어도 DB의 배포 승인 기록은 유지된다. 업로드 재개는 8.4절의 원격 조회부터 한다.
