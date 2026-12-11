@@ -1,6 +1,6 @@
 # 15. 설치, 도메인 연결, 운영 및 기존 방식 전환 가이드
 
-이 문서는 빈 Ubuntu 호스트에 서버를 설치해 `dev.devcarrot26.com`으로 공개하고, 기존 Bash 스크립트 방식에서 전환하는 절차를 정의한다. 용어와 ID는 `spec/01-overview.md`, 경로·프로세스 모델은 `spec/02-architecture.md`, 실행 엔진은 `spec/design/08-agent-engine.md`, 보안 요구(`SEC-N`)는 `spec/operations/11-security.md`, 로그·백업(`NFR-N`)은 `spec/operations/14-nfr-logging.md`를 따른다.
+이 문서는 빈 Ubuntu 호스트에 서버를 설치해 `dev.devcarrot26.com`으로 공개하고, 기존 Bash 스크립트 방식에서 전환하는 절차를 정의한다. 용어와 ID는 `spec/01-overview.md`, 경로·프로세스 모델은 `spec/02-architecture.md`, 실행 엔진은 `spec/design/08-agent-engine.md`, 보안 요구(`SEC-N`)는 `spec/operations/11-security.md`, 로그·백업(`NFR-N`)은 `spec/operations/14-nfr-logging.md`, 병렬·자원은 `spec/design/19-scheduling-resources.md`, 디스크 정리와 권한 도우미는 `spec/operations/20-disk-cleanup.md`, 기본 프로젝트·자동 반영은 `spec/operations/21-self-healing.md`를 따른다.
 
 ## 1. 읽는 법과 전제
 
@@ -14,22 +14,40 @@
 | 구분 | 경로 |
 |---|---|
 | 서버 설치(실행본) | `/home/hennylim/apps/devserver/releases/<버전>/`, 현재 버전은 심볼릭 링크 `/home/hennylim/apps/devserver/current` |
-| 서버 개발 저장소(소스) | `/home/hennylim/project/dev-agent-claude/` |
+| 서버 개발 저장소(소스, 기본 프로젝트) | `/home/hennylim/project/dev-agent-claude/`(`SYSTEM_REPO_PATH`) |
+| 업데이트·감시(선택, root 소유) | `/usr/local/lib/devserver-updater/` |
+| 권한 도우미(선택, root 소유) | `/usr/local/lib/devserver-rootd/` |
 | 설정·비밀값 | `/home/hennylim/.config/devserver/`(700) |
 | 데이터 | `/home/hennylim/.local/share/devserver/`(`dataRoot`, 700) |
 | 관리 대상 프로젝트 | `/home/hennylim/project/<slug>/` |
 
-실행본과 개발 저장소는 반드시 분리한다. 개발 저장소에서 서버를 직접 실행하면 AI의 변경이 실행 중인 코드를 바꾸고, SEC-24에 따라 그 저장소를 프로젝트로 import할 수 없다.
+실행본과 개발 저장소는 반드시 분리한다. 개발 저장소에서 서버를 직접 실행하면 AI의 변경이 실행 중인 코드를 바꾸고, SEC-24에 따라 그 저장소를 기본 프로젝트로 등록할 수 없다(5.9절의 기본 프로젝트 확인).
 
 ## 2. 호스트 요구사항
 
 | 항목 | 최소 | 권장(현재 호스트, 2026-12-11 확인) |
 |---|---|---|
 | OS | Ubuntu 24.04 LTS 이상, x86_64, systemd | Ubuntu 26.04.1 LTS |
-| CPU / 메모리 | 4스레드 / 8GiB(`maxConcurrentRuns=1`) | 12스레드 / 12GiB(`maxConcurrentRuns=2`) |
-| 디스크 여유 | 40GB | 60GB 이상. 15GB 미만이면 경고, 5GB 미만이면 배정 중단(14 3.2절) |
+| CPU / 메모리 | 4스레드 / 8GiB(`maxConcurrentRuns=1`, `maxConcurrentBuilds=1`) | 12스레드 / 12GiB(`maxConcurrentRuns=2`, `maxConcurrentBuilds=1`) |
+| 디스크 여유 | 40GB | 60GB 이상. 15GB 미만이면 경고와 자동 정리(20), 5GB 미만이면 배정 중단, 2GB 미만이면 실행 중 작업 일시정지(19 6.1절) |
 | 백업용 저장소 | 없어도 설치 가능(경고 표시) | 다른 디스크 또는 마운트한 원격 저장소 |
 | 네트워크 | 밖으로 HTTPS 가능 | 공인 IP + 80·443 개방(6절) |
+
+### 2.1 병렬 실행 기준 사양
+
+기준 호스트는 12스레드 / 12GiB다. 03 7.2절의 `resources.*` 기본값과 14의 성능 목표(NFR)는 이 사양에서 AI run 2개 + 빌드 1개를 동시에 실행하는 것을 전제로 한다. 소비량 가정(OS·서버 2GiB, AI run 1개 1.5GiB, Android 빌드 1개 4GiB)은 **확인 필요**다(19 6.2절).
+
+| 호스트 | 설치 때 정할 값 | 동작 |
+|---|---|---|
+| 12스레드 / 12GiB(기준) | 기본값 유지 | AI 2개 + 빌드 1개. 가용 메모리 3GiB 미만이면 새 배정 보류, 1.5GiB 미만이 15초 지속되면 1개씩 일시정지 |
+| 4~11스레드 / 8~11GiB(최소) | `maxConcurrentRuns=1` | AI 1개. Android 빌드 중에는 새 배정이 보류될 수 있음 |
+| 12스레드 초과 / 24GiB 이상 | 시험 후 `maxConcurrentRuns`를 1씩 올림(상한 8) | 상한을 올려도 19 6.1절의 자원 조건을 통과해야 배정 |
+
+- 상한은 웹의 전역 설정에서 바꾼다. 서버는 상한 값을 스스로 바꾸지 않고 자원 상태에 따라 0~상한 사이에서 실행한다.
+- 병렬 시험은 포트 20000~21599를 쓴다(19 9절). 이 범위를 쓰는 다른 서비스는 두지 않는 것을 권장하며, 열린 포트가 있는 번호는 서버가 건너뛴다.
+- **확인**: `nproc`, `free -g`(`total` 열), `df -h ~`.
+
+### 2.2 도구
 
 | 도구 | 기준 버전 | 용도 | 설치 위치 |
 |---|---|---|---|
@@ -39,6 +57,7 @@
 | `claude` | 2.1.341 이상(08 4.1절의 옵션 확인 버전) | AI 실행 | `~/.local/bin` |
 | `bwrap` | 0.11.1에서 확인 | 샌드박스(필수, SEC-17) | `/usr/bin` |
 | `rsync`, `flock`, `curl`, `openssl` | 배포판 기본 | 백업, 락, 확인 | `/usr/bin` |
+| polkit(`pkaction`) | 배포판 기본 | 업데이트 프로세스의 서비스 재시작 권한(5.12절, 선택) | `/usr/bin` |
 | Caddy | 2.x | 리버스 프록시(터널 방식이면 불필요) | `/usr/bin` |
 | JDK, Flutter SDK, Android SDK, `bundletool` | JDK 17 이상, 나머지는 대상 앱이 요구하는 버전 | Android·Flutter 프로젝트만 | `/usr`, `~/sdk/flutter`, `~/android-sdk`, `~/tools/bundletool.jar` |
 
@@ -56,7 +75,7 @@
 | H-6 | 2단계 인증 앱 | 스마트폰의 TOTP 앱, 복구 코드 10개를 보관할 곳 | 필수 | 5.9절 |
 | H-7 | 비밀 보관처 | `master.key`와 설정 묶음을 **서로 다른 곳**에 보관(암호 관리자, 오프라인 매체) | 필수 | 5.10절 |
 | H-8 | Google Play | 개발자 계정, 서비스 계정 JSON, Play Console 권한 부여(10의 G-SA), 앱 최초 등록·업로드(G-APP), 업로드 키 | 릴리즈를 쓸 때 | 서버의 릴리즈 사전 점검 |
-| H-9 | Slack | 봇을 만들고 토큰 발급, 채널 초대, 채널 ID, 관리자의 Slack 사용자 ID(SEC-15). 답글 없이 알림만 받으면 Webhook URL | 선택 | 시험 알림 수신 |
+| H-9 | Slack(발송 전용) | 둘 중 하나. ① Bot Token(scope는 `chat:write` 하나)과 채널 ID, 봇을 채널에 초대 ② Incoming Webhook URL(SEC-15) | 선택 | 시험 알림 수신 |
 | H-10 | 외부 감시 | `https://dev.devcarrot26.com/healthz`를 5분마다 확인하는 서비스 | 선택(권장) | 시험 알림 수신 |
 | H-11 | 정전 대비 | BIOS의 "전원 복구 시 자동 켜짐" 설정 | 권장 | 전원 차단 시험 |
 
@@ -64,10 +83,10 @@
 
 | 영역 | [사람] 판단·인증 | [명령] 관리자가 실행 | [자동] |
 |---|---|---|---|
-| 설치 | BIOS, 비밀 보관 | 패키지 설치, 빌드, `devserver init`, unit 등록 | 부팅 시 시작, 장애 재시작, watchdog |
+| 설치 | BIOS, 비밀 보관, 선택 구성 요소(업데이트·감시, 권한 도우미) 설치 여부 | 패키지 설치, 빌드, `devserver init`, unit 등록 | 부팅 시 시작, 장애 재시작, watchdog, 기본 프로젝트 등록 |
 | 도메인·TLS | DNS 레코드, 공유기·Cloudflare 설정 | Caddyfile 배치, 방화벽 | 인증서 발급·갱신, HTTPS 전환 |
 | 인증 | `gh`·`claude` 로그인, TOTP 등록 | `devserver admin create` | 세션 만료, 로그인 제한 |
-| 운영 | 업데이트·롤백 결정, 복구 연습 | 업데이트·롤백 명령 | 마이그레이션, 백업, 로그 정리, 상태 점검 |
+| 운영 | 반영 승인("낮음" 외 등급), 수동 업데이트·롤백 결정, 정리 후보 승인, 복구 연습 | 수동 업데이트·롤백 명령 | 마이그레이션, 백업, 로그·디스크 정리, 상태 점검, 자가 장애 티켓, 조건을 통과한 "낮음" 수정의 반영·롤백 |
 | 전환 | 티켓 작성, 완료 여부 판단 | 스크립트 중지 | 프로젝트 감지, 락 확인, 대기 |
 
 ## 4. 환경 설정 파일
@@ -93,8 +112,9 @@
 | `SESSION_SECRET` | 32바이트 난수(base64) | O | `init` |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` | Web Push 키 쌍 | O | `init` |
 | `VAPID_SUBJECT` | `mailto:<관리자 주소>` | O | 관리자 |
-| `SLACK_BOT_TOKEN`, `SLACK_CHANNEL`, `SLACK_WEBHOOK_URL` | H-9의 값 | X | 관리자 |
-| `PLAY_SERVICE_ACCOUNT_FILE` | `/home/hennylim/.config/devserver/keys/play-sa.json` | 릴리즈 | 관리자 |
+| `SYSTEM_REPO_PATH` | `/home/hennylim/project/dev-agent-claude` | O | `init` |
+| `SLACK_BOT_TOKEN` + `SLACK_CHANNEL`, 또는 `SLACK_WEBHOOK_URL` | H-9의 값(발송 전용) | X | 관리자 |
+| `PLAY_SERVICE_ACCOUNT_FILE` | `/home/hennylim/.config/devserver/keys/play-sa.json`(`~/.config/devserver/` 아래만 허용) | 릴리즈 | 관리자 |
 | `BUNDLETOOL_JAR` | `/home/hennylim/tools/bundletool.jar` | 릴리즈 | 관리자 |
 
 - 값을 바꾼 뒤에는 `sudo systemctl restart devserver`가 필요하다. 웹에서는 바꾸지 않는다.
@@ -107,7 +127,7 @@
 ```bash
 sudo apt update && sudo apt full-upgrade -y
 sudo apt install -y git gh bubblewrap rsync curl openssl util-linux build-essential \
-  unattended-upgrades ufw caddy
+  unattended-upgrades ufw caddy polkitd
 sudo dpkg-reconfigure -plow unattended-upgrades          # 보안 업데이트 자동 적용(RR-4)
 sudo systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target   # INH-35
 sudo timedatectl set-ntp true
@@ -176,9 +196,17 @@ sudo ln -sfn /home/hennylim/apps/devserver/current/apps/server/bin/devserver /us
 devserver init
 ```
 
+`devserver init`은 기본 프로젝트의 저장소 경로를 `SYSTEM_REPO_PATH`에 적는다(기본 `/home/hennylim/project/dev-agent-claude`). 다른 경로를 쓰면 서버를 시작하기 전에 `server.env`를 고친다. 개발 저장소는 실행본과 별도로 clone해 둔다.
+
+```bash
+[ -d ~/project/dev-agent-claude/.git ] || \
+  git clone https://github.com/<소유자>/dev-agent-claude.git ~/project/dev-agent-claude
+git -C ~/project/dev-agent-claude branch --show-current     # main
+```
+
 `devserver init`은 [자동]으로 설정·데이터 폴더(700), `server.env`(600), `master.key`(600), 세션 키, VAPID 키를 만든다. 이미 있는 파일은 덮어쓰지 않는다. 이어서 `server.env`의 `VAPID_SUBJECT`와 필요한 선택 값을 편집한다.
 
-**확인**: `stat -c '%a %n' ~/.config/devserver ~/.config/devserver/*`에서 폴더 700, 파일 600이다.
+**확인**: `stat -c '%a %n' ~/.config/devserver ~/.config/devserver/*`에서 폴더 700, 파일 600이고, `grep '^SYSTEM_REPO_PATH=' ~/.config/devserver/server.env`의 경로가 Git 저장소다.
 
 ### 5.6 `claude` 토큰 [사람]
 
@@ -267,7 +295,15 @@ devserver admin create        # 사용자 이름과 12~128자 암호를 대화�
 
 브라우저에서 `https://dev.devcarrot26.com`에 로그인해 TOTP를 등록하고 복구 코드 10개를 보관한다(SEC-2). 설정에서 `projectsRoot`, `allowedRoots`를 확인하고, 스마트폰은 홈 화면에 추가한 뒤 "알림 켜기"를 누른다(iOS·iPadOS는 16.4 이상, 홈 화면 앱에서만 푸시 동작).
 
-**확인**: 시스템 화면의 점검 항목이 모두 통과하고, 시험 알림이 PC와 스마트폰에 도착한다.
+**확인**: 시스템 화면의 점검 항목이 모두 통과하고, 시험 알림이 PC와 스마트폰에 도착한다. Slack을 설정했으면 시험 알림이 채널에도 도착한다.
+
+**기본 프로젝트 확인** [자동 등록] → [사람]: 서버는 기동 때 `SYSTEM_REPO_PATH`를 삭제할 수 없는 프로젝트로 1번만 등록한다(03 8.1절). 마법사는 없다.
+
+| 확인 | 통과 기준 | 실패 시 |
+|---|---|---|
+| 프로젝트 목록 | `dev-agent-claude`(접두어 `DEV`)에 "기본 프로젝트" 배지, 상태 `active`, 삭제·보관 버튼 없음 | `setup` 상태면 경로·Git 저장소를 고치고 "다시 점검". 목록에 없으면 `action_required` 알림의 사유(`slug`·접두어 충돌, 실행본과 경로 겹침)를 해결하고 재시작 |
+| 설정의 명령 | `npm ci`, `npm run lint`, `npm test`, `npm run build` | 값을 입력(재인증). 하나라도 비면 자동 반영이 되지 않음(AA-8) |
+| 원격 | `git -C ~/project/dev-agent-claude ls-remote origin` 성공 | 5.4절 |
 
 ### 5.10 백업 설정과 비밀 보관 [사람]
 
@@ -280,6 +316,8 @@ devserver admin create        # 사용자 이름과 12~128자 암호를 대화�
 
 ### 5.11 설치 완료 점검
 
+선택 구성 요소를 설치하려면 5.12·5.13절을 먼저 끝낸 뒤 점검한다.
+
 | # | 항목 | 통과 기준 |
 |---|---|---|
 | 1 | 재부팅(`sudo reboot`) | 로그인 없이 60초 안에 `/healthz`가 `ok` |
@@ -288,7 +326,130 @@ devserver admin create        # 사용자 이름과 12~128자 암호를 대화�
 | 4 | 외부 포트 검사 | 80·443(과 선택한 SSH)만 열림(SEC-9). 터널 방식은 열린 포트 없음 |
 | 5 | 샌드박스 | `devserver check` 통과, 검증 명령 `cat ~/.config/devserver/server.env`가 실패(SEC-17) |
 | 6 | 서비스 권한 | 검증 명령 `sudo -n true`, `docker ps`가 실패(SEC-16) |
-| 7 | 시험 프로젝트 1개 | 온보딩 → 티켓 → AI run → 질문 알림 → 답변 → commit·push까지 완료 |
+| 7 | 시험 프로젝트 1개 | 온보딩 → 티켓 → AI run → 질문 알림 → 웹에서 답변 → commit·push까지 완료 |
+| 8 | 기본 프로젝트 | 5.9절의 표 3개 항목 통과 |
+| 9 | 업데이트·감시(5.12절 설치 시) | 시스템 화면의 `updater` 상태 정상, 5.12절 확인 통과. 미설치면 "수동 업데이트" 안내가 보임 |
+| 10 | 권한 도우미(5.13절 설치 시) | 시스템 화면의 `rootd` 상태 정상, 5.13절 확인 통과. 미설치면 설치 안내가 보임 |
+
+### 5.12 업데이트·감시 프로세스 [명령] (선택, 자동 반영에 필요)
+
+설치하지 않으면 자동 반영과 "반영 승인" 버튼이 꺼지고 업데이트는 8.1절로만 한다. 서버 중단 알림(21 9절)도 없다.
+
+| unit | 실행 계정 | 하는 일 |
+|---|---|---|
+| `devserver-updater.path` | — | `<dataRoot>/update/request.json`이 생기면 서비스를 시작 |
+| `devserver-updater.service` | `hennylim` | 빌드, 시험 기동, 백업, 전환, 점검, 관찰, 롤백(21 8절) |
+| `devserver-monitor.timer`·`.service` | `hennylim` | 1분마다 `/healthz` 확인, 연속 3회 실패면 Slack 알림(21 9절) |
+
+실행 파일의 소스는 저장소의 `deploy/updater/`, unit과 polkit 규칙은 `deploy/`에 있다(02 6.1절). 실행 파일은 `/usr/bin/node`로 실행하는 의존성 없는 JavaScript다. 설치 전에 내용을 읽고, `User=`와 polkit 규칙의 계정 이름이 서버 실행 계정과 같은지 확인한다.
+
+```bash
+cd ~/apps/devserver/current/deploy
+sudo install -d -o root -g root -m 755 /usr/local/lib/devserver-updater
+sudo install -o root -g root -m 644 updater/*.js /usr/local/lib/devserver-updater/
+sudo install -o root -g root -m 644 devserver-updater.service devserver-updater.path \
+  devserver-monitor.service devserver-monitor.timer /etc/systemd/system/
+sudo install -o root -g root -m 644 49-devserver-updater.rules /etc/polkit-1/rules.d/
+sudo systemctl daemon-reload
+sudo systemctl enable --now devserver-updater.path devserver-monitor.timer
+```
+
+unit의 핵심 값(전체는 `deploy/`의 파일):
+
+```ini
+# devserver-updater.path
+[Path]
+PathExists=/home/hennylim/.local/share/devserver/update/request.json
+Unit=devserver-updater.service
+[Install]
+WantedBy=paths.target
+
+# devserver-updater.service
+[Service]
+Type=oneshot
+User=hennylim
+ExecStart=/usr/bin/node /usr/local/lib/devserver-updater/updater.js
+NoNewPrivileges=yes
+UMask=0077
+TimeoutStartSec=infinity
+
+# devserver-monitor.timer
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=1min
+[Install]
+WantedBy=timers.target
+```
+
+`devserver-monitor.service`도 `Type=oneshot`, `User=hennylim`이며 `monitor.js`를 실행한다. updater는 처리한 `request.json`을 지워 `.path`가 다시 시작하지 않게 하고, 재부팅 뒤 남아 있으면 `status.json`을 읽어 이어 간다(21 8.3절).
+
+polkit 규칙(`49-devserver-updater.rules`)은 `devserver.service`의 세 동작만 허용한다(SEC-41):
+
+```js
+polkit.addRule(function (action, subject) {
+  if (action.id == "org.freedesktop.systemd1.manage-units" &&
+      subject.user == "hennylim" &&
+      action.lookup("unit") == "devserver.service" &&
+      ["start", "stop", "restart"].indexOf(action.lookup("verb")) >= 0) {
+    return polkit.Result.YES;
+  }
+});
+```
+
+- 업데이트 빌드의 캐시는 `<dataRoot>/cache/_updater/`이며 AI·명령 샌드박스와 공유하지 않는다.
+- 이 파일들은 자동 반영으로 갱신되지 않는다. `deploy/updater/`가 바뀐 버전을 반영한 뒤에는 위 명령을 다시 실행한다(8.1절).
+
+**확인**:
+
+```bash
+systemctl is-active devserver-updater.path devserver-monitor.timer   # active 2줄
+systemctl list-timers devserver-monitor.timer                       # 다음 실행이 1분 이내
+stat -c '%U %a %n' /usr/local/lib/devserver-updater/*               # root 644
+systemctl restart devserver          # sudo 없이 성공
+systemctl restart ssh                # 거부되어야 함(인증 요구 또는 Access denied)
+journalctl -u devserver-monitor -n 5 --no-pager
+```
+
+`systemctl restart ssh`의 인증 창이 뜨면 취소한다. unit 단위 제한이 동작하지 않으면(11 V-7) 이 절의 파일을 8.4절 명령으로 제거하고 수동 업데이트를 쓴다.
+
+### 5.13 권한 도우미 `devserver-rootd` [명령] (선택)
+
+root 권한이 필요한 정리(`/tmp`, apt 캐시, journal, Docker, snap)에만 쓴다. 설치하지 않으면 해당 항목은 `건너뜀(권한 도우미 없음)`이고 나머지 정리는 동작한다(20 6절). 소스는 `deploy/rootd/`이며 root로 실행되므로 설치 전에 내용을 직접 읽는다.
+
+```bash
+cd ~/apps/devserver/current/deploy
+sudo install -d -o root -g root -m 755 /usr/local/lib/devserver-rootd
+sudo install -o root -g root -m 644 rootd/*.js /usr/local/lib/devserver-rootd/
+sudo install -o root -g root -m 644 devserver-rootd.socket devserver-rootd.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now devserver-rootd.socket
+```
+
+```ini
+# devserver-rootd.socket
+[Socket]
+ListenStream=/run/devserver-rootd.sock
+SocketUser=root
+SocketGroup=hennylim
+SocketMode=0660
+[Install]
+WantedBy=sockets.target
+
+# devserver-rootd.service (소켓 활성화, 저장소·실행본의 파일을 실행하지 않음)
+[Service]
+User=root
+ExecStart=/usr/bin/node /usr/local/lib/devserver-rootd/rootd.js
+```
+
+**확인**:
+
+```bash
+systemctl is-active devserver-rootd.socket                  # active
+stat -c '%U:%G %a' /run/devserver-rootd.sock                # root:hennylim 660
+stat -c '%U %a %n' /usr/local/lib/devserver-rootd/*         # root 644
+```
+
+이어서 웹의 시스템 화면 "다시 확인"에서 `rootd` 정상, 디스크 정리 화면의 "미리보기"(삭제 없음)에서 A3의 임시 파일·A4 항목이 `건너뜀(권한 도우미 없음)`이 아님을 확인한다. 요청 기록은 `journalctl -u devserver-rootd`다. 제거는 `sudo systemctl disable --now devserver-rootd.socket` 후 위에서 설치한 파일을 지운다.
 
 ## 6. 도메인 연결
 
@@ -413,7 +574,8 @@ sudo systemctl enable --now cloudflared
 | 작업 | 명령·화면 |
 |---|---|
 | 시작·중지·상태(INH-34) | `sudo systemctl start\|stop\|restart devserver`, `systemctl status devserver` |
-| 로그 | 웹 시스템 화면, `journalctl -u devserver -f`, `<dataRoot>/logs/server/` |
+| 로그 | 웹 시스템 화면, `journalctl -u devserver -f`, `<dataRoot>/logs/server/`, `journalctl -u devserver-updater`·`-monitor`·`-rootd` |
+| 자원·디스크 정리·자가 장애 | 웹 시스템 화면의 해당 탭(13). 정리는 "미리보기" 후 "지금 정리" |
 | 환경 진단 | `devserver check`, 웹 시스템 화면 "다시 확인" |
 | 배정 중지·재개 | `devserver admin dispatch pause\|resume`, `devserver admin dispatch status`(실행 중 작업 수 출력) |
 | 계정 복구 | `devserver admin reset-password \| reset-2fa \| unlock`(SEC-7) |
@@ -422,7 +584,7 @@ sudo systemctl enable --now cloudflared
 
 | 주기 | [사람] 점검 |
 |---|---|
-| 매주 | 시스템 화면의 경고(디스크, 백업, 인증서) 0건 |
+| 매주 | 시스템 화면의 경고(디스크, 백업, 인증서) 0건, 반영 승인 대기·정리 후보 확인 |
 | 매월 | OS 업데이트 후 재부팅 필요 여부(`/var/run/reboot-required`), 활성 세션 목록 |
 | 분기 | `restore-check`와 14 7.2절 A의 복구 연습(NFR-20), 토큰 만료일 확인 |
 
@@ -430,9 +592,28 @@ DB 복구와 새 호스트 복구는 14 7.2절을 따른다. 새 호스트는 5.
 
 ## 8. 업데이트와 롤백
 
-### 8.1 업데이트 [명령]
+| 경로 | 대상 | 시작 | 상세 |
+|---|---|---|---|
+| 자동 반영 | 서버가 만든 "낮음" 등급 자가 장애 티켓의 수정 중 21 7.1절 AA-1~AA-8 전부 통과 | [자동] | 8.0절 |
+| 승인 반영 | 위 조건을 통과하지 못한 자가 장애 티켓의 수정 | [사람] 웹에서 "반영 승인"(재인증) | 8.0절 |
+| 수동 업데이트 | 일반 티켓의 수정, 새 버전 배포, 업데이트 프로세스 미설치 | [명령] | 8.1절 |
 
-서버 저장소의 기본 브랜치에 머지해도 실행 중인 서버는 바뀌지 않는다. 업데이트는 항상 아래 절차로 관리자가 한다.
+### 8.0 자동 반영 경로 [자동]
+
+일반 티켓을 기본 브랜치에 머지해도 실행 중인 서버는 바뀌지 않는다. 자가 장애 티켓만 머지(`done`) 뒤 `applyState`에 따라 반영한다. 5.12절 설치가 필요하다.
+
+1. 서버가 반영을 판정하고, 통과 또는 승인이면 태그 `devserver-vX.Y.Z`(patch +1, 그 이름이 다른 commit에 있으면 더 올림)를 만들고 `request.json`을 쓴다.
+2. `devserver-updater`가 `releases/<태그>`에 빌드(15분) → 시험 기동 `--smoke`(2분) → 배정 일시정지와 실행 작업 대기(30분) → 백업 → `current` 전환·재시작 → 120초 상태 점검(`devserver check --local` 포함) → 10분 관찰을 한다(단계별 제한 시간은 21 8.2절).
+3. 전환 전 실패는 운영에 영향이 없고(`failed`), 전환 후 실패는 이전 release로 자동 롤백한다(`rolled_back`, 마이그레이션이 있었으면 DB도 복원).
+
+- `--smoke`는 작업 배정·알림·외부 호출을 끈 시험 기동 모드다. `devserver check --local`은 파일 권한·샌드박스·디스크만 검사하고 `claude`·`gh`를 호출하지 않는다.
+- 자동 반영을 끄려면 설정 `selfHeal.autoApply=false`(재인증). 24시간에 롤백 2회면 서버가 스스로 끈다.
+- 진행 확인: 티켓의 운영 반영 화면, `journalctl -u devserver-updater -f`, `<dataRoot>/update/status.json`.
+- unit·Caddyfile·`deploy/`가 바뀐 수정은 updater가 설치 파일을 갱신하지 않는다. 반영 승인 뒤 5.7·5.12·5.13·6.2절의 복사를 관리자가 다시 한다.
+
+### 8.1 수동 업데이트 [명령]
+
+`readlink current`의 태그보다 새 태그를 쓴다. 시작 전에 시스템 화면에서 `applyState`가 `queued`·`applying`인 반영이 없는지 확인한다.
 
 ```bash
 cd ~/apps/devserver
@@ -446,18 +627,20 @@ ln -sfn "$PWD/releases/<새 태그>" current
 sudo systemctl restart devserver
 ```
 
-unit·Caddyfile이 바뀐 버전이면 5.7·6.2절의 복사를 다시 하고 `daemon-reload` 한다.
+unit·Caddyfile·`deploy/`가 바뀐 버전이면 5.7·5.12·5.13·6.2절의 복사를 다시 하고 `daemon-reload` 한다.
 
-**확인**: `/healthz`가 `ok`, `devserver check` 통과, 시스템 화면의 버전이 새 태그. 확인 후 `devserver admin dispatch resume`.
+**확인**: `/healthz`가 `ok`, `devserver check` 통과, 시스템 화면의 버전이 새 태그. 확인 후 `devserver admin dispatch resume`. 반영 대기 중이던 자가 장애 티켓의 commit이 새 태그에 포함되면 서버가 `applied`로 닫는다.
 
 - 급하면 0개를 기다리지 않고 재시작할 수 있다. 실행 중 run은 `interrupted`가 되고 재시작 후 이어 간다(02 8.3절).
 - `releases/`는 최근 3개를 남긴다.
 
-### 8.2 롤백 [명령]
+### 8.2 수동 롤백 [명령]
+
+자동 롤백은 8.0절의 점검·관찰 중에만 한다. 그 뒤에 발견한 문제는 아래로 되돌리거나 웹의 "되돌리기 티켓 만들기"를 쓴다(수동 롤백 API는 없다). 먼저 `devserver admin dispatch pause`를 실행한다.
 
 | 상황 | 절차 |
 |---|---|
-| 새 버전에 DB 마이그레이션이 없음 | `ln -sfn "$PWD/releases/<이전 태그>" current` → `sudo systemctl restart devserver` |
+| 새 버전에 DB 마이그레이션이 없음 | `cd ~/apps/devserver` → `ln -sfn "$PWD/releases/<이전 태그>" current` → `sudo systemctl restart devserver` → 확인 후 `devserver admin dispatch resume` |
 | 마이그레이션이 있었음(전진 적용만 지원, 07) | `sudo systemctl stop devserver` → `current`를 이전 태그로 → `db/`를 `db.broken-<UTC시각>/`으로 옮기고 `backups/`의 `pre-migrate-*`를 복원(14 7.2절 A) → 배정 일시정지 상태로 시작 → 14 7.3절 대조 → 재개 |
 
 두 번째 경우 업데이트 이후에 만든 티켓·코멘트는 사라진다. 새 버전에서 작업을 이미 처리했다면 롤백보다 수정 버전 배포를 우선한다.
@@ -465,6 +648,16 @@ unit·Caddyfile이 바뀐 버전이면 5.7·6.2절의 복사를 다시 하고 `d
 ### 8.3 도구 업데이트
 
 `claude`, `gh`, Node, Flutter를 올릴 때는 배정을 일시정지하고 실행 중 0개를 확인한 뒤 올린다. 이어서 `devserver check`를 통과시키고 시험 프로젝트에서 티켓 1건을 끝낸 다음 재개한다. 실패하면 `claude`는 `claude install 2.1.341`처럼 이전 버전을 지정해 되돌린다(명령 지원은 `claude install --help`로 **확인 필요**).
+
+### 8.4 업데이트·감시 제거 [명령]
+
+```bash
+sudo systemctl disable --now devserver-updater.path devserver-monitor.timer
+sudo rm /etc/systemd/system/devserver-updater.{service,path} /etc/systemd/system/devserver-monitor.{service,timer} \
+  /etc/polkit-1/rules.d/49-devserver-updater.rules
+sudo rm -r /usr/local/lib/devserver-updater
+sudo systemctl daemon-reload
+```
 
 ## 9. 기존 스크립트 방식에서 전환
 
@@ -485,7 +678,7 @@ unit·Caddyfile이 바뀐 버전이면 5.7·6.2절의 복사를 다시 하고 `d
 | 3 | [명령] | 자동 시작(cron, 사용자 systemd, `nohup` 스크립트) 제거 | `crontab -l`에 없음 |
 | 4 | [사람] | 미커밋 변경을 검토해 commit하고 push한다. `git worktree list`로 남은 worktree 확인 | `git status --porcelain`이 비어 있음 |
 | 5 | [사람] | 웹에서 "기존 폴더 가져오기"(03 6절). 감지 화면의 `plan.md`·`task/` 미완료 개수를 기록한다. | 프로젝트가 `active` |
-| 6 | [사람] | 설정: `verifyCommand`(스크립트의 `--verify` 값), 모델, `onConflict`, Slack, `worktreeCopyFiles`(`.env` 등) | 설정 화면의 유효 값 |
+| 6 | [사람] | 설정: `verifyCommand`(스크립트의 `--verify` 값), 모델, `onConflict`, Slack 진행 알림 채널(답변은 웹에서만), `worktreeCopyFiles`(`.env` 등) | 설정 화면의 유효 값 |
 | 7 | [사람] | 남은 작업을 티켓으로 만든다(9.3절). | 기록한 미완료 건수와 대응 |
 | 8 | [자동]+[사람] | 첫 티켓을 실행해 결과를 검토한다. | 티켓 `done`, 원격에 반영 |
 
@@ -512,7 +705,7 @@ unit·Caddyfile이 바뀐 버전이면 5.7·6.2절의 복사를 다시 하고 `d
 | PR-4 | `LOG_DIR`·`RUN_PLAN_LOG_DIR`로 로그 폴더를 바꿔 실행하지 않는다. 서버가 락을 감지하지 못한다. |
 | PR-5 | 스크립트를 한 번도 실행하지 않은 폴더(락 파일 없음)에서는 서버 작업 중 첫 스크립트 실행을 막지 못한다. 배정을 일시정지한 뒤 실행한다. |
 | PR-6 | 스크립트 작업이 끝나면 commit·push까지 하고 서버에 넘긴다. 서버는 외부의 미커밋 변경을 commit하지 않는다. |
-| PR-7 | 서버의 티켓 브랜치(`ticket/<키>`)와 worktree(`<dataRoot>/worktrees/`)를 손으로 바꾸거나 지우지 않는다. |
+| PR-7 | 서버의 티켓 브랜치(`ticket/<키>`, 하위 티켓 포함)와 worktree(`<dataRoot>/worktrees/`)를 손으로 바꾸거나 지우지 않는다. |
 
 ### 9.5 서버 장애 시 스크립트로 이어가기
 
@@ -551,16 +744,16 @@ git log --oneline main..ticket/<키>                # 이미 commit된 항목
 
 ## 10. 서버가 자기 저장소를 개발할 때의 주의점
 
-서버 저장소 `dev-agent-claude`를 프로젝트로 등록하면 서버가 자기 코드를 티켓으로 개발할 수 있다. 설치 완료 점검(5.11절)과 다른 프로젝트의 티켓 3건 완료 후에 등록한다.
+서버 저장소 `dev-agent-claude`는 설치 때 기본 프로젝트로 자동 등록된다(5.9절, 21 2절). 관리자의 일반 티켓과 서버가 만드는 자가 장애 티켓이 이 프로젝트에서 실행된다. 설치 완료 점검(5.11절) 전에는 일반 티켓을 만들지 않는다. 자가 장애 티켓을 원하지 않으면 `selfHeal.enabled=false`(재인증)로 끈다.
 
 | ID | 주의점 | 규칙 |
 |---|---|---|
 | SD-1 | 실행본 보호 | `~/apps/devserver/`는 `allowedRoots` 밖에 두고 import하지 않는다. 개발 저장소에서 서비스를 실행하지 않는다. |
-| SD-2 | 자동 반영 금지 | 머지는 배포가 아니다. 업데이트는 8.1절로 사람이 한다. 서버가 자신을 재시작하는 `verifyCommand`·`buildCommand`·hook을 설정하지 않는다. |
-| SD-3 | 보안 경계 코드 | 인증, 샌드박스, 비밀값, 마스킹, `deploy/`를 바꾼 티켓은 배포 전에 관리자가 diff를 직접 검토한다. |
+| SD-2 | 반영 조건 | 머지는 배포가 아니다. 사람 확인 없는 반영은 21 7.1절 AA-1~AA-8을 전부 통과한 "낮음" 자가 장애 수정뿐이고, 그 밖에는 승인(8.0절) 또는 수동 업데이트(8.1절)다. 서버 프로세스가 자신을 재시작·중지하는 `verifyCommand`·`buildCommand`·hook은 설정하지 않는다(재시작은 `devserver-updater`만). |
+| SD-3 | 보안 경계 코드 | 보호 영역(21 7.2절: 인증, 샌드박스, 비밀값, 마이그레이션, 업데이트·감지, `deploy/` 등)을 바꾼 티켓은 자동 반영하지 않으며, 배포 전에 관리자가 diff를 직접 검토한다. |
 | SD-4 | 포트·데이터 분리 | 시험은 `PORT=0`(임의 포트)과 `/tmp` 아래 `DATA_ROOT`를 쓴다. 샌드박스는 호스트 네트워크를 공유하므로(11 RR-2) 시험이 `127.0.0.1:8720`에 요청하지 않게 한다. 수동 개발 모드는 `8721`과 `~/.local/share/devserver-dev`를 쓴다. |
 | SD-5 | 중첩 샌드박스 | 검증 명령은 `bwrap` 안에서 실행되므로 `bwrap`을 쓰는 통합 시험은 실패할 수 있다(**확인 필요**). 해당 시험은 `verifyCommand`에서 제외하고 업데이트 전에 호스트에서 실행한다. |
-| SD-6 | 마이그레이션 | 스키마 변경 티켓은 이전 백업을 복사한 시험 DB에 적용해 본 뒤 배포한다. |
+| SD-6 | 마이그레이션 | 스키마 변경 티켓은 이전 백업을 복사한 시험 DB에 적용해 본 뒤 배포한다(승인 반영은 21 8.2절 3단계가 수행). |
 | SD-7 | 장애 대비 | 새 버전이 기동하지 못하면 웹으로 고칠 수 없다. 8.2절 롤백 후 필요하면 9.5절로 스크립트를 써서 고친다. |
 | SD-8 | 스크립트 보존 | Bash 스크립트 3개를 바꾸는 티켓은 만들지 않는다(X9). 장애 대비 수단은 `~/dev_tools/`의 설치본이며 `--link` 설치는 쓰지 않는다. |
 
@@ -576,6 +769,10 @@ git log --oneline main..ticket/<키>                # 이미 commit된 항목
 | 로그인 후 저장이 403 | `Origin` 불일치(SEC-12) | `PUBLIC_ORIGIN`을 접속 주소와 일치 |
 | 모든 IP가 같게 기록됨 | 클라이언트 IP 헤더 | `CLIENT_IP_HEADER` 값 |
 | 빌드만 실패 | 샌드박스의 SDK 읽기 전용 | 11 V-3 |
+| 티켓이 "자원 대기"에서 시작하지 않음 | 가용 메모리·부하·디스크 | 시스템 화면의 자원 탭, 2.1절의 상한 조정 |
+| "반영 승인" 버튼이 없음 | updater 미설치·비활성 | 5.12절 확인 |
+| 반영이 `queued`에서 진행 안 됨 | `.path` 비활성, 실행 작업 대기 | `systemctl status devserver-updater.path`, `journalctl -u devserver-updater` |
+| 정리 항목이 `건너뜀(권한 도우미 없음)` | rootd 미설치, 소켓 그룹 불일치 | 5.13절 확인 |
 
 ## 12. 확인 필요 항목
 
@@ -586,3 +783,6 @@ git log --oneline main..ticket/<키>                # 이미 commit된 항목
 | DM-3 | `setup-token` 만료 주기(11 V-2) | 5.6절 | `ANTHROPIC_API_KEY` |
 | DM-4 | `claude` 자동 업데이트 차단 방법과 버전 지정 설치 | 5.7·8.3절 | 서버가 버전 변경을 감지해 점검 결과에 표시 |
 | DM-5 | 터널 경유 SSE 지연 | 6.3절 | 방식 A 사용 |
+| DM-6 | polkit의 unit·동작 단위 제한(11 V-7) | 5.12절 | 업데이트 프로세스를 제거하고(8.4절) 수동 업데이트 |
+| DM-7 | 병렬 실행의 실제 메모리 사용량(19 6.2절) | 첫 병렬 실행 때 시스템 화면 | `maxConcurrentRuns=1`로 낮춤 |
+| DM-8 | 의존성 없는 JavaScript의 권한 도우미가 `SO_PEERCRED`(SEC-42 ②)를 읽을 방법. Node 표준 API에는 없음 | 도우미 구현 착수 전 | SEC-42를 충족할 때까지 도우미를 설치하지 않음(5.13절 항목은 `건너뜀`) |
