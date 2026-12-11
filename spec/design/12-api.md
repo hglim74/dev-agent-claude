@@ -1,6 +1,6 @@
 # 12. REST API 및 실시간 이벤트 설계
 
-이 문서는 프론트엔드(PWA)와 백엔드가 병행 개발할 수 있는 API 계약을 정의한다. 용어와 ID는 `spec/01-overview.md`, 프로세스 구조는 `spec/02-architecture.md`, 기능은 `spec/requirements/03-projects.md`~`06-spec-docs.md`(`FR-PRJ`·`FR-TKT`·`FR-WF`·`FR-SPEC`), 필드·상태 값은 `spec/design/07-data-model.md`, 실행·Git·배포는 `spec/design/08-agent-engine.md`~`10-release-deploy.md`, 인증·보안(`SEC-N`)은 `spec/operations/11-security.md`를 따른다.
+이 문서는 프론트엔드(PWA)와 백엔드가 병행 개발할 수 있는 API 계약을 정의한다. 용어와 ID는 `spec/01-overview.md`, 프로세스 구조는 `spec/02-architecture.md`, 기능은 `spec/requirements/03-projects.md`~`06-spec-docs.md`(`FR-PRJ`·`FR-TKT`·`FR-WF`·`FR-SPEC`), 필드·상태 값은 `spec/design/07-data-model.md`, 실행·Git·배포는 `spec/design/08-agent-engine.md`~`10-release-deploy.md`, 인증·보안(`SEC-N`)은 `spec/operations/11-security.md`, 페르소나는 `spec/design/18-agent-personas.md`, 병렬·자원은 `spec/design/19-scheduling-resources.md`, 디스크 정리는 `spec/operations/20-disk-cleanup.md`, 자가 장애·운영 반영은 `spec/operations/21-self-healing.md`를 따른다.
 
 화면 배치(Step 13), 로그 보존 기간·서버 로그(Step 14)는 각 담당 문서가 정의한다. 요청·응답의 원본 정의는 `packages/shared/src/`의 Zod 스키마 1벌이며 서버 검증과 웹의 타입이 함께 쓴다. 이 문서와 스키마는 같은 commit에서 바꾼다.
 
@@ -16,7 +16,7 @@
 | ID·시각 | ID는 ULID 문자열. 시각은 UTC epoch **밀리초 정수**(`createdAt`). 표시 시간대 변환은 클라이언트가 한다. |
 | 값 없음 | 필드를 생략하지 않고 `null`로 보낸다. |
 | 경로 변수 | `{project}`는 프로젝트 ID 또는 `slug`, `{ticket}`은 티켓 ID 또는 티켓키(대소문자 무시). `slug`·티켓키는 `slugReleased=1`인 프로젝트를 제외하고 찾는다. 그 밖의 `{id}`는 ID |
-| 장시간 작업 | AI·Git·빌드·배포를 시작하는 요청은 `202`와 `{ "jobId": "...", "ticketId": "..." }`를 즉시 반환하고 결과는 이벤트(10절)로 알린다. 작업(`jobs`)을 만들지 않는 즉시 처리는 `200`·`201`·`204` |
+| 장시간 작업 | AI·Git·빌드·배포를 시작하는 요청은 `202`와 `{ "jobId": "...", "ticketId": "..." }`를 즉시 반환하고 결과는 이벤트(10절)로 알린다. 작업(`jobs`)을 만들지 않는 즉시 처리는 `200`·`201`·`204`. 티켓이 없는 시스템 작업(디스크 정리)은 `202`와 `{ "cleanupRunId": "..." }`를 반환한다(11.5절). |
 
 ### 1.2 인증과 권한
 
@@ -78,7 +78,7 @@
 |---|---|---|
 | `ETag`·`If-Match` | 프로젝트·티켓·코멘트의 `PATCH`·`DELETE`, 설정 `PATCH`, 릴리즈 입력 `PATCH`, 하위 티켓 순서 `PUT` | 단건 `GET`이 `ETag`를 준다. 프로젝트·티켓·릴리즈는 `"<updatedAt>"`, 코멘트는 `"<editedAt 또는 createdAt>"`, 설정은 해당 계층 행들의 SHA-256. 서버는 `updatedAt`을 항상 직전 값보다 크게 기록한다. 헤더가 없으면 `428 precondition_required`, 다르면 `412 version_conflict` + `current`. 목록 항목에도 같은 값을 `etag` 필드로 담는다. |
 | 상태 확인 | 티켓 동작(5.3절) | 본문 `expected: { status, waitingFor, holdReason }`가 현재 값과 다르면 `409 state_conflict` |
-| 대상 확인(SEC-34) | 승인, 삭제, 브랜치 삭제, 출시 조절, 현재 내용 승인, 빌드 파일 확인 | 확인한 대상(`slug`, commit·blob 해시, 버전, SHA-256, 비율)을 본문에 담는다. 현재 값과 다르면 `409 stale_target` |
+| 대상 확인(SEC-34) | 승인(운영 반영 포함), 삭제, 브랜치 삭제, 출시 조절, 현재 내용 승인, 빌드 파일 확인, 정리 후보 승인, 등급 변경 | 확인한 대상(`slug`, commit·blob 해시, 버전, SHA-256, 비율, 반영의 `C`·`M`, 정리 후보의 크기·수정 시각·inode, 현재 등급)을 본문에 담는다. 현재 값과 다르면 `409 stale_target` |
 | 첫 처리만 유효 | 답변, 승인·반려 | DB 조건부 갱신(07 3.5절). 늦은 답변은 6절, 처리된 승인은 `409 already_decided` |
 | blob 비교 | spec 편집·복원 | 편집 시작 시의 `baseBlobSha`와 다르면 `409 edit_conflict`(8절) |
 
@@ -100,16 +100,27 @@ type TicketType = 'new_dev' | 'issue' | 'enhancement' | 'release' | 'subtask' | 
 type TicketStatus = 'open' | 'analyzing' | 'spec_writing' | 'spec_review' | 'spec_approval'
   | 'planning' | 'implementing' | 'documenting' | 'versioning' | 'building' | 'testing'
   | 'release_approval' | 'merging' | 'deploying' | 'manual_step' | 'done' | 'canceled';
-type WaitingFor = 'none' | 'answer' | 'approval' | 'action' | 'limit';
+type WaitingFor = 'none' | 'answer' | 'approval' | 'action' | 'limit' | 'resource';
 type HoldReason = 'paused' | 'question_paused' | 'failed' | 'interrupted' | 'limit_exhausted'
   | 'step_limit' | 'plan_confirm' | 'request_changed' | 'dependency_canceled'
   | 'no_change_needed' | 'no_subtasks' | 'release_rework' | 'push_failed' | 'manual_step';
 type Priority = 'urgent' | 'high' | 'medium' | 'low';
+type Origin = 'admin' | 'plan' | 'system';
+type Persona = 'requirements_analyst' | 'spec_writer' | 'architect' | 'impl_backend' | 'impl_frontend'
+  | 'impl_database' | 'impl_system' | 'impl_network' | 'impl_general' | 'reviewer_tester'
+  | 'tech_writer' | 'release_engineer';          // 18 2절
+type Grade = 'critical' | 'high' | 'medium' | 'low';
+type ApplyState = 'evaluating' | 'approval_waiting' | 'queued' | 'applying' | 'applied'
+  | 'rolled_back' | 'failed' | 'rejected' | 'superseded';
+type BlockedBy = 'dispatch_paused' | 'ai_blocked' | 'limit' | 'script_lock' | 'disk_blocked' | 'cleanup'
+  | 'dependency' | 'parent_busy' | 'file_overlap' | 'resource' | 'slot' | 'build_slot' | 'merge_queue';
+                                               // 표시 우선순위 순(19 10절, 20 7.2절)
 
 interface Project {
   id: string; slug: string; ticketPrefix: string; name: string; description: string;
   stack: 'flutter' | 'android' | 'node' | 'other'; folderPath: string; status: ProjectStatus;
-  createdVia: 'onboarding' | 'import'; originUrl: string | null;
+  createdVia: 'onboarding' | 'import' | 'system'; isSystem: boolean;   // 기본 프로젝트
+  originUrl: string | null;
   githubOwner: string | null; githubRepo: string | null;
   checkResult: FolderCheck | null; checkedAt: number | null;
   lastSyncedCommit: string | null; syncedAt: number | null; syncError: string | null;
@@ -127,6 +138,12 @@ interface TicketSummary {                      // 목록·칸반
   waitingSinceAt: number | null; priority: Priority; labels: string[];
   parentId: string | null; planOrder: number | null; running: boolean;
   progress: { done: number; total: number } | null;     // 취소 건 제외
+  origin: Origin;
+  persona: Persona | null;                     // tickets.persona. subtask의 담당 역할
+  activePersona: Persona | null;               // 실행 중 AI 작업의 jobs.persona
+  grade: Grade | null;                         // 자가 장애 티켓만
+  applyState: ApplyState | null;               // 자가 장애 티켓의 done 이후
+  blockedBy: BlockedBy | null;                 // 시작 전 대기 사유(Ticket.queue와 같음)
   createdAt: number; updatedAt: number; completedAt: number | null; etag: string;
 }
 interface Ticket extends TicketSummary {
@@ -137,8 +154,25 @@ interface Ticket extends TicketSummary {
   dependsOn: TicketRef[]; relates: TicketRef[]; childWaiting: boolean;   // "하위 대기"
   attachments: Attachment[];                                             // 설명의 첨부
   openDecision: DecisionRequest | null; pendingApproval: Approval | null;
-  queue: { jobId: string; state: Job['state']; blockedBy: 'dependency' | 'script_lock' | 'limit' | 'slot' | 'ai_blocked' | 'dispatch_paused' | 'disk_blocked' | null } | null;
+  queue: { jobId: string; state: Job['state']; blockedBy: BlockedBy | null;
+           blockedDetail: string | null } | null;   // 19 10절의 표시 문구. 예: "선행 SHOP-13 대기"
+  pause: ResourcePause | null;                 // waitingFor='resource'일 때만
+  changeFiles: string[] | null;                // subtask. null = 알 수 없음(19 3.1절)
+  incident: IncidentInfo | null;               // 자가 장애 티켓만
   allowedActions: TicketAction[];              // 5.3절. 화면은 이 목록의 버튼만 활성화
+}
+interface ResourcePause {                      // jobs.pause_*(07 3.6절)
+  cause: 'memory' | 'memory_emergency' | 'load' | 'disk';
+  detail: { value: number; threshold: number } | null; stage: 'claude' | 'verify' | 'command';
+  pausedAt: number; pauseCount: number; promotedAt: number | null;
+}
+interface IncidentInfo {                       // 21 4~7절
+  fingerprint: string; fixGeneration: number;
+  severity: 'S1' | 'S2' | 'S3' | 'S4'; importance: 'I1' | 'I2' | 'I3';
+  grade: Grade; serverGrade: Grade; autoApplyBlocked: boolean; applyState: ApplyState | null;
+  occurrenceCount: number; firstOccurredAt: number | null; lastOccurredAt: number | null;  // incidents 집계(90일)
+  incidentRunCount: number;                    // 상한 15
+  ackedAt: number | null; ackedBy: string | null; nextRealertAt: number | null;
 }
 interface TicketRef { id: string; key: string; title: string; status: TicketStatus; }
 
@@ -146,8 +180,9 @@ interface Comment {
   id: string; ticketId: string; author: 'admin' | 'ai' | 'system';
   kind: 'note' | 'progress' | 'question' | 'answer' | 'approval_request' | 'approval' | 'rejection' | 'error';
   body: string;                                // 삭제된 코멘트는 ''
-  source: 'web' | 'slack' | 'server'; userId: string | null; runId: string | null;
-  slackUserId: string | null; meta: Record<string, unknown> | null;
+  source: 'web' | 'server'; userId: string | null; runId: string | null;
+  persona: Persona | null;                     // runId의 runs.persona("AI · 구현 BE" 표시)
+  meta: Record<string, unknown> | null;
   editedAt: number | null; deletedAt: number | null; createdAt: number;
   attachments: Attachment[]; anchor: CommentAnchor | null;
   decisionRequestId: string | null; approvalId: string | null; etag: string;
@@ -168,10 +203,11 @@ interface DecisionRequest {
   answeredAt: number | null; createdAt: number;
 }
 interface Approval {
-  id: string; ticketId: string; kind: 'spec' | 'release';
+  id: string; ticketId: string; kind: 'spec' | 'release' | 'apply';   // apply = 운영 반영
   state: 'pending' | 'approved' | 'rejected' | 'expired';
   requestCommentId: string; decisionCommentId: string | null; commitSha: string;
-  criteria: string[] | null;                   // ["APC-2", ...]
+  baseCommitSha: string | null;                // apply: 실행 버전 C(commitSha는 머지 commit M)
+  criteria: string[] | null;                   // ["APC-2", ...], apply는 불충족 ["AA-3", ...]
   returnStatus: 'implementing' | 'documenting' | null;
   versionName: string | null; artifactSha256: string | null;
   track: string | null; userFraction: number | null;           // 승격 승인
@@ -181,15 +217,18 @@ interface Approval {
 }
 interface Job {
   id: string; projectId: string; ticketId: string; kind: string;     // jobs.kind (07 3.6절)
-  resource: 'ai' | 'build' | 'other';
+  resource: 'ai' | 'build' | 'other'; persona: Persona | null;     // resource='ai'만
   state: 'queued' | 'running' | 'waiting' | 'succeeded' | 'failed' | 'canceled';
-  waitReason: 'answer' | 'approval' | 'action' | 'limit' | null;
+  waitReason: 'answer' | 'approval' | 'action' | 'limit' | 'resource' | null;
+  pause: ResourcePause | null;                 // waitReason='resource'일 때만
   queuedAt: number; notBeforeAt: number | null; retryCount: number; limitWaitCount: number;
   createdAt: number; finishedAt: number | null;
 }
 interface Run {
   id: string; jobId: string; projectId: string; ticketId: string; sessionId: string; attemptNo: number;
   status: 'running' | 'succeeded' | 'failed' | 'interrupted' | 'limit_reached' | 'needs_decision';
+  interruptReason: 'stop' | 'cancel' | 'server' | 'environment' | 'resource' | null;
+  persona: Persona;                            // spawn 시점 값
   model: string | null; exitCode: number | null; verifyExitCode: number | null;
   turns: number | null; costUsd: number | null;
   usage: { inputTokens: number | null; outputTokens: number | null; cacheCreationTokens: number | null; cacheReadTokens: number | null } | null;
@@ -200,6 +239,7 @@ interface CommandRun {
   id: string; jobId: string; runId: string | null;
   kind: 'setup' | 'verify' | 'test' | 'build' | 'deploy_build' | 'git' | 'deploy';
   command: string; status: 'running' | 'succeeded' | 'failed' | 'interrupted' | 'timed_out';
+  interruptReason: Run['interruptReason'];
   exitCode: number | null; logExpired: boolean; startedAt: number; endedAt: number | null;
 }
 ```
@@ -213,7 +253,7 @@ interface CommandRun {
 | `POST /auth/login` | 공개 | `{username, password}` → `200 {next: 'totp' \| 'totp_enroll', challengeToken, expiresAt}`. 세션은 만들지 않는다(SEC-2). 토큰 유효 5분 | `401 login_failed`, `429 login_blocked` |
 | `POST /auth/totp/enroll` | 공개(`challengeToken`) | `{challengeToken}` → `{secret, otpauthUri}`. `next='totp_enroll'`에서만 | `401 challenge_expired`, `409 totp_already_enrolled` |
 | `POST /auth/totp/verify` | 공개(`challengeToken`) | `{challengeToken, code}` 또는 `{challengeToken, recoveryCode}` → `200 {user, csrfToken, recoveryCodes}` + 세션·기기 쿠키. `recoveryCodes`(10개)는 최초 등록 때만, 그 밖은 `null` | `401 login_failed`, `401 challenge_expired`, `429 login_blocked` |
-| `GET /session` | 관리자 | → `{user: {id, username, role, slackUserId}, csrfToken, reauthUntil}` | — |
+| `GET /session` | 관리자 | → `{user: {id, username, role}, csrfToken, reauthUntil}` | — |
 | `POST /auth/logout` | 관리자 | → `204`. 이 기기의 푸시 구독 삭제 | — |
 | `POST /auth/reauth` | 관리자 | `{password, code}` → `{reauthUntil}` | `403 reauth_failed`, `429 login_blocked` |
 | `GET /auth/sessions` | 관리자 | → `{items: [{id, userAgent, ip, createdAt, lastSeenAt, expiresAt, current}]}` | — |
@@ -223,7 +263,6 @@ interface CommandRun {
 | `POST /auth/totp/reset` | 재인증 | → `{secret, otpauthUri}`. 확인 전까지 기존 값 유지 | — |
 | `POST /auth/totp/confirm` | 재인증 | `{code}` → `{recoveryCodes}`. 다른 세션 폐기 | `400 invalid_code` |
 | `POST /auth/recovery-codes` | 재인증 | → `{recoveryCodes}`(기존 코드 폐기) | — |
-| `PATCH /me` | 재인증 | `{slackUserId}`(`null` 허용) → `{user}`. Slack 답변 권한을 정하므로 재인증 | — |
 
 `login_failed`의 `message`는 원인과 관계없이 "로그인할 수 없습니다"다(SEC-5). 계정 생성·복구·잠금 해제 API는 없다(SEC-7).
 
@@ -231,7 +270,7 @@ interface CommandRun {
 POST /api/v1/auth/login        {"username": "admin", "password": "..."}
 200                            {"next": "totp", "challengeToken": "q1w2...", "expiresAt": 1765440300000}
 POST /api/v1/auth/totp/verify  {"challengeToken": "q1w2...", "code": "493201"}
-200                            {"user": {"id": "01JA...", "username": "admin", "role": "admin", "slackUserId": null}, "csrfToken": "...", "recoveryCodes": null}
+200                            {"user": {"id": "01JA...", "username": "admin", "role": "admin"}, "csrfToken": "...", "recoveryCodes": null}
 ```
 
 ## 4. 프로젝트, 온보딩, import, 설정
@@ -249,6 +288,8 @@ POST /api/v1/auth/totp/verify  {"challengeToken": "q1w2...", "code": "493201"}
 | `POST /projects/{project}/unarchive` | 관리자 | → `Project`. 보류한 작업을 다시 대기열에 넣음 | `409 invalid_project_status` |
 | `GET /projects/{project}/deletion-preview` | 관리자 | → `{folderPath, repo, uncommittedCount, unpushedCommitCount, unmergedBranchCount, canDeleteFolder, folderBlockReason, canDeleteRepo, repoBlockReason}` | — |
 | `POST /projects/{project}/delete` ⓘ | 재인증*(폴더·저장소 선택 시) | `{confirmSlug, deleteFolder, deleteRepo}` → `200 {results: [{target:'registration'\|'folder'\|'repo', ok, message, manualUrl}]}`(FR-PRJ-8). 저장소 삭제 실패는 `200`의 `ok=false` | `409 job_running`, `409 stale_target`, `409 script_locked`, `422 folder_delete_denied`, `500 folder_move_failed` |
+
+**기본 프로젝트**(`isSystem=true`, 03 8절): `…/archive`, `…/delete`, `…/deletion-preview`, `…/wizard/cancel`, `PATCH`의 `stack`, 03 8.2절 "고정" 설정 키의 `PATCH`, 릴리즈 생성(9.2절)은 재인증 여부와 관계없이 `409 system_project`이며 같은 요청의 다른 항목도 저장하지 않는다. 등록·삭제용 API는 없다(서버 기동 때 자동 등록). 저장소가 확인되지 않아 `setup`이면 `POST …/check`가 확인 후 `active`로 바꾼다.
 
 ### 4.2 온보딩 (FR-PRJ-9~12, 15)
 
@@ -288,14 +329,14 @@ POST /api/v1/auth/totp/verify  {"challengeToken": "q1w2...", "code": "493201"}
 
 ### 4.4 설정과 비밀정보 (FR-PRJ-5)
 
-`SettingItem = {key, value, source:'default'|'global'|'project'|'ticket', inheritedValue, overridable, applies:'A1'|…|'A5', requiresReauth}`. 키·타입·계층은 03 7.2절을 따른다.
+`SettingItem = {key, value, source:'default'|'global'|'project'|'ticket', inheritedValue, overridable, applies:'A1'|…|'A7', requiresReauth, locked}`. `locked=true`는 기본 프로젝트의 고정 값이다. 키·타입·계층은 03 7.2절을 따른다. `personas.<식별자>.instructions`(전역·프로젝트, 4,000자), `resources.*`, `cleanup.*`, `selfHeal.*`, `maxConcurrentRuns`, `maxConcurrentBuilds`, `exclusiveTests`도 이 API로 바꾼다.
 
 | 메서드·경로 | 권한 | 요청 → 응답 | 주요 오류 |
 |---|---|---|---|
 | `GET /settings` | 관리자 | 전역 → `{items: SettingItem[]}` + `ETag` | — |
 | `PATCH /settings` | 재인증* | `{set: {key: value}, unset: [key]}` → `{items}`. `unset` = 상위 값 상속(행 삭제), 값 `null` 설정과 구분 | `400 key_not_allowed`, `400 path_denied`(SEC-24) |
 | `GET /projects/{project}/settings` | 관리자 | 유효 값과 출처 | — |
-| `PATCH /projects/{project}/settings` | 재인증* | 위와 같음. 하나라도 틀리면 전체 미저장 | `400 key_not_allowed`, `400 branch_not_found`, `400 github_required`(`pr` 방식) |
+| `PATCH /projects/{project}/settings` | 재인증* | 위와 같음. 하나라도 틀리면 전체 미저장 | `400 key_not_allowed`, `400 branch_not_found`, `400 github_required`(`pr` 방식), `409 system_project`, `400 command_denied`(기본 프로젝트에 서버를 재시작·중지하는 명령) |
 | `GET /tickets/{ticket}/settings` | 관리자 | 티켓 계층 허용 키만 | — |
 | `PATCH /tickets/{ticket}/settings` | 관리자 | 다음 run부터 적용 | `400 key_not_allowed`, `409 ticket_closed` |
 | `GET /secrets`, `GET /projects/{project}/secrets` | 관리자 | → `{items: [{name, configured, storage, certSha256, updatedAt}]}`. 원문 없음(SEC-31) | — |
@@ -303,7 +344,9 @@ POST /api/v1/auth/totp/verify  {"challengeToken": "q1w2...", "code": "493201"}
 | `DELETE /projects/{project}/secrets/{name}` | 재인증 | → `204` | `409 secret_managed_by_env` |
 | `POST /projects/{project}/deploy/check` ⓘ | 관리자 | "연결 확인" → `200 {items: [{item:'settings'\|'tools'\|'signing'\|'service_account', ok, message, guideId}]}`(10 9.4절) | `409 deploy_target_none` |
 
-`재인증*`의 대상 키: `setupCommand`, `verifyCommand`, `testCommand`, `buildCommand`, `deploy.buildCommand`, `permissionStrategy`, `allowedTools`, `allowedRoots`, `worktreeRoot`, `worktreeCopyFiles`, `backup.dir`, `backup.externalDir`(SEC-34). Slack 토큰 등 `server.env` 값은 웹에서 바꾸지 않는다.
+`재인증*`의 대상 키: `setupCommand`, `verifyCommand`, `testCommand`, `buildCommand`, `deploy.buildCommand`, `permissionStrategy`, `allowedTools`, `allowedRoots`, `worktreeRoot`, `worktreeCopyFiles`, `backup.dir`, `backup.externalDir`, `cleanup.*`, `selfHeal.*`, 기본 프로젝트의 `commandTimeoutMinutes`(SEC-34). Slack 토큰 등 `server.env` 값은 웹에서 바꾸지 않는다. 임계값의 대소 관계(03 7.2절의 `resources.*`, `cleanup.startGb`·`targetGb`)가 어긋나면 `400 validation_failed`다.
+
+**페르소나 조회**: `GET /personas`(권한 `관리자`, 공통 오류만) → `{items: [{id: Persona, name, category, assignableToSubtask, instruction}]}` 12개(18 2절). `instruction`은 고정 기본 지시문이며 바꾸는 API는 없다. 추가 지침은 위 설정 API, 하위 티켓의 담당 변경은 5.2절의 `PATCH /tickets/{ticket}`이다.
 
 ```json
 PATCH /api/v1/projects/shop-app/settings
@@ -325,23 +368,23 @@ If-Match: "9f2c..."
 | `GET /tickets/{ticket}/plans?kind=impl\|spec` | 관리자 | → `{items: [{revision, kind, supersededAt, items: [{seq, title, detail, subtaskId, docPath, docAction, state, commitSha}]}]}` | — |
 | `GET /labels?projectId` | 관리자 | → `{items: string[]}` | — |
 
-`GET /tickets`·`/tickets/board`의 질의: `projectId`, `type`, `status`, `priority`, `waitingFor`, `label`(각각 반복 가능, 항목 간 AND), `createdFrom`·`createdTo`·`updatedFrom`·`updatedTo`, `quick=mine|running|open`, `q`(티켓키 정확 일치 또는 2자 이상 부분 일치), `includeSubtasks`·`includeSetup`(기본 `false`), `sort=updated|priority|created|key`(기본 `updated`), `order=asc|desc`.
+`GET /tickets`·`/tickets/board`의 질의: `projectId`, `type`, `status`, `priority`, `waitingFor`, `persona`(`persona` 또는 `activePersona`가 일치), `origin`, `grade`, `applyState`, `label`(각각 반복 가능, 항목 간 AND), `createdFrom`·`createdTo`·`updatedFrom`·`updatedTo`, `quick=mine|running|open`, `q`(티켓키 정확 일치 또는 2자 이상 부분 일치), `includeSubtasks`·`includeSetup`(기본 `false`), `sort=updated|priority|created|key`(기본 `updated`), `order=asc|desc`. `quick=mine`은 `waitingFor`가 `answer`·`approval`·`action`이거나 `applyState=approval_waiting`인 티켓이다.
 
 ### 5.2 생성과 변경
 
 | 메서드·경로 | 권한 | 요청 → 응답 | 주요 오류 |
 |---|---|---|---|
-| `POST /projects/{project}/tickets` ⓘ | 관리자 | `{type:'new_dev'\|'issue'\|'enhancement', title, description?, priority?, labels?, dependsOn?, relates?, stopAfterPlan?, alwaysApproveSpec?, settings?}`(multipart면 설명 첨부 포함) → `201 Ticket`. 저장과 작업 등록이 한 트랜잭션(FR-TKT-1). `release`는 9.2절 | `409 project_not_active`, `422 dependency_invalid`, `415 attachment_type` |
-| `PATCH /tickets/{ticket}` | 관리자 | `{title?, description?, priority?, labels?, stopAfterPlan?, alwaysApproveSpec?}` → `{ticket, appliesFromNextRun}`. 승인 후 설명 변경은 run 종료 후 `request_changed`(05 9.4절) | `409 ticket_closed`, `409 locked_after_merge`(설명), `400 immutable_field` |
+| `POST /projects/{project}/tickets` ⓘ | 관리자 | `{type:'new_dev'\|'issue'\|'enhancement', title, description?, priority?, labels?, dependsOn?, relates?, stopAfterPlan?, alwaysApproveSpec?, settings?}`(multipart면 설명 첨부 포함) → `201 Ticket`. 저장과 작업 등록이 한 트랜잭션(FR-TKT-1). `release`는 9.2절 | `409 project_not_active`, `422 dependency_invalid`, `422 dependency_cycle`, `415 attachment_type` |
+| `PATCH /tickets/{ticket}` | 관리자 | `{title?, description?, priority?, labels?, stopAfterPlan?, alwaysApproveSpec?, persona?, changeFiles?}` → `{ticket, appliesFromNextRun}`. 승인 후 설명 변경은 run 종료 후 `request_changed`(05 9.4절). `persona`·`changeFiles`는 `subtask`만 | `409 ticket_closed`, `409 locked_after_merge`(설명), `400 immutable_field`, `409 invalid_ticket_type`, `409 subtask_started`(`changeFiles`) |
 | `POST /tickets/{ticket}/relations` | 관리자 | `{kind:'depends_on'\|'relates', target}` → `201 Ticket`(FR-TKT-5) | `422 dependency_cycle`, `422 dependency_invalid`, `422 dependency_limit`(20개) |
 | `DELETE /tickets/{ticket}/relations/{kind}/{target}` | 관리자 | → `204`. `dependency_canceled`의 "의존 해제" 겸용(해제 후 자동 재투입) | — |
-| `POST /tickets/{ticket}/subtasks` ⓘ | 관리자 | `{title(1~80자), description, dependsOn?}` → `201 Ticket`(계획 검토·수정, FR-TKT-6) | `409 ticket_closed`, `409 invalid_ticket_type`, `422 subtask_limit`(100) |
+| `POST /tickets/{ticket}/subtasks` ⓘ | 관리자 | `{title(1~80자), description, dependsOn?, persona?(기본 impl_general), changeFiles?}` → `201 Ticket`(계획 검토·수정, FR-TKT-6) | `409 ticket_closed`, `409 invalid_ticket_type`, `422 subtask_limit`(100), `422 dependency_invalid`, `422 dependency_cycle` |
 | `PUT /tickets/{ticket}/subtasks/order` | 관리자 | `{ids: [...]}`(미착수 항목 전체, `If-Match`는 상위 티켓) → `{items}` | `409 subtask_started` |
 | `POST /tickets/{ticket}/attachments` ⓘ | 관리자 | multipart → `201 {items: Attachment[]}`(설명 첨부) | `413 payload_too_large`, `415 attachment_type`, `422 attachment_limit`(10개) |
 | `GET /attachments/{id}/content` | 관리자 | 파일. 확인된 이미지 외에는 `Content-Disposition: attachment`(SEC-14) | `404 file_missing` |
 | `DELETE /attachments/{id}` | 관리자 | → `204`(30일 후 파일 삭제). 관리자의 설명·`note` 첨부만 | `403 not_editable` |
 
-하위 티켓의 제목·상세 수정은 `PATCH /tickets/{ticket}`을 쓰며 미착수만 가능하다(`409 subtask_started`). 하위 티켓 취소는 5.3절 `cancel`이며 `open`·`implementing`에서 가능하다(T-SUB-03). 티켓 삭제 API는 없다.
+하위 티켓의 제목·상세·`changeFiles` 수정과 `dependsOn` 추가·삭제(관계 API)는 미착수만 가능하다(`409 subtask_started`). `persona`는 `done`·`canceled`가 아니면 바꿀 수 있고 값은 `assignableToSubtask=true`인 8개다(그 밖은 `400 validation_failed`). 실행 중이면 `appliesFromNextRun=true`이며 다음 run은 새 세션이다(18 4.4절). `changeFiles`는 상대 경로 1~50개(19 3.1절) 또는 `null`이다. `dependsOn`이 순환하면 `422 dependency_cycle`의 `details`에 경로(`SHOP-3 → SHOP-5 → SHOP-3`)를 담는다. 하위 티켓 취소는 5.3절 `cancel`이며 `open`·`implementing`에서 가능하다(T-SUB-03). 티켓 삭제 API는 없다.
 
 ### 5.3 티켓 동작(run 제어) (FR-WF-10·11)
 
@@ -368,6 +411,8 @@ If-Match: "9f2c..."
 | `complete_without_push` | push 없이 완료 | `push_failed` | `done`(배포 안 함) | — |
 | `cancel` | 취소(칸반의 취소 열 이동 포함) | 05 10.2절의 가능 상황 | `canceled`(T-C-10) | `409 merge_applied`, `409 deploy_uploading`, `409 remote_state_unknown`, `409 use_wizard_cancel`(`setup`) |
 
+- `waitingFor=resource`인 티켓은 자동 재개하므로 `resume`이 없다. `pause`(→ `action` / `paused`, 자동 재개 안 함)와 `cancel`만 받는다. 자가 장애 티켓의 run 15회 상한에서 `retry`하면 횟수를 0으로 한다(21 6.2절).
+- 자가 장애의 "확인"·등급 변경은 11.6절, 운영 반영 승인·거부는 7절이다.
 - "의존 해제"는 5.2절의 관계 삭제, "답변"은 6절, "승인"·"반려"는 7절, "완료 알림"은 9.3절, "브랜치 삭제"·"변경 되돌리기"는 8.3절이다.
 - `release_rework`의 `versioning`에서 릴리즈 입력을 바꾸려면 `restart_release` 전에 9.2절 `PATCH`를 쓴다.
 - `paused`인 티켓의 승인·답변 재개·완료 알림은 `409 ticket_paused`다(답변 저장 자체는 허용).
@@ -418,8 +463,10 @@ POST /api/v1/decisions/01JA3.../answer
 |---|---|---|---|
 | `GET /tickets/{ticket}/approvals` | 관리자 | → `{items: Approval[]}`(만료·처리 이력 포함) | — |
 | `GET /approvals/{id}` | 관리자 | → `Approval`. diff는 8.2절의 `GET …/spec/diff?ticket=&to=<commitSha>` | — |
-| `POST /approvals/{id}/approve` ⓘ | 재인증*(`kind='release'`) | `{commitSha, versionName?, artifactSha256?, opinion?(0~2,000자), acknowledgeUnresolved?}` → `200 {approval, ticket}`. release는 `versionName`·`artifactSha256` 필수 | `409 already_decided`, `409 approval_expired`, `409 stale_target`, `409 unresolved_comments`(`acknowledgeUnresolved=true`로 다시 요청), `409 ticket_paused` |
+| `POST /approvals/{id}/approve` ⓘ | 재인증*(`kind='release'`·`'apply'`) | `{commitSha, baseCommitSha?, versionName?, artifactSha256?, opinion?(0~2,000자), acknowledgeUnresolved?, acknowledgeProtected?}` → `200 {approval, ticket}`. release는 `versionName`·`artifactSha256`, apply는 `baseCommitSha`(`C`) 필수 | `409 already_decided`, `409 approval_expired`, `409 stale_target`, `409 unresolved_comments`(`acknowledgeUnresolved=true`로 다시 요청), `409 ticket_paused`, `409 updater_not_installed`, `409 protected_files_unconfirmed` |
 | `POST /approvals/{id}/reject` ⓘ | 관리자 | `{commitSha, reason(1~10,000자)}`(+파일) → `200 {approval, ticket}` | `409 already_decided`, `409 approval_expired`, `409 stale_target`, `409 ticket_paused` |
+
+**운영 반영**(`kind='apply'`, 21 7.3절): 티켓은 `done`인 채 `applyState=approval_waiting`이다. 승인하면 `queued`(T-APL-04), 거부하면 `rejected`(T-APL-05)다. 요청의 `C`·`M`이 현재 값과 다르면 `409 stale_target`이다. 보호 영역(21 7.2절)을 바꾼 수정은 `acknowledgeProtected=true`가 없으면 `409 protected_files_unconfirmed`이며 `details`에 파일 목록을 담는다. 확인에 필요한 정보는 11.6절의 `GET …/apply`로 읽는다.
 
 승인은 이 API(웹 버튼)로만 처리한다. 코멘트 본문, Slack, `onConflict=auto`에는 승인 경로가 없다(APR-1·2, SEC-27).
 
@@ -463,7 +510,7 @@ interface SpecRevision {
 
 ### 8.2 편집·복원·동기화
 
-편집 가능 조건은 06 4.3절이며 저장 1회가 commit 1개다. 응답은 `{commitSha, blobSha, version, expiredApprovalId, newApprovalId}`다.
+편집 가능 조건은 06 4.3절이며 저장 1회가 commit 1개다. 그 티켓의 `merge_sub`가 실행 중이면 `409 not_editable`(`하위 티켓 머지 중입니다. 끝난 뒤 다시 저장하세요`)이다. 응답은 `{commitSha, blobSha, version, expiredApprovalId, newApprovalId}`다.
 
 | 메서드·경로 | 권한 | 요청 → 응답 | 주요 오류 |
 |---|---|---|---|
@@ -523,7 +570,7 @@ API의 비율은 모두 0 초과 1 이하의 소수다(`0.1` = 10%, `1` = 전체
 |---|---|---|---|
 | `GET /projects/{project}/releases/defaults` | 관리자 | → `{deployTarget, currentVersion, versionName, versionCode, remoteVersionChecked, track, releaseNotes, buildFiles: {changed: string[], digest}, openReleaseTicketKey}`. `digest`는 확인 대상 빌드 파일 내용의 SHA-256(SEC-35) | `409 project_not_active` |
 | `GET /projects/{project}/releases` | 관리자 | → `{ticket: TicketSummary, release: Release}` 페이지 | — |
-| `POST /projects/{project}/releases` ⓘ | 재인증*(`google_play`이고 `changed`가 있음) | `{title?, description?, priority?, versionName, versionCode?, track?, userFraction?, releaseNotes?, buildFilesDigest}` → `201 {ticket, release}` | `409 release_in_progress`, `409 tag_exists`, `409 stale_target`, `422 version_code_too_low` |
+| `POST /projects/{project}/releases` ⓘ | 재인증*(`google_play`이고 `changed`가 있음) | `{title?, description?, priority?, versionName, versionCode?, track?, userFraction?, releaseNotes?, buildFilesDigest}` → `201 {ticket, release}` | `409 release_in_progress`, `409 tag_exists`, `409 stale_target`, `422 version_code_too_low`, `409 system_project` |
 | `GET /tickets/{ticket}/release` | 관리자 | → `Release` + `ETag` | `404 not_found` |
 | `PATCH /tickets/{ticket}/release` | 관리자 | `{versionName?, versionCode?, track?, userFraction?, releaseNotes?}`. `open`, `release_rework`, 태그 생성 전 `versioning` 실패에서만 | `409 release_input_locked`, `409 tag_exists`, `422 version_code_too_low` |
 | `GET /tickets/{ticket}/release/artifact` | 관리자 | 보관 사본 내려받기 | `410 artifact_expired` |
@@ -565,7 +612,7 @@ data:  "data":{"ticket":{...TicketSummary},"changed":["status","waitingFor"],"tr
 | `event` | 발생 | `data` | 클라이언트 처리 |
 |---|---|---|---|
 | `comment.created`, `comment.updated` | 코멘트 생성·편집·삭제·해결 | `{comment: Comment}` | 타임라인에 삽입·교체 |
-| `ticket.created`, `ticket.updated` | 상태·`waitingFor`·필드·관계·진행률 변경 | `{ticket: TicketSummary, changed, transition}` | 목록·칸반·대기 배지 갱신 |
+| `ticket.created`, `ticket.updated` | 상태·`waitingFor`(자원 일시정지·재개 포함)·필드(`persona`·`grade`·`applyState`·장애 확인)·`blockedBy`·관계·진행률 변경 | `{ticket: TicketSummary, changed, transition}` | 목록·칸반·대기 배지 갱신 |
 | `decision.updated` | 질문 생성·답변·만료 | `{decision: DecisionRequest}` | 응답 대기 갱신 |
 | `approval.updated` | 요청·승인·반려·만료 | `{approval: Approval}` | 같음 |
 | `job.updated` | 대기열·실행 상태 변경 | `{job: Job}` | 실행 중·대기열 표시 |
@@ -575,8 +622,13 @@ data:  "data":{"ticket":{...TicketSummary},"changed":["status","waitingFor"],"tr
 | `spec.changed` | 문서 commit·동기화·승인 상태 | `{ref, paths, commitSha}` | 열린 문서가 포함되면 "새 버전" 표시 |
 | `settings.updated` | 설정 변경 | `{scope, projectId, ticketId}` | 재조회 |
 | `notification.created`, `notification.read` | 알림 | `{notification, unreadCount}` / `{unreadCount}` | 배지 |
-| `system.updated` | 한도, `aiBlocked`, 배정 중단 | `SystemStatus`(11.3절) | 상단 배너 |
+| `system.updated` | 한도, `aiBlocked`, 배정 중단(`disk_blocked` 포함), 일시정지 작업 수 변화, 운영 반영 시작·종료 | `SystemStatus`(11.3절) | 상단 배너 |
+| `cleanup.updated` | 정리 회차 시작·종료, 항목 상태 변경, 후보 스캔 완료 | `{run: CleanupRun}` | 정리 화면의 현황·후보·이력 재조회 |
+| `incident.updated` | 장애 기록(생성·병합·보류) | `{fingerprint, disposition, ticketId}`. 같은 지문은 10초에 1건 | 장애 목록 재조회 |
+| `apply.updated` | `applyState` 전이, 반영 단계 진행 | `{ticketId, applyState, update: SelfUpdate \| null}` | 반영 표시·이력 갱신 |
 | `reset` | 재전송 불가(10.2절) | `{reason:'expired'\|'unknown_id'}` | 열린 화면의 데이터를 REST로 전부 다시 조회 |
+
+자원 측정 표본(5초)은 이벤트로 보내지 않는다. 자원 화면이 열려 있는 동안 클라이언트가 `GET /system/resources`를 5초마다 조회한다(11.4절). 운영 반영의 서버 재시작 중에는 연결이 끊기며 10.2절대로 재연결한다.
 
 이벤트에도 비밀값 마스킹을 적용한다(SEC-32).
 
@@ -616,7 +668,7 @@ data:  "data":{"ticket":{...TicketSummary},"changed":["status","waitingFor"],"tr
 
 ### 11.2 알림 (FR-TKT-17)
 
-`Notification = {id, event, projectId, ticketId, ticketKey, commentId, title, readAt, createdAt}`. `event`는 07의 `notifications.event`다.
+`Notification = {id, event, projectId, ticketId, ticketKey, commentId, title, link, readAt, createdAt}`. `event`는 07의 `notifications.event`다. `link`는 눌렀을 때 열 웹 경로(티켓, 또는 티켓 없는 알림의 시스템·디스크 정리 화면)다.
 
 | 메서드·경로 | 권한 | 요청 → 응답 | 주요 오류 |
 |---|---|---|---|
@@ -629,7 +681,7 @@ data:  "data":{"ticket":{...TicketSummary},"changed":["status","waitingFor"],"tr
 | `POST /push/subscriptions` | 관리자 | `{endpoint, keys:{p256dh, auth}, deviceLabel?}` → `201`. 같은 `endpoint`는 갱신(`200`) | `400 push_endpoint_denied`(SEC-15) |
 | `DELETE /push/subscriptions/{id}` | 관리자 | → `204` | — |
 
-Slack 답글 수신 경로는 없다(서버가 폴링, SEC-15).
+Slack은 발송 전용이다. Slack에서 받는 엔드포인트가 없고 서버가 Slack을 읽지도 않는다(X10, SEC-15).
 
 ### 11.3 대시보드, 응답 대기, 시스템
 
@@ -639,9 +691,9 @@ Slack 답글 수신 경로는 없다(서버가 폴링, SEC-15).
 | `GET /inbox` | 관리자 | 내 응답 대기(FR-TKT-16), 04 10절 정렬 → `{items: [{ticket: TicketSummary, projectName, requestSummary, decision, approval, errorCommentId}], count}` | — |
 | `GET /system/status` | 관리자 | → `SystemStatus` | — |
 | `POST /system/check` ⓘ | 관리자 | 도구·`claude`·`gh`·샌드박스 "다시 확인" → `SystemStatus` | — |
-| `PUT /system/dispatch` | 관리자 | `{paused}` → `SystemStatus`(`server_state.dispatch_paused`) | — |
+| `PUT /system/dispatch` | 관리자 | `{paused}` → `SystemStatus`(`server_state.dispatch_paused`) | `409 update_in_progress`(운영 반영이 배정을 멈춘 동안의 `paused=false`) |
 
-`SystemStatus = {dispatchPaused, aiBlocked: {reason, since} | null, limit: {resumeAt, detectedAt} | null, running: {ai, build}, max: {ai, build}, queued, tools: [{name, ok, version, message}], disk: {freeBytes, blocked}, lastBackup: {at, ok, sizeBytes} | null, checkedAt}`.
+`SystemStatus = {dispatchPaused, aiBlocked: {reason, since} | null, limit: {resumeAt, detectedAt} | null, running: {ai, build}, max: {ai, build}, queued, resourcePaused, tools: [{name, ok, version, message}], disk: {freeBytes, blocked}, helpers: {rootd, updater, monitor}, version: {tag, commit}, warnings: [{code, message}], lastBackup: {at, ok, sizeBytes} | null, checkedAt}`. `resourcePaused`는 자원 일시정지 작업 수, `helpers`의 값은 `ok`·`not_installed`·`error`다. `warnings`에는 Slack·외부 감시가 없어 서버 중단을 알릴 수 없음(21 9절), Slack 토큰 scope 과다(SEC-15) 등을 담는다.
 
 로그·진단·백업(`spec/operations/14-nfr-logging.md`):
 
@@ -657,8 +709,14 @@ Slack 답글 수신 경로는 없다(서버가 폴링, SEC-15).
 ```json
 GET /api/v1/dashboard
 200 { "waiting": { "count": 2, "longestSinceAt": 1765400000000 },
-      "running": [ { "ticketKey": "SHOP-13", "runId": "01JA9...", "startedAt": 1765439000000 } ],
-      "queued": 3, "limit": null,
+      "running": [ { "ticketKey": "SHOP-13", "runId": "01JA9...", "persona": "impl_backend", "startedAt": 1765439000000 } ],
+      "slots": { "ai": { "running": 1, "max": 2 }, "build": { "running": 0, "max": 1 } },
+      "resourcePaused": [ { "ticketKey": "SHOP-15", "cause": "memory", "pausedAt": 1765439500000 } ],
+      "resources": { "availableGiB": 2.1, "load": 0.62, "diskFreeGb": 31.5, "diskBlocked": false },
+      "cleanupCandidates": { "count": 0, "totalBytes": 0 },
+      "selfHeal": { "openByGrade": { "critical": 0, "high": 0, "medium": 1, "low": 0 },
+                    "approvalWaiting": 1, "autoApplied7d": 2, "rolledBack7d": 0 },
+      "queued": 3, "queuedByReason": { "dependency": 2, "slot": 1 }, "limit": null,
       "byColumn": { "inbox": 1, "design": 2, "approval": 1, "develop": 1, "deliver": 0, "done": 12, "canceled": 1 },
       "openByPriority": { "urgent": 0, "high": 1, "medium": 4, "low": 0 },
       "throughput": { "days7": 3, "days30": 11 }, "avgLeadTimeMs": 86400000,
@@ -666,11 +724,95 @@ GET /api/v1/dashboard
       "projects": [], "recentComments": [] }
 ```
 
-`failed`는 `TicketSummary[]`, `projects`는 `Project[]`(전체 범위만, 프로젝트 범위는 `null`), `recentComments`는 최근 `Comment` 20건이다.
+`failed`는 `TicketSummary[]`, `projects`는 `Project[]`(전체 범위만, 프로젝트 범위는 `null`), `recentComments`는 최근 `Comment` 20건이다. `resources`·`cleanupCandidates`는 전체 범위만, `selfHeal`은 전체 범위와 기본 프로젝트만 값이 있고 그 밖은 `null`이다. `GET /inbox`에는 `applyState=approval_waiting`인 티켓도 담는다(`approval.kind='apply'`).
+
+### 11.4 자원 상태 (FR-SCH-6·12)
+
+`GET /system/resources` · 권한 `관리자` · 공통 오류만. 읽기 전용이며 임계값 변경은 4.4절의 `resources.*`다.
+
+```json
+200 { "sampledAt": 1765440000000,
+      "memory": { "availableGiB": 2.1, "effectiveGiB": 0.6,
+                  "assign": 3.0, "pause": 1.5, "emergency": 0.75, "resume": 4.0 },
+      "load":   { "value": 0.62, "cpuCount": 12, "assign": 0.75, "pause": 1.5, "resume": 0.6 },
+      "disk":   { "freeGb": 31.5, "blocked": false, "assign": 5, "pause": 2, "resume": 6 },
+      "slots":  { "ai": { "running": 1, "max": 2 }, "build": { "running": 0, "max": 1 } },
+      "paused": [ { "ticketKey": "SHOP-15", "jobId": "01JAB...",
+                    "pause": { "cause": "memory", "detail": { "value": 1.2, "threshold": 1.5 },
+                               "stage": "claude", "pausedAt": 1765439500000, "pauseCount": 1, "promotedAt": null } } ],
+      "queuedByReason": { "resource": 1, "dependency": 2 } }
+```
+
+표본 읽기에 실패한 값은 `null`이다. 일시정지·재개를 직접 실행하는 API는 없다(서버가 자동 판정). 관리자는 5.3절의 `pause`·`cancel`을 쓴다.
+
+### 11.5 디스크 정리 (FR-CLN-1·4·7·8)
+
+```ts
+interface CleanupRun {                         // 07 3.10절 cleanup_runs
+  id: string; triggerKind: 'auto' | 'manual'; autoDelete: boolean;
+  startFreeGb: number; endFreeGb: number | null; targetGb: number; freedBytes: number;
+  result: 'target_reached' | 'below_target' | 'below_start' | 'blocked' | 'interrupted' | null;
+  scannedAt: number | null; scanPartial: boolean; startedAt: number; endedAt: number | null;
+}
+interface CleanupItem {                        // cleanup_items
+  id: string; runId: string; rule: string;     // 'A1'~'A8' 또는 후보 분류
+  path: string; projectId: string | null; sizeBytes: number;
+  modifiedAt: number | null; inode: number | null;
+  state: 'deleting' | 'deleted' | 'skipped' | 'failed' | 'candidate'; reason: string | null;
+  approvedBy: string | null; approvedAt: number | null; createdAt: number; updatedAt: number;
+  removable: boolean; impact: string;          // rule에서 계산. 'unremovable'은 false
+}
+```
+
+| 메서드·경로 | 권한 | 요청 → 응답 | 주요 오류 |
+|---|---|---|---|
+| `GET /cleanup/status` | 관리자 | → `{freeGb, startGb, targetGb, autoDelete, currentRun: CleanupRun \| null, lastRun: CleanupRun \| null, nextAutoAt, candidates: {count, totalBytes, scannedAt, partial}, rootd: 'ok'\|'not_installed'\|'error'}` | — |
+| `GET /cleanup/preview` | 관리자 | 삭제·잠금 없이 판정만(20 8.1절) → `{computedAt, estimatedBytes, items: [{rule, path, projectId, sizeBytes, willDelete, skipReason}]}` | — |
+| `POST /cleanup/runs` ⓘ | 관리자 | "지금 정리"(화면에서 확인 1회) `{}` → `202 {cleanupRunId}`. `autoDelete=false`면 미리보기·후보 수집만 | `409 cleanup_running` |
+| `GET /cleanup/candidates` | 관리자 | 가장 최근 스캔 → `{runId, scannedAt, expiresAt, partial, items: CleanupItem[]}`(크기 순, 최대 200). 스캔이 없으면 `runId=null` | — |
+| `POST /cleanup/candidates/approve` ⓘ | 재인증 | `{runId, items: [{id, sizeBytes, modifiedAt, inode}]}`(1~200개) → `202 {cleanupRunId, itemIds}` | `409 stale_target`, `409 candidate_expired`(스캔 후 24시간), `409 protected_target`, `409 not_removable`, `409 already_decided` |
+| `GET /cleanup/runs` | 관리자 | → `CleanupRun` 페이지(최신순) | — |
+| `GET /cleanup/runs/{id}/items?state` | 관리자 | → `CleanupItem` 페이지 | — |
+
+- 승인은 요청의 **모든 항목**이 검사를 통과해야 시작한다. 하나라도 실패하면 아무것도 지우지 않고 `409`이며 `details`에 항목 ID(`path`)와 사유(`message`)를 담는다. `current`는 `null`이다. 거부도 감사 로그에 남긴다.
+- 승인 후 삭제 직전 재검사(20 7절)에서 걸린 항목은 `skipped`와 사유로 남고 나머지는 진행한다. 결과는 `cleanup.updated`와 이력으로 확인한다.
+- 자동 삭제 대상을 추가·지정하거나 임의 경로를 삭제하는 API는 없다. 설정(`cleanup.*`)은 4.4절이다.
+
+### 11.6 자가 장애와 운영 반영 (FR-HEAL-2·5~9)
+
+```ts
+interface Incident {                           // 07 3.11절 incidents
+  id: string; fingerprint: string; detector: 'DET-1' | 'DET-2' | 'DET-3' | 'DET-4' | 'DET-5' | 'DET-6';
+  errorClass: string; message: string; severity: IncidentInfo['severity']; importance: IncidentInfo['importance'];
+  disposition: 'created' | 'merged' | 'suppressed' | 'recorded';
+  ticketId: string | null; ticketKey: string | null; detail: Record<string, unknown>; occurredAt: number;
+}
+interface SelfUpdate {                         // self_updates. 서버 내부 경로는 제외
+  id: string; ticketId: string | null; fromCommitSha: string; toCommitSha: string; tagName: string | null;
+  mode: 'auto' | 'approved'; approvalId: string | null; hasMigration: boolean; step: number;  // 1~10(21 8.2절)
+  waitRetryCount: number; result: 'applied' | 'failed' | 'rolled_back' | 'returned' | null;
+  failureSummary: string | null; requestedAt: number; switchedAt: number | null; endedAt: number | null;
+}
+```
+
+| 메서드·경로 | 권한 | 요청 → 응답 | 주요 오류 |
+|---|---|---|---|
+| `GET /incidents?disposition&detector&fingerprint&ticketId&from&to` | 관리자 | 자가 장애 발생 목록(보류분 포함) → `Incident` 페이지 | — |
+| `GET /self-heal/status` | 관리자 | → `{enabled, autoApply, updater, version: {tag, commit}, openByGrade, approvalWaiting, suppressed24h, currentUpdate: SelfUpdate \| null}` | — |
+| `POST /tickets/{ticket}/incident/ack` | 관리자 | 장애 "확인": 재알림 중지 → `Ticket`. 이미 확인했으면 그대로 `200` | `409 action_not_allowed`(`critical`·`high`가 아님, 자가 장애 티켓이 아님) |
+| `PUT /tickets/{ticket}/incident/grade` ⓘ | 재인증 | `{grade, expectedGrade}` → `Ticket`. 올리면 그 등급의 알림을 다시 보냄 | `409 stale_target`, `409 not_incident_ticket`, `409 ticket_closed`(`canceled`) |
+| `GET /tickets/{ticket}/apply` | 관리자 | → `{applyState, approval: Approval \| null, fromCommitSha, toCommitSha, conditions: [{id: 'AA-1'…'AA-8', passed, detail}], commits: GitCommit[], hasMigration, protectedFiles: string[], updater, updates: SelfUpdate[]}` | `404 not_found`(`applyState` 없음) |
+| `GET /tickets/{ticket}/apply/diff` | 관리자 | `C..M` 전체 diff → 8.1절 diff 형식 | `404 not_found` |
+| `GET /self-updates` | 관리자 | 반영·롤백 이력 → `SelfUpdate` 페이지(최신순) | — |
+
+- 자가 장애 티켓 목록은 `GET /tickets?origin=system&projectId=<기본 프로젝트>`이며 `grade`·`applyState`로 거른다. 티켓을 만드는 API는 없다(서버 내부 생성).
+- 반영 승인·거부는 7절이다. `updater`는 `ok`·`not_installed`·`error`이며 `ok`가 아니면 화면은 승인 버튼을 끄고 수동 업데이트(15 8.1절)를 안내한다.
+- **롤백**은 점검·관찰 실패 때 업데이트 프로세스가 자동으로 하며(21 8.3절) 수동 롤백 API는 없다. 결과는 `applyState=rolled_back`, `SelfUpdate.result`, 코멘트로 확인한다. 머지한 코드를 되돌리려면 8.3절의 `POST /tickets/{ticket}/revert`("되돌리기 티켓 만들기")를 쓰고, 서버가 멈춘 뒤의 롤백은 15 8.2절의 호스트 명령으로 한다.
+- 설정(`selfHeal.*`, 자동 반영 다시 켜기 포함)은 4.4절이다.
 
 ## 12. 기능 요구사항 대응표
 
-사용자 조작이 있는 `FR-*`와 대응 절·경로다.
+사용자 조작이나 화면 조회가 있는 `FR-*`와 대응 절·경로다.
 
 | FR | 대응 |
 |---|---|
@@ -697,5 +839,27 @@ GET /api/v1/dashboard
 | FR-GIT-9·11·12·13·14 | 5.3(`retry`, `complete_without_push`), 8.3, `…/remote`, 설정 `git.mergeMode` |
 | FR-REL-1·6·8·11 | 9절, 7절 |
 | FR-REL-4·10 | `…/release/artifact`, 4.4 비밀정보·`deploy/check` |
+| FR-PRJ-16~19 | 4.1 기본 프로젝트, 4.4 설정(`locked`) |
+| FR-WF-14·15 | 5.3(`pause`·`cancel`), 7절(`apply`), 11.6 |
+| FR-AGT-1·5·9·11 | `GET /personas`, `PATCH /tickets/{ticket}`(`persona`), 4.4 `personas.*`, 2절 `persona` 필드 |
+| FR-SCH-3·6·7·12 | 5.2(`dependsOn`·`changeFiles`), 4.4 `resources.*`·`maxConcurrent*`, 11.4, `queue.blockedBy` |
+| FR-CLN-1·4·7·8 | 11.5, 4.4 `cleanup.*` |
+| FR-HEAL-1·2·5~9 | 4.1, 7절, 11.6, 4.4 `selfHeal.*` |
 
-다음은 서버가 자동으로 수행해 호출 API가 없다: FR-SPEC-1·6, FR-ENG-2~4·6~9·13, FR-GIT-1~8·10·15, FR-REL-2·3·5·7·9·12.
+18~21의 사용자 조작별 엔드포인트(권한·주요 오류는 각 절의 표):
+
+| 조작 | 엔드포인트 | 권한 |
+|---|---|---|
+| 하위 티켓 담당 역할 지정·변경 | `PATCH /tickets/{ticket}` (5.2) | 관리자 |
+| 역할 추가 지침 저장 | `PATCH /settings`, `PATCH /projects/{project}/settings` (4.4) | 관리자 |
+| 의존성·변경 예상 파일 수정 | `…/relations`, `PATCH /tickets/{ticket}` (5.2) | 관리자 |
+| 동시 실행 수·자원 임계값·`exclusiveTests` 변경 | 설정 `PATCH` (4.4) | 관리자(기본 프로젝트의 `exclusiveTests`는 고정) |
+| 자원 일시정지 티켓의 일시정지·취소 | `POST /tickets/{ticket}/actions/{action}` (5.3) | 관리자 |
+| 정리 현황·미리보기·후보·이력 조회, 지금 정리 | `/cleanup/*` (11.5) | 관리자 |
+| 삭제 후보 승인, `cleanup.*` 변경 | `POST /cleanup/candidates/approve`, `PATCH /settings` | 재인증 |
+| 장애 목록 조회, 장애 "확인" | `GET /incidents`, `…/incident/ack` (11.6) | 관리자 |
+| 등급 변경, `selfHeal.*` 변경 | `…/incident/grade`, `PATCH /settings` | 재인증 |
+| 반영 승인 / 거부 | `POST /approvals/{id}/approve`·`reject` (7) | 재인증 / 관리자 |
+| 반영 결과·롤백 확인, 되돌리기 티켓 | `GET /self-updates`, `…/apply`, `…/revert` | 관리자 |
+
+다음은 서버가 자동으로 수행해 호출 API가 없다: FR-SPEC-1·6, FR-ENG-2~4·6~9·13, FR-GIT-1~8·10·15, FR-REL-2·3·5·7·9·12, FR-AGT-2~4·6~8·10, FR-SCH-1·2·4·5·8~11, FR-CLN-2·3·5·6·9, FR-HEAL-3·4·10.
