@@ -1,6 +1,6 @@
 # 03. 기능 요구사항: 프로젝트 관리, 온보딩, import, 설정
 
-이 문서는 프로젝트의 생명주기(생성, 온보딩, import, 변경, 보관, 삭제)와 프로젝트 설정을 정의한다. 용어와 ID(`C1`~`C10`, `INH-xx`, `R01`~, `UC-x`)는 `spec/01-overview.md`, 경로·설정 계층·프로세스 모델은 `spec/02-architecture.md`를 따른다. 원문 항목 R04, R06, R07, R12, R12.1, R15.1.1(a~d)을 다룬다.
+이 문서는 프로젝트의 생명주기(생성, 온보딩, import, 변경, 보관, 삭제)와 프로젝트 설정을 정의한다. 용어와 ID(`C1`~`C10`, `INH-xx`, `R01`~, `UC-x`)는 `spec/01-overview.md`, 경로·설정 계층·프로세스 모델은 `spec/02-architecture.md`를 따른다. 원문 항목 R04, R06, R07, R12, R12.1, R15.1.1(a~d)을 다루며, 기본 프로젝트(R24, C13)의 프로젝트 관리 제약과 페르소나·병렬 실행·디스크 정리·자가 수정의 설정 키(R20~R24)를 포함한다. 이 키들의 동작 규칙은 `spec/design/18-agent-personas.md`, `spec/design/19-scheduling-resources.md`, `spec/operations/20-disk-cleanup.md`, `spec/operations/21-self-healing.md`(이하 18~21)를 따른다.
 
 티켓(Step 4), 상태 전이(Step 5), 저장 구조(Step 7), 실행 규칙(Step 8), Git·GitHub 상세(Step 9), 배포(Step 10), 인증·비밀값(Step 11), API(Step 12), 화면(Step 13), 기존 `task/`·`plan.md` 전환(Step 15)은 각 담당 문서가 정의한다.
 
@@ -8,12 +8,12 @@
 
 | 상태 | 값 | 의미 | 티켓 생성 | AI 작업 배정 |
 |---|---|---|---|---|
-| 설정 중 | `setup` | 온보딩·import를 끝내지 않음 | 불가(시스템의 설정 티켓만) | 설정 작업만 |
+| 설정 중 | `setup` | 온보딩·import를 끝내지 않음. 기본 프로젝트는 저장소를 쓸 수 없는 상태(8.1절) | 불가(시스템의 설정 티켓만) | 설정 작업만 |
 | 사용 중 | `active` | 정상 | 가능 | 가능 |
 | 보관 | `archived` | 읽기 전용 | 불가 | 불가 |
 | 삭제됨 | `deleted` | 목록·검색에서 숨김 | 불가 | 불가 |
 
-전이: `setup` → `active`(마법사 완료), `setup` → `deleted`(마법사 취소), `active` ↔ `archived`, `active`·`archived` → `deleted`. `deleted`에서 되돌리는 기능은 없다.
+전이: `setup` → `active`(마법사 완료), `setup` → `deleted`(마법사 취소), `active` ↔ `archived`, `active`·`archived` → `deleted`. `deleted`에서 되돌리는 기능은 없다. 기본 프로젝트의 전이는 `setup` → `active`뿐이다(FR-PRJ-17).
 
 **설정 티켓**: 온보딩·import를 시작하면 서버가 시스템 전용 유형 `setup`의 티켓 1개를 자동 생성한다. 마법사의 단계 결과, 실패, `claude` run은 모두 이 티켓의 코멘트와 run으로 남긴다(KPI-1, R11). 관리자는 이 유형의 티켓을 직접 만들 수 없다. `spec/01-overview.md` 용어집의 4개 유형은 관리자가 요청하는 유형이며, `setup`은 그 밖의 시스템 유형이다.
 
@@ -36,6 +36,10 @@
 | FR-PRJ-13 | 기존 폴더 import | 6절의 절차로 폴더를 옮기지 않고 등록한다(UC-6). 자동 감지한 값은 미리 채우고, 감지하지 못한 값만 필수 입력으로 요구한다. |
 | FR-PRJ-14 | 폴더 점검 | 상세 화면 진입 시와 "다시 점검" 버튼으로 폴더 존재, Git 저장소, 기본 브랜치, `origin`, 미커밋 파일 수, 기존 스크립트의 락 보유 여부를 확인한다. 폴더나 저장소가 없으면 경고를 표시하고 작업을 배정하지 않는다. |
 | FR-PRJ-15 | 마법사 취소 | `setup` 상태의 온보딩·import를 취소한다. 4.3절·6.4절의 되돌리기 범위를 화면에 보여 주고 확인을 받는다. |
+| FR-PRJ-16 | 기본 프로젝트 자동 등록 | 서버 기동 때 이 서비스의 소스 저장소(`SYSTEM_REPO_PATH`)를 시스템 프로젝트(`is_system=true`)로 등록한다. 여러 번 기동해도 1개다. 마법사와 설정 티켓은 없다(8.1절). |
+| FR-PRJ-17 | 기본 프로젝트 삭제·보관 금지 | 삭제, 보관, 마법사 취소, `slug`·`is_system` 변경 요청은 `409 system_project`로 거부하고 화면에 해당 버튼을 보이지 않는다. 재인증을 해도 허용하지 않는다. |
+| FR-PRJ-18 | 기본 프로젝트 고정 값 | 8.2절 "고정" 항목의 변경 요청은 `409 system_project`로 거부하며 요청의 다른 항목도 저장하지 않는다. 화면에는 읽기 전용으로 "기본 프로젝트 고정 값"을 표시한다. |
+| FR-PRJ-19 | 기본 프로젝트 변경 허용 범위 | 8.2절 "변경 가능" 항목만 바꾼다. 명령 4개와 `commandTimeoutMinutes`, `worktreeCopyFiles`의 프로젝트 값 변경은 재인증을 추가로 요구한다. |
 
 ## 3. 삭제 절차 (FR-PRJ-8)
 
@@ -192,6 +196,8 @@ import에서는 `slug`가 폴더 이름과 달라도 된다. 폴더 경로는 �
 | A3 | 저장 직후의 다음 알림부터 |
 | A4 | 이후 시작하는 릴리즈 시도부터(진행 중 시도는 시작 시 값 유지. 시도의 정의는 10 3절) |
 | A5 | 저장 직후의 다음 작업 배정·생성 요청부터 |
+| A6 | 저장 이후 새로 만드는 AI 세션부터(이어하기 run은 기존 세션의 내용 유지, 18 7절) |
+| A7 | 저장 직후의 다음 판정부터(자원 표본 5초 주기, 정리 회차의 항목 판정, 장애 감지, 반영 판정) |
 
 ### 7.2 설정 항목표
 
@@ -219,7 +225,7 @@ import에서는 `slug`가 폴더 이름과 달라도 된다. 폴더 경로는 �
 | `git.defaultBranch` | 머지 대상 브랜치 | 존재하는 브랜치 이름 | `main`(import는 감지값) | P | A2 |
 | `git.mergeMode` | 머지 방식(09 11절) | `direct`·`pr`(`pr`은 GitHub 원격 필요) | `direct` | P | A2 |
 | `notify.webPush` | 웹 푸시 알림 | boolean | `true` | G P | A3 |
-| `notify.slack` | Slack 알림·답글 수신 | boolean(`server.env`에 Slack 값이 있어야 `true` 가능) | `false` | G P | A3 |
+| `notify.slack` | Slack 진행 알림 발송(발송 전용. 답글·반응은 수집하지 않으며 답변·결정·승인은 웹에서만 한다) | boolean(`server.env`에 Slack 값이 있어야 `true` 가능) | `false` | G P | A3 |
 | `notify.slackChannel` | Slack 채널 ID | 문자열 또는 없음 | 없음(`server.env`의 `SLACK_CHANNEL`) | G P | A3 |
 | `deploy.target` | 배포 대상 | `none`·`google_play` | `none` | P | A4 |
 | `deploy.packageName` | Android 앱 ID | 문자열(`google_play`면 필수) | 감지값 | P | A4 |
@@ -237,8 +243,39 @@ import에서는 `slug`가 폴더 이름과 달라도 된다. 폴더 경로는 �
 | `logs.maxTotalGb` | 로그 총량 상한(14) | 정수 1~100 | 10 | G | A5 |
 | `backup.dir` | 백업 위치(14) | 절대 경로 | `<dataRoot>/backups/` | G | A5 |
 | `backup.externalDir` | 백업 복사 위치(14) | 절대 경로 또는 없음 | 없음 | G | A5 |
+| `exclusiveTests` | 이 프로젝트의 AI run과 검증·시험·빌드 명령을 한 번에 1개만 실행(19 9절) | boolean | `false` | P | A5 |
+| `resources.memory.assignGiB` | 새 배정에 필요한 유효 가용 메모리(19 6.1절) | 숫자 0.25~1024(GiB) | 3.0 | G | A7 |
+| `resources.memory.pauseGiB` | 일시정지 기준 가용 메모리 | 숫자 0.25~1024(GiB) | 1.5 | G | A7 |
+| `resources.memory.emergencyGiB` | 비상 정지 기준 가용 메모리 | 숫자 0.25~1024(GiB) | 0.75 | G | A7 |
+| `resources.memory.resumeGiB` | 재개에 필요한 유효 가용 메모리 | 숫자 0.25~1024(GiB) | 4.0 | G | A7 |
+| `resources.load.assign` | 새 배정 허용 부하(1분 부하 ÷ 논리 CPU 수) 상한 | 숫자 0.1~10 | 0.75 | G | A7 |
+| `resources.load.pause` | 일시정지 기준 부하 | 숫자 0.1~10 | 1.5 | G | A7 |
+| `resources.load.resume` | 재개 허용 부하 상한 | 숫자 0.1~10 | 0.6 | G | A7 |
+| `resources.disk.assignGb` | 새 배정에 필요한 디스크 여유 | 숫자 1~500(GB) | 5 | G | A7 |
+| `resources.disk.pauseGb` | 일시정지 기준 디스크 여유 | 숫자 1~500(GB) | 2 | G | A7 |
+| `resources.disk.resumeGb` | 재개·배정 중단 해제 디스크 여유 | 숫자 1~500(GB) | 6 | G | A7 |
+| `personas.<식별자>.instructions` | 페르소나별 추가 지침. 식별자는 18 2절의 12개. 프로젝트 값은 전역 값을 대체(18 7절) | 문자열(0~4,000자) | 빈 값 | G P | A6 |
+| `cleanup.startGb` | 정리 회차를 시작하는 디스크 여유(20 2절) | 숫자 7~500(GB) | 15 | G | A7 |
+| `cleanup.targetGb` | 정리 회차를 끝내는 디스크 여유 | 숫자 8~1000(GB) | 20 | G | A7 |
+| `cleanup.autoDelete` | 허용 목록 자동 삭제(`false`면 미리보기·후보 보고만) | boolean | `true` | G | A7 |
+| `cleanup.excludePaths` | 추가 보호 경로 | 절대 경로 배열 | `[]` | G | A7 |
+| `selfHeal.enabled` | 자가 장애 티켓 생성(`false`면 `incidents` 기록과 "긴급·높음" 알림만, 21 8.5절) | boolean | `true` | G | A7 |
+| `selfHeal.autoApply` | "낮음" 수정의 자동 반영(`false`로 바꾸면 `queued` 전 항목도 승인 대기) | boolean | `true` | G | A7 |
+| `selfHeal.maxTicketsPerHour` | 1시간 새 자가 장애 티켓 상한 | 정수 1~20 | 3 | G | A7 |
+| `selfHeal.maxTicketsPerDay` | 24시간 새 자가 장애 티켓 상한 | 정수 1~100 | 10 | G | A7 |
 
 `allowedRoots`는 `/`, 홈 전체, `~/.config`, `~/.ssh`, `dataRoot`를 포함하거나 그 하위일 수 없다(SEC-24).
+
+여러 키를 함께 검사하는 조건이며, 하나라도 어긋나면 400으로 전체를 저장하지 않는다.
+
+| 조건 | 근거 |
+|---|---|
+| `resources.memory`: `emergencyGiB < pauseGiB < assignGiB < resumeGiB` | 19 6.1절 |
+| `resources.load`: `resume < assign < pause` | 19 6.1절 |
+| `resources.disk`: `pauseGb < assignGb < resumeGb` | 19 6.1절 |
+| `resources.disk.resumeGb < cleanup.startGb < cleanup.targetGb` | 20 2절 |
+
+`cleanup.*`와 `selfHeal.*`의 변경은 재인증이 필요하다(20 2절, 21 8.5절). `selfHeal.autoApply`는 자동 롤백이 24시간 안에 2회면 서버가 `false`로 바꾼다(21 6.2절). `SYSTEM_REPO_PATH`는 `server.env`의 기동 설정이며 이 표의 키가 아니다.
 
 - 비밀값(Slack 토큰·Webhook URL, Google Play 서비스 계정 키, 서명 키)은 이 표의 설정이 아니다. 화면에는 "설정됨/미설정"만 표시한다(`spec/02-architecture.md` 9.1절, 관리 방법은 Step 10·11).
 - `deploy.*`의 트랙 값과 버전 갱신 방법은 Step 10에서 확정한다. Google Play의 트랙 제약은 **확인 필요**.
@@ -265,3 +302,35 @@ import에서는 `slug`가 폴더 이름과 달라도 된다. 폴더 경로는 �
 | `deploy.versionFile` | `pubspec.yaml` | `app/build.gradle.kts`(없으면 `app/build.gradle`) | `package.json` | 빈 값 |
 
 `verifyCommand`가 빈 프로젝트에서 개발 요구 티켓의 구현이 끝나면, 그 티켓에 "검증 명령을 설정하세요" 코멘트를 1회 남긴다.
+
+## 8. 기본(시스템) 프로젝트 (FR-PRJ-16~19, R24, C13)
+
+이 서비스의 소스 저장소를 프로젝트 1개로 등록한 것이다. 장애 감지, 티켓 생성, 반영 절차는 21이 정하며 이 절은 프로젝트 관리 규칙만 정한다.
+
+### 8.1 자동 등록
+
+| 상황(서버 기동 시) | 처리 |
+|---|---|
+| `is_system=true` 행이 있음 | 새로 만들지 않고 저장소 점검(FR-PRJ-14)만 한다. |
+| 행이 없고 `SYSTEM_REPO_PATH`(기본 `/home/hennylim/project/dev-agent-claude`)가 Git 저장소 | `slug` `dev-agent-claude`, 접두어 `DEV`, `active`로 등록한다. |
+| 경로가 없거나 Git 저장소가 아님 | `setup`으로 등록하고 `action_required` 알림 1회. 기동 때와 "다시 점검"에서 저장소가 확인되면 `active`로 바꾼다. |
+| 같은 실제 경로의 일반 프로젝트가 이미 있음 | 그 행을 `is_system=true`로 바꾼다. 기존 `slug`·접두어·티켓은 유지하고 8.2절의 나머지 고정 값을 적용한다. `archived`였으면 `active`로 바꾼다. |
+| 다른 경로의 프로젝트가 `slug` `dev-agent-claude` 또는 접두어 `DEV`를 사용 중 | 등록하지 않고 `action_required` 알림(충돌한 프로젝트 이름 포함). |
+| 저장소 경로가 실행본(`~/apps/devserver/`)을 포함하거나 그 안 | 등록하지 않고 `action_required` 알림(SEC-24, 21 2절). |
+
+- 목록·상세에 "기본 프로젝트" 배지를 표시한다.
+- 등록은 대상 폴더에 파일을 쓰거나 commit하지 않는다. 5절의 표준 파일도 추가하지 않는다.
+- 관리자는 일반 티켓을 만들 수 있다. 자동 반영은 서버가 만든 자가 장애 티켓에만 적용한다(21 2절).
+- 디스크 정리에서는 상태와 관계없이 항상 보호한다(20 3.1절).
+
+### 8.2 설정 범위 (FR-PRJ-18, FR-PRJ-19)
+
+| 구분 | 항목 | 값·조건 |
+|---|---|---|
+| 고정 | `slug`, 티켓키 접두어, 폴더 경로 | `dev-agent-claude`, `DEV`, `SYSTEM_REPO_PATH`(경로는 `server.env`에서만 바꾼다) |
+| 고정 | 스택, `git.defaultBranch`, `git.mergeMode` | `node`, `main`, `direct`(반영 조건 AA-3이 `main`의 직접 머지를 전제) |
+| 고정 | `exclusiveTests` | `true` |
+| 고정 | `deploy.target` 등 `deploy.*` | `none`. 운영 반영은 Play 배포가 아니라 21 8절의 업데이트 절차다. 릴리즈 티켓은 만들 수 없다. |
+| 변경 가능 | 표시 이름, 설명, GitHub 원격(FR-PRJ-6) | FR-PRJ-4의 길이 제한 |
+| 변경 가능(재인증) | `setupCommand`, `verifyCommand`, `testCommand`, `buildCommand`, `commandTimeoutMinutes`, `worktreeCopyFiles` | 명령 초기값 `npm ci`, `npm run lint`, `npm test`, `npm run build`. 빈 값은 저장할 수 있으나 AA-8 불충족으로 자동 반영이 되지 않음을 저장 전에 경고한다. 서버를 재시작·중지하는 명령(`systemctl … devserver`)은 거부한다(15 10절). |
+| 변경 가능 | 7.2절의 그 밖의 계층 P 키(모델, 권한 전략, 턴·예산·재시도, `onConflict`, spec 옵션, 알림, `personas.*`) | 7.2절의 범위. 자가 장애 티켓은 `onConflict` 설정과 무관하게 `ask`다(21 4.1절). |
