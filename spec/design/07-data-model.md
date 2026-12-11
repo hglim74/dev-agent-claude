@@ -1,6 +1,6 @@
 # 07. 데이터 모델 및 저장소 설계
 
-이 문서는 SQLite 스키마, 상태 enum, 저장 위치와 동기화 규칙, 마이그레이션, 삭제·보관 정책을 정의한다. 용어와 ID(`INH-xx`)는 `spec/01-overview.md`, 경로·프로세스·설정 계층은 `spec/02-architecture.md`, 기능은 `spec/requirements/03-projects.md`(FR-PRJ), `04-tickets.md`(FR-TKT), `05-workflows.md`(FR-WF), `06-spec-docs.md`(FR-SPEC)를 따른다.
+이 문서는 SQLite 스키마, 상태 enum, 저장 위치와 동기화 규칙, 마이그레이션, 삭제·보관 정책을 정의한다. 용어와 ID(`INH-xx`)는 `spec/01-overview.md`, 경로·프로세스·설정 계층은 `spec/02-architecture.md`, 기능은 `spec/requirements/03-projects.md`(FR-PRJ), `04-tickets.md`(FR-TKT), `05-workflows.md`(FR-WF), `06-spec-docs.md`(FR-SPEC)를 따른다. 새 기능이 저장하는 값의 의미와 판정 규칙은 `spec/design/18-agent-personas.md`(FR-AGT), `spec/design/19-scheduling-resources.md`(FR-SCH), `spec/operations/20-disk-cleanup.md`(FR-CLN), `spec/operations/21-self-healing.md`(FR-HEAL)가 단일 출처이며(이하 18~21), 이 문서는 저장 구조만 정한다.
 
 실행·판정 규칙(Step 8), Git 절차(Step 9), 배포 절차(Step 10), 인증·비밀값 암호화(Step 11), API·이벤트 형식(Step 12), 로그 보존·백업 주기(Step 14)는 각 담당 문서가 정의한다. 담당 문서가 컬럼이나 enum 값을 더 필요로 하면 5절의 마이그레이션으로 추가하고 이 문서를 함께 고친다.
 
@@ -66,7 +66,14 @@ erDiagram
 
     tickets ||--o{ notifications : "알림"
     notifications ||--o{ notification_deliveries : "발송"
-    comments ||--o| slack_threads : "Slack 스레드"
+    cleanup_runs ||--o{ cleanup_items : "항목·후보·승인"
+    cleanup_runs ||--o{ cleanup_locks : "삭제 중 잠금"
+    projects ||--o{ cleanup_locks : "배정 보류"
+    users ||--o{ cleanup_items : "삭제 승인"
+    tickets ||--o{ incidents : "오류 발생 이력"
+    tickets ||--o{ self_updates : "운영 반영 이력"
+    approvals ||--o{ self_updates : "반영 승인"
+
     audit_logs }o..o| projects : "감사(FK 없음)"
 ```
 
@@ -82,7 +89,6 @@ CREATE TABLE users (
   username TEXT NOT NULL UNIQUE COLLATE NOCASE,
   password_hash TEXT NOT NULL,                 -- 해시 방식은 Step 11
   role TEXT NOT NULL DEFAULT 'admin' CHECK (role IN ('admin')),
-  slack_user_id TEXT,                          -- 답변 허용 대상(Step 11)
   disabled_at INTEGER,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
@@ -121,7 +127,7 @@ CREATE TABLE idempotency_keys (                 -- 12 1.6절, 24시간 보관
 ) STRICT;
 ```
 
-`server_state`에 두는 값: 배정 일시중지(`dispatch_paused`), 마지막 정리 시각(`last_purge_at`), `ai_blocked`·`max_turns_unsupported`(08), 디스크 부족 `disk_blocked`·정상 종료 표시·마지막 `bootId`·마지막 백업 결과(14), 로그인 실패 횟수·기기 쿠키 해시·사용한 TOTP 구간(11), 로그인 `challengeToken` 해시(5분, 12). `updated_at`은 같은 행의 직전 값보다 항상 크게 기록한다(12 1.5절의 `ETag`).
+`server_state`에 두는 값: 배정 일시중지(`dispatch_paused`), 마지막 정리 시각(`last_purge_at`), `ai_blocked`·`max_turns_unsupported`(08), 디스크 부족 `disk_blocked`·정상 종료 표시·마지막 `bootId`·마지막 백업 결과(14), 로그인 실패 횟수·기기 쿠키 해시·사용한 TOTP 구간(11), 로그인 `challengeToken` 해시(5분, 12), 다음 자동 정리 가능 시각(`cleanup_next_at`)·마지막 후보 스캔 시각(`cleanup_last_scan_at`)(20 2·5.1절). 자원 측정 표본(19 5절)은 메모리에만 두고 저장하지 않는다. `updated_at`은 같은 행의 직전 값보다 항상 크게 기록한다(12 1.5절의 `ETag`).
 
 ### 3.2 프로젝트, 설정, 비밀정보
 
@@ -138,7 +144,8 @@ CREATE TABLE projects (
   stack TEXT NOT NULL CHECK (stack IN ('flutter','android','node','other')),
   folder_path TEXT NOT NULL,                   -- 심볼릭 링크를 해석한 절대 경로
   status TEXT NOT NULL CHECK (status IN ('setup','active','archived','deleted')),
-  created_via TEXT NOT NULL CHECK (created_via IN ('onboarding','import')),
+  created_via TEXT NOT NULL CHECK (created_via IN ('onboarding','import','system')),
+  is_system INTEGER NOT NULL DEFAULT 0 CHECK (is_system IN (0,1)),  -- 기본 프로젝트(03 8절)
   origin_url TEXT,                             -- NULL이면 "원격 미연결"
   github_owner TEXT,
   github_repo TEXT,
@@ -152,8 +159,10 @@ CREATE TABLE projects (
   deleted_at INTEGER,
   purged_at INTEGER,
   created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL
+  updated_at INTEGER NOT NULL,
+  CHECK (is_system = 0 OR status IN ('setup','active'))       -- 보관·삭제 불가(FR-PRJ-17)
 ) STRICT;
+CREATE UNIQUE INDEX ux_projects_system ON projects(is_system) WHERE is_system = 1;
 CREATE UNIQUE INDEX ux_projects_slug ON projects(slug) WHERE slug_released = 0;
 CREATE UNIQUE INDEX ux_projects_prefix ON projects(ticket_prefix) WHERE slug_released = 0;
 CREATE UNIQUE INDEX ux_projects_folder ON projects(folder_path) WHERE status <> 'deleted';
@@ -232,7 +241,7 @@ CREATE TABLE tickets (
     ('open','analyzing','spec_writing','spec_review','spec_approval','planning','implementing',
      'documenting','versioning','building','testing','release_approval','merging','deploying',
      'manual_step','done','canceled')),
-  waiting_for TEXT NOT NULL DEFAULT 'none' CHECK (waiting_for IN ('none','answer','approval','action','limit')),
+  waiting_for TEXT NOT NULL DEFAULT 'none' CHECK (waiting_for IN ('none','answer','approval','action','limit','resource')),
   hold_reason TEXT CHECK (hold_reason IN
     ('paused','question_paused','failed','interrupted','limit_exhausted','step_limit','plan_confirm',
      'request_changed','dependency_canceled','no_change_needed','no_subtasks','release_rework',
@@ -250,6 +259,29 @@ CREATE TABLE tickets (
   steps_since_confirm INTEGER NOT NULL DEFAULT 0,  -- maxSteps(T-C-08)
   auto_fix_count INTEGER NOT NULL DEFAULT 0,       -- T-NEW-12의 수정 하위 티켓 수
   revert_of_sha TEXT,                          -- 되돌리기 티켓의 대상 merge commit(09)
+  origin TEXT NOT NULL CHECK (origin IN ('admin','plan','system')),  -- 생성 주체(04 2.2절)
+  persona TEXT CHECK (persona IN               -- subtask의 담당 역할(18 4.2절). NULL이면 impl_general로 배정
+    ('impl_backend','impl_frontend','impl_database','impl_system','impl_network','impl_general',
+     'reviewer_tester','tech_writer')),
+  change_files_json TEXT CHECK (change_files_json IS NULL OR json_valid(change_files_json)),
+                                               -- subtask의 변경 예상 파일(19 3.1절). NULL = 알 수 없음
+  -- 아래 열은 자가 장애 티켓(type='issue', origin='system')만 값을 갖는다(21 4~7절)
+  fingerprint TEXT,                            -- 오류 지문 SHA-256(16진 64자)
+  fix_generation INTEGER NOT NULL DEFAULT 0,   -- 같은 지문의 수정 세대. 첫 티켓 0
+  severity TEXT CHECK (severity IN ('S1','S2','S3','S4')),
+  importance TEXT CHECK (importance IN ('I1','I2','I3')),
+  grade TEXT CHECK (grade IN ('critical','high','medium','low')),         -- 현재 등급
+  server_grade TEXT CHECK (server_grade IN ('critical','high','medium','low')),
+                                               -- 서버 규칙·AI 상향의 값. 관리자 변경은 grade만 바꾼다(AA-1)
+  auto_apply_blocked INTEGER NOT NULL DEFAULT 0 CHECK (auto_apply_blocked IN (0,1)),
+                                               -- 24시간 내 재발, 롤백된 지문
+  apply_state TEXT CHECK (apply_state IN
+    ('evaluating','approval_waiting','queued','applying','applied','rolled_back','failed','rejected','superseded')),
+  incident_run_count INTEGER NOT NULL DEFAULT 0,  -- 하위 포함 AI run 수(상한 15). "재시도"하면 0
+  acked_at INTEGER,                            -- 장애 "확인" 버튼
+  acked_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  realert_count INTEGER NOT NULL DEFAULT 0,    -- 보낸 재알림 수
+  next_realert_at INTEGER,                     -- NULL = 재알림 없음
   created_by TEXT REFERENCES users(id) ON DELETE SET NULL,  -- NULL = 서버
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
@@ -259,7 +291,15 @@ CREATE TABLE tickets (
   CHECK ((type = 'subtask') = (plan_order IS NOT NULL)),
   CHECK ((waiting_for = 'action') = (hold_reason IS NOT NULL)),
   CHECK ((status IN ('done','canceled')) = (resolution IS NOT NULL)),
-  CHECK (status NOT IN ('done','canceled') OR waiting_for = 'none')
+  CHECK (status NOT IN ('done','canceled') OR waiting_for = 'none'),
+  CHECK (type = 'subtask' OR (persona IS NULL AND change_files_json IS NULL)),
+  CHECK (type <> 'setup' OR origin = 'system'),
+  CHECK ((type = 'issue' AND origin = 'system') = (fingerprint IS NOT NULL)),
+  CHECK ((fingerprint IS NULL) = (severity IS NULL)),
+  CHECK ((fingerprint IS NULL) = (importance IS NULL)),
+  CHECK ((fingerprint IS NULL) = (grade IS NULL)),
+  CHECK ((fingerprint IS NULL) = (server_grade IS NULL)),
+  CHECK (apply_state IS NULL OR (fingerprint IS NOT NULL AND status = 'done' AND resolution IS 'completed'))
 ) STRICT;
 CREATE INDEX ix_tickets_key ON tickets(key);
 CREATE INDEX ix_tickets_list ON tickets(project_id, updated_at DESC);
@@ -269,6 +309,11 @@ CREATE INDEX ix_tickets_parent ON tickets(parent_id, plan_order);
 CREATE INDEX ix_tickets_completed ON tickets(completed_at) WHERE completed_at IS NOT NULL;
 CREATE UNIQUE INDEX ux_tickets_open_release ON tickets(project_id)
   WHERE type = 'release' AND status NOT IN ('done','canceled');
+CREATE UNIQUE INDEX ux_tickets_open_fingerprint ON tickets(fingerprint)
+  WHERE fingerprint IS NOT NULL AND status NOT IN ('done','canceled');   -- 지문당 미종료 1건
+CREATE INDEX ix_tickets_fingerprint ON tickets(fingerprint, created_at) WHERE fingerprint IS NOT NULL;
+CREATE INDEX ix_tickets_apply ON tickets(apply_state) WHERE apply_state IS NOT NULL;
+CREATE INDEX ix_tickets_realert ON tickets(next_realert_at) WHERE next_realert_at IS NOT NULL;
 
 CREATE TABLE ticket_labels (
   ticket_id TEXT NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
@@ -291,7 +336,8 @@ CREATE INDEX ix_ticket_relations_to ON ticket_relations(to_ticket_id, kind);
 CREATE TABLE ticket_events (                    -- 전이·필드 변경 이력(추가만)
   id TEXT PRIMARY KEY,
   ticket_id TEXT NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
-  kind TEXT NOT NULL CHECK (kind IN ('transition','waiting','field','relation')),
+  kind TEXT NOT NULL CHECK (kind IN ('transition','waiting','field','relation','apply')),
+                                               -- apply = applyState 전이(T-APL-01~12)
   actor TEXT NOT NULL CHECK (actor IN ('human','system','ai')),
   event TEXT NOT NULL,                         -- 전이 ID(T-NEW-04, T-C-01 등) 또는 필드 이름
   from_value TEXT,
@@ -321,7 +367,7 @@ CREATE TABLE plan_items (
   seq INTEGER NOT NULL,
   title TEXT NOT NULL,
   detail_json TEXT NOT NULL CHECK (json_valid(detail_json)),
-                                               -- impl: 상세, 선행 순번 / spec: 목적, 내용, 의존, 검증 기준
+                                               -- impl: 상세, 선행 순번, role, changeFiles(계획 원본) / spec: 목적, 내용, 의존, 검증 기준
   subtask_id TEXT UNIQUE REFERENCES tickets(id) ON DELETE SET NULL,  -- impl만
   doc_path TEXT,                               -- spec만
   doc_action TEXT CHECK (doc_action IN ('create','modify','delete')),
@@ -344,7 +390,7 @@ CREATE TABLE settings (
   scope TEXT NOT NULL CHECK (scope IN ('global','project','ticket')),
   project_id TEXT REFERENCES projects(id) ON DELETE RESTRICT,
   ticket_id TEXT REFERENCES tickets(id) ON DELETE CASCADE,
-  key TEXT NOT NULL,                           -- 예: model, maxTurns.step, deploy.track
+  key TEXT NOT NULL,                           -- 예: model, deploy.track, personas.impl_backend.instructions
   value_json TEXT NOT NULL CHECK (json_valid(value_json)),
   updated_by TEXT REFERENCES users(id) ON DELETE SET NULL,
   updated_at INTEGER NOT NULL,
@@ -357,7 +403,7 @@ CREATE UNIQUE INDEX ux_settings_project ON settings(project_id, key) WHERE scope
 CREATE UNIQUE INDEX ux_settings_ticket ON settings(ticket_id, key) WHERE scope = 'ticket';
 ```
 
-"상위 값 상속"은 행 삭제다. 코드 기본값은 저장하지 않는다. 허용 키와 계층은 `spec/requirements/03-projects.md` 7.2절을 따른다.
+"상위 값 상속"은 행 삭제다. 코드 기본값은 저장하지 않는다. 서버가 바꾼 값(`selfHeal.autoApply` 자동 해제)은 `updated_by`가 `NULL`이다. 허용 키와 계층은 `spec/requirements/03-projects.md` 7.2절을 따른다.
 
 ### 3.5 코멘트, 첨부, 질문, 승인
 
@@ -369,12 +415,9 @@ CREATE TABLE comments (
   kind TEXT NOT NULL CHECK (kind IN
     ('note','progress','question','answer','approval_request','approval','rejection','error')),
   body TEXT NOT NULL,
-  source TEXT NOT NULL CHECK (source IN ('web','slack','server')),  -- server = ai·system 코멘트
+  source TEXT NOT NULL CHECK (source IN ('web','server')),  -- web = 관리자 입력, server = ai·system 코멘트
   user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
   run_id TEXT REFERENCES runs(id) ON DELETE SET NULL,
-  slack_user_id TEXT,
-  slack_channel TEXT,
-  slack_ts TEXT,
   meta_json TEXT CHECK (meta_json IS NULL OR json_valid(meta_json)),
                                                -- 조치 버튼, "이미 답변된 질문" 표시 등
   dedupe_key TEXT UNIQUE,                      -- 자동 코멘트 중복 방지
@@ -385,7 +428,6 @@ CREATE TABLE comments (
 ) STRICT;
 CREATE INDEX ix_comments_ticket ON comments(ticket_id, created_at);
 CREATE INDEX ix_comments_recent ON comments(created_at DESC);
-CREATE UNIQUE INDEX ux_comments_slack ON comments(slack_channel, slack_ts) WHERE slack_ts IS NOT NULL;
 
 CREATE TABLE comment_revisions (
   id TEXT PRIMARY KEY,
@@ -442,12 +484,13 @@ CREATE UNIQUE INDEX ux_decision_open ON decision_requests(ticket_id) WHERE state
 CREATE TABLE approvals (
   id TEXT PRIMARY KEY,
   ticket_id TEXT NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
-  kind TEXT NOT NULL CHECK (kind IN ('spec','release')),
+  kind TEXT NOT NULL CHECK (kind IN ('spec','release','apply')),  -- apply = 운영 반영 승인(21 7.3절)
   state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN ('pending','approved','rejected','expired')),
   request_comment_id TEXT NOT NULL REFERENCES comments(id) ON DELETE CASCADE,
   decision_comment_id TEXT REFERENCES comments(id) ON DELETE SET NULL,
-  commit_sha TEXT NOT NULL,                    -- 승인 대상 commit
-  criteria_json TEXT CHECK (criteria_json IS NULL OR json_valid(criteria_json)),  -- ["APC-2",...]
+  commit_sha TEXT NOT NULL,                    -- 승인 대상 commit(apply는 머지 commit M)
+  base_commit_sha TEXT,                        -- apply만: 요청 시점의 실행 버전 commit C
+  criteria_json TEXT CHECK (criteria_json IS NULL OR json_valid(criteria_json)),  -- ["APC-2",...], apply는 불충족 ["AA-3",...]
   return_status TEXT CHECK (return_status IN ('implementing','documenting')),      -- T-NEW-14
   version_name TEXT,                           -- release만
   artifact_sha256 TEXT,                        -- release만
@@ -456,7 +499,8 @@ CREATE TABLE approvals (
   decided_by TEXT REFERENCES users(id) ON DELETE SET NULL,
   decided_at INTEGER,
   expired_reason TEXT,
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  CHECK ((kind = 'apply') = (base_commit_sha IS NOT NULL))
 ) STRICT;
 CREATE UNIQUE INDEX ux_approvals_pending ON approvals(ticket_id) WHERE state = 'pending';
 CREATE INDEX ix_approvals_ticket ON approvals(ticket_id, kind, created_at);
@@ -472,6 +516,7 @@ CREATE TABLE approval_documents (
 - 한 티켓의 미해결 질문과 미해결 승인 요청은 합쳐서 1건이다. 각 테이블의 부분 유일 인덱스에 더해 서버가 같은 트랜잭션에서 두 테이블을 함께 검사한다.
 - 첫 답변·첫 승인 처리만 유효하게 `UPDATE ... WHERE id=? AND state='open'`(승인은 `'pending'`)의 변경 행 수 1을 확인한다.
 - 승인된 기록도 "spec 다시 작성"(05 9.4절) 시 `expired`로 바꾼다. `planning`·`merging`·`deploying` 진입 검사는 `state='approved'`만 인정한다.
+- `kind='apply'`의 요청 중에는 티켓이 `status='done'`, `waiting_for='none'`, `apply_state='approval_waiting'`이다. 반영 거부는 `rejected`, 다른 반영에 포함되어 닫히면 `expired`다. `queued`에서 승인 대기로 되돌아오면(T-APL-06) 새 요청 행을 만든다.
 
 ### 3.6 큐, 작업 실행, AI 세션
 
@@ -482,26 +527,46 @@ CREATE TABLE jobs (                             -- 큐(INH-30 대체)
   ticket_id TEXT NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
   kind TEXT NOT NULL CHECK (kind IN
     ('claude_init','import_claude_md','analyze','spec_plan','spec_doc','spec_cross_check',
-     'spec_optimize','impl_plan','implement','guide','version','build','test','merge','deploy',
+     'spec_optimize','impl_plan','implement','guide','version','build','test','merge_sub','merge','deploy',
      'failure_analysis')),
   resource TEXT NOT NULL CHECK (resource IN ('ai','build','other')),  -- 동시 실행 제한 구분
+  persona TEXT CHECK (persona IN               -- resource='ai'만. 등록 트랜잭션에서 정함(18 4.1절)
+    ('requirements_analyst','spec_writer','architect','impl_backend','impl_frontend','impl_database',
+     'impl_system','impl_network','impl_general','reviewer_tester','tech_writer','release_engineer')),
   plan_item_id TEXT REFERENCES plan_items(id) ON DELETE SET NULL,
   state TEXT NOT NULL DEFAULT 'queued' CHECK (state IN
     ('queued','running','waiting','succeeded','failed','canceled')),
-  wait_reason TEXT CHECK (wait_reason IN ('answer','approval','action','limit')),
+  wait_reason TEXT CHECK (wait_reason IN ('answer','approval','action','limit','resource')),
   queue_rank INTEGER NOT NULL DEFAULT 1,       -- 0 = 중단 복구(맨 앞), 1 = 일반
   queued_at INTEGER NOT NULL,
   not_before_at INTEGER,                       -- 한도 해제 예정 시각 등
   retry_count INTEGER NOT NULL DEFAULT 0,
   limit_wait_count INTEGER NOT NULL DEFAULT 0,
   interrupt_count INTEGER NOT NULL DEFAULT 0,  -- 연속 중단. 정상 종료 시 0
+  -- 자원 일시정지·대기(19 7·8절)
+  pause_cause TEXT CHECK (pause_cause IN ('memory','memory_emergency','load','disk')),  -- 마지막 일시정지 사유
+  pause_detail_json TEXT CHECK (pause_detail_json IS NULL OR json_valid(pause_detail_json)),
+                                               -- {"value":1.2,"threshold":1.5}
+  pause_stage TEXT CHECK (pause_stage IN ('claude','verify','command')),  -- 재개 지점
+  paused_at INTEGER,                           -- 마지막 일시정지 시각(재개 순서)
+  pause_count INTEGER NOT NULL DEFAULT 0,      -- 3회면 승격
+  promoted_at INTEGER,                         -- 장기 대기 승격
+  protected_until_at INTEGER,                  -- 재개 직후 정지 제외(5분, 승격 15분)
+  resource_wait_since_at INTEGER,              -- 자원 때문에 대기 시작(60분 알림). 배정되면 NULL
+  scope_snapshot TEXT,                         -- 일시정지된 첫 run의 spawn 직전 작업 트리 해시
+  port_slot INTEGER CHECK (port_slot BETWEEN 0 AND 15),  -- 시험 포트 번호 n(19 9절). 실행 중에만
   payload_json TEXT CHECK (payload_json IS NULL OR json_valid(payload_json)),
   created_at INTEGER NOT NULL,
   finished_at INTEGER,
-  CHECK ((state = 'waiting') = (wait_reason IS NOT NULL))
+  CHECK ((state = 'waiting') = (wait_reason IS NOT NULL)),
+  CHECK ((resource = 'ai') = (persona IS NOT NULL)),
+  CHECK (wait_reason IS NOT 'resource' OR (pause_cause IS NOT NULL AND paused_at IS NOT NULL))
 ) STRICT;
 CREATE INDEX ix_jobs_dispatch ON jobs(state, queue_rank, queued_at);
-CREATE UNIQUE INDEX ux_jobs_running_project ON jobs(project_id) WHERE state = 'running';
+CREATE UNIQUE INDEX ux_jobs_running_ticket ON jobs(ticket_id) WHERE state = 'running';       -- 티켓당 실행 1
+CREATE UNIQUE INDEX ux_jobs_running_merge ON jobs(project_id)                                -- 머지 직렬화 잠금
+  WHERE state = 'running' AND kind IN ('merge_sub','merge');
+CREATE UNIQUE INDEX ux_jobs_running_port ON jobs(port_slot) WHERE state = 'running' AND port_slot IS NOT NULL;
 CREATE UNIQUE INDEX ux_jobs_active_ticket ON jobs(ticket_id) WHERE state IN ('queued','running','waiting');
 
 CREATE TABLE ai_sessions (
@@ -509,6 +574,9 @@ CREATE TABLE ai_sessions (
   project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE RESTRICT,
   ticket_id TEXT NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
   cwd TEXT NOT NULL,                           -- worktree 또는 프로젝트 폴더
+  persona TEXT NOT NULL CHECK (persona IN      -- 한 세션의 역할은 바뀌지 않는다(18 4.4절)
+    ('requirements_analyst','spec_writer','architect','impl_backend','impl_frontend','impl_database',
+     'impl_system','impl_network','impl_general','reviewer_tester','tech_writer','release_engineer')),
   resumable INTEGER NOT NULL DEFAULT 1 CHECK (resumable IN (0,1)),
   created_at INTEGER NOT NULL,
   last_used_at INTEGER NOT NULL
@@ -533,6 +601,10 @@ CREATE TABLE runs (                             -- claude 구동 1회
   attempt_no INTEGER NOT NULL,
   status TEXT NOT NULL DEFAULT 'running' CHECK (status IN
     ('running','succeeded','failed','interrupted','limit_reached','needs_decision')),
+  interrupt_reason TEXT CHECK (interrupt_reason IN ('stop','cancel','server','environment','resource')),
+  persona TEXT NOT NULL CHECK (persona IN      -- spawn 시점 값(18 9절)
+    ('requirements_analyst','spec_writer','architect','impl_backend','impl_frontend','impl_database',
+     'impl_system','impl_network','impl_general','reviewer_tester','tech_writer','release_engineer')),
   pid INTEGER,
   pgid INTEGER,
   proc_start_ticks INTEGER,                    -- PID 재사용 판별
@@ -550,7 +622,8 @@ CREATE TABLE runs (                             -- claude 구동 1회
   result_json TEXT CHECK (result_json IS NULL OR json_valid(result_json)),  -- 구조화 결과
   limit_event_id TEXT REFERENCES limit_events(id) ON DELETE SET NULL,
   started_at INTEGER NOT NULL,
-  ended_at INTEGER
+  ended_at INTEGER,
+  CHECK (interrupt_reason IS NULL OR status = 'interrupted')
 ) STRICT;
 CREATE INDEX ix_runs_ticket ON runs(ticket_id, started_at);
 CREATE INDEX ix_runs_job ON runs(job_id);
@@ -564,6 +637,7 @@ CREATE TABLE command_runs (                     -- claude가 아닌 명령(준�
   kind TEXT NOT NULL CHECK (kind IN ('setup','verify','test','build','deploy_build','git','deploy')),
   command TEXT NOT NULL,                       -- 비밀값 가림 후 저장
   status TEXT NOT NULL CHECK (status IN ('running','succeeded','failed','interrupted','timed_out')),
+  interrupt_reason TEXT CHECK (interrupt_reason IN ('stop','cancel','server','environment','resource')),
   pid INTEGER,
   pgid INTEGER,
   proc_start_ticks INTEGER,
@@ -579,12 +653,15 @@ CREATE INDEX ix_command_runs_job ON command_runs(job_id, started_at);
 - run 성공률(04 9절)은 `succeeded`와 `failed`만 센다.
 - 한도 대기·답변 후 이어하기는 같은 세션을 이어받는 새 run 행을 만든다(08).
 - 보관 프로젝트의 작업은 `queued`로 둔 채 배정 질의에서 `projects.status='active'`(설정 작업은 `'setup'`)로 거른다.
+- 동시 실행(19 2절): 티켓당 `running` 1개는 `ux_jobs_running_ticket`, 프로젝트당 `merge_sub`·`merge` 1개(머지 직렬화 잠금)는 `ux_jobs_running_merge`가 보장한다. 같은 프로젝트의 서로 다른 티켓은 동시에 `running`일 수 있다. `maxConcurrentRuns`·빌드 슬롯·`exclusiveTests`·파일 겹침은 배정 트랜잭션에서 검사한다.
+- `queue.blockedBy`(19 10절, 20 7.2절)는 저장하지 않고 조회 시 계산한다. `cleanup_locks`에 있는 프로젝트의 작업은 배정하지 않는다.
+- 자원 일시정지(19 7.2절): 한 트랜잭션에서 run `interrupted`·`interrupt_reason='resource'`, 작업 `waiting`·`wait_reason='resource'`, 티켓 `waiting_for='resource'`(`hold_reason` 없음)로 쓴다. `retry_count`·`interrupt_count`·`limit_wait_count`·`tickets.auto_fix_count`와 `attempt_no`는 늘리지 않는다.
 
 ### 3.7 브랜치, commit, spec 개정
 
 ```sql
 CREATE TABLE ticket_branches (
-  ticket_id TEXT PRIMARY KEY REFERENCES tickets(id) ON DELETE CASCADE,  -- 요청 티켓
+  ticket_id TEXT PRIMARY KEY REFERENCES tickets(id) ON DELETE CASCADE,  -- 요청·하위 티켓 각 1행(19 4.1절)
   branch_name TEXT NOT NULL,                   -- 이름 규칙은 Step 9
   worktree_path TEXT,                          -- 정리 후 NULL
   base_commit TEXT NOT NULL,
@@ -669,6 +746,8 @@ CREATE UNIQUE INDEX ux_spec_approvals_live ON spec_approvals(project_id, path, b
 ```
 
 - `commit` 연결 목록(티켓 상세)은 해당 티켓과 하위 티켓의 `git_commits`다.
+- 하위 티켓의 `ticket_branches` 행은 `base_commit`이 분기 때의 상위 브랜치 HEAD이고, `merge_sub` 후 `merge_commit_sha`를 기록한다. 브랜치를 지웠으면 `deleted`, 취소해 보존하면 `preserved`다.
+- 기본 브랜치에 들어가지 못한 승인 기록과 취소한 티켓의 승인 기록도 `superseded_at`을 기록한다(06 8.4절).
 - 승인 상태 판정은 위에서부터 첫 일치다: 폐기 표시·삭제 → `deprecated`, 그 blob의 유효 승인(`superseded_at IS NULL`) → `approved`, 검토 중인 티켓의 내용 → `in_review`, 그 밖 → `draft`. 기본 브랜치의 내용이 바뀌면 이전 blob의 승인에 `superseded_at`을 기록하므로, 과거 내용으로 복원해도 다시 판정한다(06 6.3절).
 - 티켓 브랜치 문서의 상태는 저장하지 않고 같은 규칙으로 조회 시 계산한다.
 
@@ -719,12 +798,13 @@ CREATE TABLE notifications (                    -- 앱 내 알림 + 발송의 �
   id TEXT PRIMARY KEY,
   event TEXT NOT NULL CHECK (event IN
     ('question','approval_request','action_required','ticket_done','stage_progress',
-     'limit_started','limit_resumed','reminder','external_change')),
+     'limit_started','limit_resumed','reminder','external_change',
+     'resource_paused','resource_resumed','cleanup_done','incident','apply_result')),
   project_id TEXT REFERENCES projects(id) ON DELETE RESTRICT,
   ticket_id TEXT REFERENCES tickets(id) ON DELETE CASCADE,
   comment_id TEXT REFERENCES comments(id) ON DELETE CASCADE,
   title TEXT NOT NULL,
-  in_app INTEGER NOT NULL DEFAULT 1 CHECK (in_app IN (0,1)),  -- stage_progress는 0(Slack만)
+  in_app INTEGER NOT NULL DEFAULT 1 CHECK (in_app IN (0,1)),  -- 0 = Slack만: stage_progress, resource_*, cleanup_done
   dedupe_key TEXT NOT NULL UNIQUE,             -- 예: limit:<id>, reminder:<요청 id>
   read_at INTEGER,
   created_at INTEGER NOT NULL
@@ -755,19 +835,6 @@ CREATE TABLE notification_deliveries (
 ) STRICT;
 CREATE INDEX ix_deliveries_due ON notification_deliveries(next_attempt_at) WHERE state = 'pending';
 
-CREATE TABLE slack_threads (                    -- 답글 폴링 대상
-  channel TEXT NOT NULL,
-  thread_ts TEXT NOT NULL,
-  ticket_id TEXT NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
-  comment_id TEXT NOT NULL REFERENCES comments(id) ON DELETE CASCADE,
-  last_reply_ts TEXT,
-  last_polled_at INTEGER,
-  resolved_at INTEGER,                         -- 이후 24시간만 5분 간격
-  closed_at INTEGER,
-  PRIMARY KEY (channel, thread_ts)
-) STRICT;
-CREATE INDEX ix_slack_poll ON slack_threads(last_polled_at) WHERE closed_at IS NULL;
-
 CREATE TABLE events (                           -- SSE 재전송 버퍼(형식은 Step 12)
   id INTEGER PRIMARY KEY AUTOINCREMENT,        -- Last-Event-ID
   type TEXT NOT NULL,
@@ -779,9 +846,9 @@ CREATE TABLE events (                           -- SSE 재전송 버퍼(형식�
 
 CREATE TABLE audit_logs (                       -- 대상 목록은 Step 11. 추가만 가능
   id TEXT PRIMARY KEY,
-  actor_type TEXT NOT NULL CHECK (actor_type IN ('admin','system','slack','anonymous')),
+  actor_type TEXT NOT NULL CHECK (actor_type IN ('admin','system','anonymous')),
   actor_id TEXT,
-  action TEXT NOT NULL,                        -- 예: project.delete, settings.update
+  action TEXT NOT NULL,                        -- 예: project.delete, cleanup.delete, selfheal.apply
   target_type TEXT NOT NULL,
   target_id TEXT,
   project_id TEXT,                             -- FK 없음: 원본을 지워도 남음
@@ -799,14 +866,139 @@ CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit_logs
   BEGIN SELECT RAISE(ABORT, 'audit_logs is append-only'); END;
 ```
 
-### 3.10 상태 enum 요약
+Slack은 발송 전용이므로(04 6.1절) 스레드·답글·Slack 사용자를 저장하는 테이블이나 열을 두지 않는다. 발송 결과만 `notification_deliveries`에 남긴다.
+
+### 3.10 디스크 정리 (20)
+
+```sql
+CREATE TABLE cleanup_runs (                     -- 정리 회차
+  id TEXT PRIMARY KEY,
+  trigger_kind TEXT NOT NULL CHECK (trigger_kind IN ('auto','manual')),  -- manual = "지금 정리"
+  auto_delete INTEGER NOT NULL CHECK (auto_delete IN (0,1)),             -- cleanup.autoDelete 스냅샷
+  start_free_gb REAL NOT NULL,
+  end_free_gb REAL,
+  target_gb REAL NOT NULL,
+  freed_bytes INTEGER NOT NULL DEFAULT 0,
+  result TEXT CHECK (result IN ('target_reached','below_target','below_start','blocked','interrupted')),
+                                               -- 20 8.3절 표의 4구간(blocked = 5GB 미만) + 서버 중단
+  scanned_at INTEGER,                          -- 후보 스캔 시각(승인 유효 24시간). NULL = 스캔 안 함
+  scan_partial INTEGER NOT NULL DEFAULT 0 CHECK (scan_partial IN (0,1)),  -- "일부만 검색"
+  started_at INTEGER NOT NULL,
+  ended_at INTEGER,
+  CHECK ((ended_at IS NULL) = (result IS NULL))
+) STRICT;
+CREATE UNIQUE INDEX ux_cleanup_running ON cleanup_runs((1)) WHERE ended_at IS NULL;  -- 동시 1회차
+CREATE INDEX ix_cleanup_runs_time ON cleanup_runs(started_at DESC);
+
+CREATE TABLE cleanup_items (                    -- 삭제 항목, 건너뜀, 승인 후보
+  id TEXT PRIMARY KEY,
+  run_id TEXT NOT NULL REFERENCES cleanup_runs(id) ON DELETE CASCADE,
+  rule TEXT NOT NULL CHECK (rule IN
+    ('A1','A2','A3','A4','A5','A6','A7','A8',  -- 자동 삭제 허용 목록(20 4절)
+     'downloads','large_file','unregistered_build','local_repo','android_avd',
+     'docker_image','docker_volume','snap_revision','unremovable')),     -- 후보 분류(20 5.1절)
+  path TEXT NOT NULL,                          -- 절대 경로. docker·snap은 식별자
+  project_id TEXT,                             -- FK 없음: 이력 보존
+  size_bytes INTEGER NOT NULL DEFAULT 0,
+  modified_at INTEGER,                         -- 스캔 시점 수정 시각(승인 때 대조)
+  inode INTEGER,                               -- 같음
+  state TEXT NOT NULL CHECK (state IN ('deleting','deleted','skipped','failed','candidate')),
+  reason TEXT,                                 -- 건너뜀·실패 사유
+  renamed_path TEXT,                           -- <이름>.devserver-del-<ID>. 중단 복구에 사용
+  approved_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  approved_at INTEGER,                         -- 자동 삭제는 NULL
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  CHECK (rule <> 'unremovable' OR state = 'candidate')                    -- 승인 불가
+) STRICT;
+CREATE INDEX ix_cleanup_items_run ON cleanup_items(run_id, state, size_bytes DESC);
+CREATE INDEX ix_cleanup_items_deleting ON cleanup_items(state) WHERE state = 'deleting';
+
+CREATE TABLE cleanup_locks (                    -- 항목 1개를 지우는 동안만 존재(20 7.1절)
+  path TEXT PRIMARY KEY,
+  project_id TEXT REFERENCES projects(id) ON DELETE RESTRICT,  -- NULL = 프로젝트와 무관한 경로
+  run_id TEXT NOT NULL REFERENCES cleanup_runs(id) ON DELETE CASCADE,
+  created_at INTEGER NOT NULL
+) STRICT;
+CREATE INDEX ix_cleanup_locks_project ON cleanup_locks(project_id);
+```
+
+- 잠금 행은 3.1절 보호 검사와 같은 `BEGIN IMMEDIATE` 트랜잭션에서 넣고 항목 처리가 끝나면 삭제한다. 기동 시 남은 행을 모두 지운다(20 7.3절).
+- 후보 승인은 해당 행의 `approved_by`·`approved_at`을 기록하고 `candidate` → `deleting`으로 바꾼다. 갱신 조건에 `state='candidate'`를 넣어 1회만 처리한다. 승인 거부(`409`)는 행을 바꾸지 않고 `audit_logs`(`cleanup.approve`, `denied`)에 남긴다.
+- 미리보기(20 8.1절)는 저장하지 않는다. 후보 화면은 `scanned_at`이 가장 최근인 회차의 `candidate` 행을 보여 준다.
+
+### 3.11 자가 장애와 운영 반영 (21)
+
+```sql
+CREATE TABLE incidents (                        -- 오류 발생 1건 = 1행(추가만)
+  id TEXT PRIMARY KEY,
+  fingerprint TEXT NOT NULL,                   -- 오류 지문(21 4.2절)
+  detector TEXT NOT NULL CHECK (detector IN ('DET-1','DET-2','DET-3','DET-4','DET-5','DET-6')),
+  error_class TEXT NOT NULL,
+  message TEXT NOT NULL,                       -- 마스킹·정규화한 값
+  severity TEXT NOT NULL CHECK (severity IN ('S1','S2','S3','S4')),
+  importance TEXT NOT NULL CHECK (importance IN ('I1','I2','I3')),
+  disposition TEXT NOT NULL CHECK (disposition IN ('created','merged','suppressed','recorded')),
+                                               -- suppressed = 상한 초과, recorded = 티켓 없이 기록
+                                               -- (selfHeal.enabled=false, 기본 프로젝트 setup, 취소 후 30일)
+  ticket_id TEXT REFERENCES tickets(id) ON DELETE SET NULL,  -- 만들었거나 병합한 티켓
+  detail_json TEXT NOT NULL CHECK (json_valid(detail_json)),
+                                               -- 마스킹한 스택, 서버 버전·commit, bootId, requestId, jobId
+  occurred_at INTEGER NOT NULL                 -- 감지 시각
+) STRICT;
+CREATE INDEX ix_incidents_fingerprint ON incidents(fingerprint, occurred_at DESC);
+CREATE INDEX ix_incidents_ticket ON incidents(ticket_id, occurred_at);
+CREATE INDEX ix_incidents_time ON incidents(occurred_at);
+
+CREATE TABLE self_updates (                     -- 운영 반영 시도 이력
+  id TEXT PRIMARY KEY,                         -- update/request.json의 요청 ID
+  ticket_id TEXT REFERENCES tickets(id) ON DELETE SET NULL,
+  from_commit_sha TEXT NOT NULL,               -- 실행 버전 C
+  to_commit_sha TEXT NOT NULL,                 -- 머지 commit M
+  tag_name TEXT,                               -- devserver-vX.Y.Z
+  mode TEXT NOT NULL CHECK (mode IN ('auto','approved')),
+  approval_id TEXT REFERENCES approvals(id) ON DELETE SET NULL,
+  has_migration INTEGER NOT NULL DEFAULT 0 CHECK (has_migration IN (0,1)),
+  step INTEGER NOT NULL DEFAULT 1 CHECK (step BETWEEN 1 AND 10),  -- 21 8.2절의 마지막 단계
+  wait_retry_count INTEGER NOT NULL DEFAULT 0,  -- 4단계 재시도(최대 3)
+  dispatch_was_paused INTEGER NOT NULL DEFAULT 0 CHECK (dispatch_was_paused IN (0,1)),
+  previous_release_path TEXT,
+  backup_path TEXT,
+  result TEXT CHECK (result IN ('applied','failed','rolled_back','returned')),
+                                               -- NULL = 진행 중, returned = 승인 대기로 되돌림(T-APL-06)
+  failure_summary TEXT,
+  requested_at INTEGER NOT NULL,
+  switched_at INTEGER,                         -- current 링크 전환 시각
+  ended_at INTEGER,
+  CHECK ((ended_at IS NULL) = (result IS NULL))
+) STRICT;
+CREATE UNIQUE INDEX ux_self_updates_running ON self_updates((1)) WHERE ended_at IS NULL;  -- 동시 요청 1개
+CREATE INDEX ix_self_updates_time ON self_updates(requested_at DESC);
+CREATE INDEX ix_self_updates_ticket ON self_updates(ticket_id, requested_at);
+```
+
+- 감지 기록, 병합 또는 티켓 생성, 알림 등록은 한 트랜잭션이다(21 4.1절).
+- 지문별 발생 횟수·최초·최근 시각은 `incidents`를 집계한다. 수정 세대는 `tickets.fix_generation`, 취소 후 30일 억제는 같은 지문 티켓의 `completed_at`으로 판정한다. 90일 보관으로 지워진 발생분은 횟수에서 빠진다.
+- 티켓 생성 상한(21 4.3절)은 `fingerprint`가 있는 `tickets.created_at`, 자동 반영·롤백 횟수 상한(21 6.2절)은 `self_updates`의 `mode`·`result`·`requested_at`으로 센다.
+
+### 3.12 상태 enum 요약
 
 값은 `packages/shared`에 한 번만 정의하고 서버·웹·DB `CHECK`가 같은 목록을 쓴다.
 
 | enum | 값 | 원본 |
 |---|---|---|
 | `tickets.status` (17개) | `open`, `analyzing`, `spec_writing`, `spec_review`, `spec_approval`, `planning`, `implementing`, `documenting`, `versioning`, `building`, `testing`, `release_approval`, `merging`, `deploying`, `manual_step`, `done`, `canceled` | 05 2.2절 |
-| `tickets.waiting_for` | `none`, `answer`, `approval`, `action`, `limit` | 04 4.2절 |
+| `tickets.waiting_for` | `none`, `answer`, `approval`, `action`, `limit`, `resource` | 04 4.2절 |
+| `tickets.origin` | `admin`, `plan`, `system` | 04 2.2절 |
+| `persona` (`jobs`·`runs`·`ai_sessions` 12개, `tickets` 8개) | `requirements_analyst`, `spec_writer`, `architect`, `impl_backend`, `impl_frontend`, `impl_database`, `impl_system`, `impl_network`, `impl_general`, `reviewer_tester`, `tech_writer`, `release_engineer` | 18 2·4.2절 |
+| `tickets.severity` / `importance` | `S1`~`S4` / `I1`~`I3` | 21 5.1절 |
+| `tickets.grade`·`server_grade` | `critical`, `high`, `medium`, `low` | 21 5.3절 |
+| `tickets.apply_state` (9개) | `evaluating`, `approval_waiting`, `queued`, `applying`, `applied`, `rolled_back`, `failed`, `rejected`, `superseded` | 05 5.1절 |
+| `jobs.wait_reason` | `answer`, `approval`, `action`, `limit`, `resource` | 이 문서, 19 7.2절 |
+| `jobs.pause_cause` | `memory`, `memory_emergency`, `load`, `disk` | 19 6.1절 |
+| `interrupt_reason` (`runs`·`command_runs`) | `stop`, `cancel`, `server`, `environment`, `resource` | 이 문서 |
+| `cleanup_items.state` | `deleting`, `deleted`, `skipped`, `failed`, `candidate` | 20 8.2절 |
+| `incidents.disposition` | `created`, `merged`, `suppressed`, `recorded` | 21 4절 |
 | `tickets.hold_reason` (14개) | `paused`, `question_paused`, `failed`, `interrupted`, `limit_exhausted`, `step_limit`, `plan_confirm`, `request_changed`, `dependency_canceled`, `no_change_needed`, `no_subtasks`, `release_rework`, `push_failed`, `manual_step` | 05 3.2절 |
 | `tickets.resolution` | `completed`, `no_change`, `canceled`, `replanned`, `parent_canceled` | 05 2.2절 |
 | `projects.status` | `setup`, `active`, `archived`, `deleted` | 03 1절 |
@@ -814,7 +1006,7 @@ CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit_logs
 | `jobs.state` | `queued`, `running`, `waiting`, `succeeded`, `failed`, `canceled` | 이 문서 |
 | `runs.status` | `running`, `succeeded`, `failed`, `interrupted`, `limit_reached`, `needs_decision` | 이 문서 |
 
-### 3.11 외래키 삭제 동작
+### 3.13 외래키 삭제 동작
 
 삭제 시 동작의 기준: 프로젝트 행은 지우지 않으므로 `projects` 참조는 `RESTRICT`, 티켓에 속한 데이터는 `CASCADE`, 참고용 연결(작성자, run 링크 등)은 `SET NULL`이다.
 
@@ -823,7 +1015,7 @@ CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit_logs
 | `users`, `server_state`, `projects`, `limit_events`, `events`, `audit_logs` | FK 없음 | — | — |
 | `auth_sessions`, `idempotency_keys` | `user_id` | — | — |
 | `wizard_steps`, `wizard_artifacts`, `trash_entries`, `secret_refs` | — | — | `project_id` |
-| `tickets` | `parent_id` | `created_by` | `project_id` |
+| `tickets` | `parent_id` | `created_by`, `acked_by` | `project_id` |
 | `ticket_labels` | `ticket_id` | — | — |
 | `ticket_relations` | `from_ticket_id`, `to_ticket_id` | — | — |
 | `ticket_events` | `ticket_id` | `user_id`, `run_id` | — |
@@ -850,7 +1042,11 @@ CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit_logs
 | `notifications` | `ticket_id`, `comment_id` | — | `project_id` |
 | `push_subscriptions` | `user_id` | — | — |
 | `notification_deliveries` | `notification_id` | `subscription_id` | — |
-| `slack_threads` | `ticket_id`, `comment_id` | — | — |
+| `cleanup_runs` | FK 없음 | — | — |
+| `cleanup_items` | `run_id` | `approved_by` | — |
+| `cleanup_locks` | `run_id` | — | `project_id` |
+| `incidents` | — | `ticket_id` | — |
+| `self_updates` | — | `ticket_id`, `approval_id` | — |
 
 ## 4. 저장 위치와 동기화
 
@@ -867,6 +1063,9 @@ CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit_logs
 | 서버 로그 | `<dataRoot>/logs/server/` | 저장하지 않음 | Step 14 |
 | 첨부 파일 | `<dataRoot>/attachments/<project-slug>/` | `attachments` 메타데이터 | 백업 필수 |
 | 빌드 산출물(AAB 등) | `<dataRoot>/artifacts/<slug>/<티켓키>/<attempt_no>/`(worktree 산출물의 보관 사본, 10 6절) | `releases.artifact_path`, `artifact_sha256` | 10 6절·14 7.1절 |
+| 디스크 정리 회차·항목·승인 | **DB** | `cleanup_runs`·`cleanup_items`·`cleanup_locks` | DB 백업 |
+| 정리 기록용 예약 파일(200MB) | `<dataRoot>/cleanup-reserve` | 저장하지 않음 | 백업 제외 |
+| 업데이트 요청·진행·관찰·중단 기록 | `<dataRoot>/update/`의 `request.json`·`status.json`·`observe.json`·`outage.json`(21 8·9절) | `self_updates`, `tickets.apply_state` | 백업 제외 |
 | 기동 비밀값 | `/home/hennylim/.config/devserver/server.env` | `secret_refs`(이름·위치만) | 관리자가 별도 보관 |
 | 마지막으로 본 보기, 편집 임시 저장 | 브라우저 저장소 | 저장하지 않음 | — |
 
@@ -883,9 +1082,13 @@ CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit_logs
 | SY-5 | 외부 변경 | 06 10절의 시점에 `last_synced_commit` 이후를 읽어 `git_commits`(`origin='external'`), `spec_revisions`, `spec_documents`를 갱신한다. 프로젝트당 갱신은 한 번에 1개만 실행한다. |
 | SY-6 | 색인 재구성 | 이력이 재작성되면 `spec_documents`·`spec_revisions`를 Git에서 다시 만든다. 새 이력에 없는 `git_commits` 행은 `on_default_branch=0`으로 바꾸고 지우지 않는다. `spec_approvals`는 지우지 않고 blob 해시로 다시 대조한다. |
 | SY-7 | 첨부·로그 파일 | 파일을 임시 이름으로 쓰고 이름을 바꾼 뒤 DB 행을 넣는다. DB에 없는 파일은 24시간 후 정리한다. 행은 있는데 파일이 없으면 "파일 없음"을 표시하고 행은 유지한다. |
-| SY-8 | 파일 경로 | `dataRoot` 안의 경로는 상대 경로로, 프로젝트 폴더·worktree는 절대 경로로 저장한다. |
+| SY-8 | 파일 경로 | `dataRoot` 안의 경로는 상대 경로로, 프로젝트 폴더·worktree는 절대 경로로 저장한다. 정리 대상 경로(`cleanup_*`)는 `dataRoot` 안이어도 절대 경로다. |
+| SY-9 | 디스크 정리 삭제 | `cleanup_items`를 `deleting`으로 commit한 뒤 삭제한다(SY-4와 순서가 반대). 기록을 쓸 수 없으면 삭제하지 않는다. |
+| SY-10 | 운영 반영 결과 | 서버는 기동 때와 진행 중에 `status.json`을 읽어 `self_updates`를 요청 ID로 갱신(없으면 삽입)하고 `apply_state`·코멘트·알림을 한 트랜잭션으로 쓴다. 롤백에서 DB를 복원했으면 복원 전에 만든 행이 없을 수 있기 때문이다. |
 
 ## 5. 스키마 마이그레이션
+
+서버 코드가 아직 없으므로 3절 전체가 첫 마이그레이션(`0000`)이다. Slack 수신 구조의 제거나 `ux_jobs_running_project` 교체를 위한 별도 변경 SQL은 만들지 않는다. 아래 규칙은 첫 배포 이후의 변경에 적용한다.
 
 1. `apps/server/src/db/`의 Drizzle 스키마를 고치고 `drizzle-kit generate`로 SQL 파일(`NNNN_설명.sql`)을 만들어 commit한다. 부분 인덱스·트리거처럼 생성되지 않는 구문은 같은 파일에 직접 쓴다. `drizzle-kit push`는 쓰지 않는다.
 2. 서버는 기동 시 작업 배정 전에 미적용 파일을 순서대로 적용한다. 적용 기록은 Drizzle의 `__drizzle_migrations`다.
@@ -912,6 +1115,11 @@ CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit_logs
 | `idempotency_keys` | 24시간 | 삭제 |
 | `jobs`, `runs`, `command_runs` 행 | 프로젝트가 있는 동안 | 로그 파일의 보존 기간은 Step 14. 파일을 지워도 행은 남기고 "로그 만료" 표시 |
 | `audit_logs` | 계속 | 삭제·수정하지 않음(트리거) |
+| `cleanup_runs`, `cleanup_items` | 365일 | `ended_at`이 365일 지난 회차를 삭제(항목은 `CASCADE`) |
+| `cleanup_locks` | 항목 처리 중 | 처리 직후와 기동 시 삭제 |
+| `incidents` | 90일 | `occurred_at` 기준 삭제 |
+| `self_updates` | 계속 | 삭제하지 않음 |
+| 기본 프로젝트(`is_system=1`) | 계속 | 보관·삭제 불가이므로 아래 물리 삭제 대상이 아님 |
 
 **삭제된 프로젝트의 물리 삭제**(한 트랜잭션, 대상: `status='deleted' AND slug_released=0 AND purged_at IS NULL AND deleted_at < 지금-30일`):
 
@@ -936,6 +1144,7 @@ CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit_logs
 | FR-PRJ-9~13 온보딩·import | `wizard_steps`, `wizard_artifacts`, `setup` 티켓, `jobs`·`runs` |
 | FR-PRJ-14 폴더 점검 | `projects.check_result_json`·`checked_at` |
 | FR-PRJ-15 마법사 취소 | `wizard_artifacts.reverted_at`, `projects.slug_released` |
+| FR-PRJ-16~19 기본 프로젝트 | `projects.is_system`·`created_via`, `settings`, `audit_logs` |
 
 ### 7.2 티켓·소통(Step 4)
 
@@ -949,12 +1158,12 @@ CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit_logs
 | FR-TKT-8 첨부·편집·삭제 | `attachments`, `comment_revisions`, `comments.edited_at`·`deleted_at` |
 | FR-TKT-9 질문·재개 | `decision_requests`, `jobs`, `ai_sessions` |
 | FR-TKT-10 승인·반려 | `approvals`, `approval_documents`, `audit_logs` |
-| FR-TKT-11 소통 단일화 | `comments.source`·`slack_*`, `slack_threads` |
+| FR-TKT-11 소통 단일화 | `comments.source`(`web`·`server`) |
 | FR-TKT-12 진행 코멘트 | `comments`(`kind='progress'`, `dedupe_key`) |
 | FR-TKT-13·14 리스트·칸반 | `tickets`, `ticket_labels`(검색은 `LIKE` 부분 일치) |
 | FR-TKT-15 대시보드 | `tickets`, `jobs`, `runs`(`cost_usd`), `limit_events`, `comments` |
 | FR-TKT-16 응답 대기 | `tickets.waiting_for`·`waiting_since_at` |
-| FR-TKT-17 알림 | `notifications`, `notification_deliveries`, `push_subscriptions`, `slack_threads` |
+| FR-TKT-17 알림 | `notifications`, `notification_deliveries`, `push_subscriptions` |
 
 ### 7.3 워크플로우(Step 5)
 
@@ -968,6 +1177,8 @@ CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit_logs
 | FR-WF-9 반려·재작업 | `approvals.state`, `tickets.spec_rejected`, `comments` |
 | FR-WF-10·11 취소·일시정지·재개 | `tickets.resolution`·`hold_reason`, `jobs.state`, `runs.status` |
 | FR-WF-12 질문·한도·실패·중단 | `decision_requests`, `limit_events`, `jobs.retry_count`·`limit_wait_count`·`interrupt_count` |
+| FR-WF-13·14 병렬·자원 일시정지 | `ux_jobs_running_ticket`, `tickets.waiting_for='resource'`, `jobs.pause_*` |
+| FR-WF-15 자가 장애 흐름 | `tickets.apply_state`, `ticket_events`(`kind='apply'`), `approvals`(`kind='apply'`), `self_updates` |
 
 ### 7.4 spec 문서(Step 6)
 
@@ -983,3 +1194,62 @@ CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit_logs
 | FR-SPEC-12 가이드 | Git, `spec_documents`(`category='guide'`) |
 | FR-SPEC-13 외부 수정 | `projects.last_synced_commit`·`sync_error`, `ticket_branches.head_commit`, `notifications` |
 | FR-SPEC-14 의사결정 기록 | `decision_requests.decision_commit_sha`, Git |
+| FR-SPEC-15 병렬 문서 수정 | `spec_approvals`(`basis='auto_merged'`·`inherited`, `superseded_at`), `approvals`, `comments` |
+
+### 7.5 AI 역할(18)
+
+| 기능 | 저장 위치 |
+|---|---|
+| FR-AGT-1 페르소나 목록 | DB에 저장하지 않음(코드 상수·지시문 파일). 허용 값은 `persona` 열의 `CHECK` |
+| FR-AGT-2 자동 배정 | `jobs.persona`(`resource='ai'`면 필수) |
+| FR-AGT-3·4 하위 티켓 역할·기본 역할 | `tickets.persona`, `plan_items.detail_json`, `comments`(`progress`) |
+| FR-AGT-5 관리자 변경 | `tickets.persona`, `jobs.persona`, `ticket_events`, `comments`, `audit_logs` |
+| FR-AGT-6 영역 분할 | `plan_items`, `ticket_relations`(`depends_on`) |
+| FR-AGT-7 검토 세션 분리 | `ai_sessions.persona`, `runs.session_id`(18의 `ai_session_id`) |
+| FR-AGT-8 프롬프트 주입 | `<runs.log_dir>/prompt.md` |
+| FR-AGT-9 프로젝트 추가 지침 | `settings`(`personas.<식별자>.instructions`), `runs.config_json` |
+| FR-AGT-10 권한 불변 | 저장 데이터 없음(인자·샌드박스 구성은 페르소나를 입력으로 받지 않음) |
+| FR-AGT-11 역할 표시 | `runs.persona`, `tickets.persona`, `comments.run_id` |
+
+### 7.6 병렬 실행·자원(19)
+
+| 기능 | 저장 위치 |
+|---|---|
+| FR-SCH-1 티켓당 1개 | `ux_jobs_running_ticket` |
+| FR-SCH-2·3 병렬·의존성 | `ticket_relations`, `tickets.parent_id`·`plan_order`·`change_files_json` |
+| FR-SCH-4·5 격리·직렬 머지 | `ticket_branches`, `jobs`(`kind='merge_sub'`), `ux_jobs_running_merge`, `tickets.auto_fix_count`, `command_runs` |
+| FR-SCH-6 자원 측정 | 표본은 저장하지 않음. 임계값은 `settings`(`resources.*`), 한도는 `limit_events`, 디스크 차단은 `server_state.disk_blocked` |
+| FR-SCH-7 배정 제어 | `settings`(`maxConcurrentRuns`·`maxConcurrentBuilds`), `jobs.queue_rank`·`queued_at` |
+| FR-SCH-8 일시정지 | `jobs.pause_cause`·`pause_detail_json`·`pause_stage`·`scope_snapshot`, `runs.interrupt_reason`, `tickets.waiting_for` |
+| FR-SCH-9·10 재개·기아 방지 | `jobs.paused_at`·`pause_count`·`promoted_at`·`protected_until_at`·`resource_wait_since_at`, `notifications` |
+| FR-SCH-11 시험 충돌 방지 | `jobs.port_slot`, `settings`(`exclusiveTests`) |
+| FR-SCH-12 대기 사유 표시 | `queue.blockedBy`는 조회 시 계산. 일시정지·재개는 `comments` |
+
+### 7.7 디스크 정리(20)
+
+| 기능 | 저장 위치 |
+|---|---|
+| FR-CLN-1 시작·종료 | `cleanup_runs`, `settings`(`cleanup.*`), `server_state.cleanup_next_at` |
+| FR-CLN-2 진행 중 작업 보호 | `projects`, `tickets`, `jobs` 조회, `settings`(`cleanup.excludePaths`), `cleanup_items.reason` |
+| FR-CLN-3 허용 목록 삭제 | `cleanup_items`(`rule='A1'`~`'A8'`), `trash_entries.purged_at` |
+| FR-CLN-4 후보·승인 | `cleanup_items`(`candidate`, `approved_by`·`approved_at`·`inode`·`modified_at`), `cleanup_runs.scanned_at` |
+| FR-CLN-5 권한 도우미 | `cleanup_items.reason`(`권한 도우미 없음`). 거부한 요청은 journal |
+| FR-CLN-6 안전 삭제·경합 | `cleanup_locks`, `cleanup_items.renamed_path` |
+| FR-CLN-7 미리보기 | 저장하지 않음 |
+| FR-CLN-8 삭제 감사 | `cleanup_runs`, `cleanup_items`, `audit_logs`(`cleanup.*`) |
+| FR-CLN-9 확보 실패 | `cleanup_runs.result`, `server_state.disk_blocked`, `notifications` |
+
+### 7.8 자가 장애(21)
+
+| 기능 | 저장 위치 |
+|---|---|
+| FR-HEAL-1 기본 프로젝트 | `projects.is_system` |
+| FR-HEAL-2 장애 감지 | `incidents`(`detector`), `server_state`(`bootId`·정상 종료 표시) |
+| FR-HEAL-3 티켓 자동 생성 | `tickets`(`origin='system'`, `fingerprint`), `ticket_labels`, `incidents.ticket_id` |
+| FR-HEAL-4 중복·폭주 방지 | `incidents.fingerprint`·`disposition`, `ux_tickets_open_fingerprint`, `tickets.fix_generation`·`incident_run_count` |
+| FR-HEAL-5 등급 | `tickets.severity`·`importance`·`grade`·`server_grade`, `ticket_events`, `audit_logs` |
+| FR-HEAL-6 등급별 알림 | `notifications`, `notification_deliveries`, `tickets.acked_at`·`acked_by`·`realert_count`·`next_realert_at` |
+| FR-HEAL-7 반영 판정 | `tickets.apply_state`·`auto_apply_blocked`, `approvals`(`kind='apply'`), `comments`(조건별 결과) |
+| FR-HEAL-8 반영 절차 | `self_updates`, `<dataRoot>/update/` |
+| FR-HEAL-9 롤백·보고 | `self_updates.result`·`failure_summary`, `settings`(`selfHeal.autoApply`), `comments`, `audit_logs`(`selfheal.*`) |
+| FR-HEAL-10 기동 불가 감지 | `<dataRoot>/update/outage.json` → `incidents`(`DET-3`) |
