@@ -1,6 +1,6 @@
 # 05. 기능 요구사항: 개발 워크플로우와 티켓 상태 머신
 
-이 문서는 신규 개발·이슈 처리·추가 개발·릴리즈 4개 워크플로우를 티켓 상태 머신으로 확정한다. 용어와 ID(`INH-xx`, `KPI-x`)는 `spec/01-overview.md`, 작업·run·프로세스 종료는 `spec/02-architecture.md`, 설정 키는 `spec/requirements/03-projects.md`, 티켓 유형·`waitingFor`·코멘트·승인 버튼은 `spec/requirements/04-tickets.md`를 따른다. 원문 항목 R09, R10, R15, R15.1.2, R15.2.1, R15.3.1, R15.4.1, R16.2를 다룬다.
+이 문서는 신규 개발·이슈 처리·추가 개발·릴리즈 4개 워크플로우를 티켓 상태 머신으로 확정한다. 용어와 ID(`INH-xx`, `KPI-x`)는 `spec/01-overview.md`, 작업·run·프로세스 종료는 `spec/02-architecture.md`, 설정 키는 `spec/requirements/03-projects.md`, 티켓 유형·`waitingFor`·코멘트·승인 버튼은 `spec/requirements/04-tickets.md`, 담당 페르소나는 `spec/design/18-agent-personas.md`, 병렬 실행·자원 일시정지는 `spec/design/19-scheduling-resources.md`, 자가 장애 티켓은 `spec/operations/21-self-healing.md`를 따른다. 원문 항목 R09, R10, R15, R15.1.2, R15.2.1, R15.3.1, R15.4.1, R16.2, R19~R22, R24를 다룬다.
 
 spec 문서의 작성·개정(Step 6), 저장 구조(Step 7), 실행·판정·프롬프트(Step 8), 브랜치·머지·태그(Step 9), 버전·빌드·배포(Step 10)는 각 담당 문서가 정의한다.
 
@@ -20,15 +20,19 @@ spec 문서의 작성·개정(Step 6), 저장 구조(Step 7), 실행·판정·�
 | FR-WF-10 | 취소 | 10.2절을 따른다. |
 | FR-WF-11 | 일시정지·중지·재개 | 10.3절을 따른다. |
 | FR-WF-12 | 질문·한도·실패·중단 | 3절의 공통 전이를 모든 비종료 상태에 적용한다. |
+| FR-WF-13 | 병렬 진행 | 의존성이 없는 티켓은 동시에 진행한다. 티켓 1개의 run은 동시에 1개다(8.1절). |
+| FR-WF-14 | 자원 일시정지 | 자원 부족으로 멈춘 티켓은 상태를 유지하고 자원이 회복되면 사람 조작 없이 재개한다(3.3절). |
+| FR-WF-15 | 자가 장애 흐름 | 5.1절의 흐름을 수행한다. 자동 반영과 승인 후 반영을 전이표에서 구분한다. |
 
 ## 2. 공통 상태
 
 ### 2.1 상태와 대기의 분리
 
 - `status`는 **워크플로우의 어느 단계인가**, `waitingFor`는 **왜 멈춰 있는가**를 나타낸다.
-- 질문, 한도 대기, 실패, 일시정지는 `status`를 바꾸지 않고 `waitingFor`만 바꾼다. 따라서 해제하면 같은 단계에서 이어 간다. "실패" 상태 값은 두지 않는다.
+- 질문, 한도 대기, 자원 일시정지, 실패, 사람의 일시정지는 `status`를 바꾸지 않고 `waitingFor`만 바꾼다. 따라서 해제하면 같은 단계에서 이어 간다. "실패" 상태 값은 두지 않는다.
 - 승인 대기만 별도 상태(`spec_approval`, `release_approval`)이며 이때 `waitingFor=approval`이다.
-- `waitingFor=action`일 때는 `holdReason`(3.2절)을 함께 저장한다.
+- `waitingFor=action`일 때는 `holdReason`(3.2절)을 함께 저장한다. 자원 일시정지는 사람의 조치가 필요 없으므로 `waitingFor=resource`이며 `holdReason`은 비운다(3.3절).
+- 아직 시작하지 않은 작업의 대기(선행 티켓, 슬롯, 파일 겹침 등)는 `status`·`waitingFor`를 바꾸지 않고 `queue.blockedBy`(19 10절)로 표시한다.
 
 **전이 주체**
 
@@ -59,6 +63,21 @@ spec 문서의 작성·개정(Step 6), 저장 구조(Step 7), 실행·판정·�
 | `manual_step` | 수동 단계 대기 | 사람이 외부에서 처리(R16.2) | `release` |
 | `done` | 완료 | 종료 상태 | 모든 유형 |
 | `canceled` | 취소 | 종료 상태 | 모든 유형 |
+
+**상태별 담당 페르소나**: 배정 규칙의 단일 출처는 18 4.1절이다. 아래는 상태 기준 요약이며 다르면 18이 우선한다.
+
+| 상태 | 담당 페르소나 |
+|---|---|
+| `open`(`setup`) | `tech_writer` |
+| `analyzing` | `requirements_analyst` |
+| `spec_writing` | `spec_writer`, 구조·설계 문서는 `architect` |
+| `spec_review` | `reviewer_tester`(충돌 검사), `tech_writer`(최적화) |
+| `planning` | `architect` |
+| `implementing` | 하위 티켓의 `persona`(18 4.2절의 8개 값) |
+| `documenting` | `tech_writer` |
+| `versioning`·`building`·`testing`·`deploying` | 서버가 실행(페르소나 없음). 실패 분석 run만 `release_engineer` |
+| `merging` | 서버가 실행. 충돌 해결 run은 해결용 하위 티켓의 `persona` |
+| 요청 티켓의 `open`, `spec_approval`, `release_approval`, `manual_step`, `done`, `canceled` | 없음(AI 작업 없음) |
 
 - `done`·`canceled`는 **종료 상태**이며 나가는 전이가 없다. 다시 작업하려면 새 티켓을 만들고 연관(`relates`)으로 연결한다. `done` 릴리즈 티켓의 "출시 관리"·"승격"(`spec/design/10-release-deploy.md` 8.5·8.6절)은 티켓 상태를 바꾸지 않는 동작이다.
 - 종료 상태에는 `resolution`을 저장한다: `completed`, `no_change`(변경 없이 완료), `canceled`, `replanned`(재계획으로 취소), `parent_canceled`.
@@ -96,6 +115,8 @@ spec 문서의 작성·개정(Step 6), 저장 구조(Step 7), 실행·판정·�
 | T-C-08 | `new_dev`·`issue`·`enhancement`의 `spec_writing`·`implementing` | 확인 없이 진행한 항목 수가 `maxSteps`에 도달 | 상태 유지, `action` / `step_limit` | 시스템 | "계속"(항목 수 0으로, INH-09) |
 | T-C-09 | 비종료 상태 | 일시정지·중지 | 상태 유지, `action` / `paused` | 사람 | "재개" |
 | T-C-10 | 비종료 상태(10.2절 예외 있음) | 취소 | `canceled` | 사람 | — |
+| T-C-11 | `claude` run 또는 `build`·`test`·`setupCommand`·`verifyCommand`가 실행 중인 비종료 상태(19 7.1절의 정지 금지 작업 제외) | 자원 부족 일시정지 | 상태 유지, `resource` | 시스템 | T-C-12(자동), "일시정지"(→ `action` / `paused`), "취소" |
+| T-C-12 | `waitingFor=resource` | 재개 조건 충족(19 8절) | 상태 유지, `none`, 대기열 재투입 | 시스템 | — |
 
 - 프로젝트가 `archived`이거나, 폴더 점검 실패, 기존 스크립트의 락 보유(INH-29)이면 작업을 배정하지 않는다. `status`는 바꾸지 않는다.
 - 선행 티켓(`dependsOn`)이 `done`이 아니면 `open`에 머문다. 선행 티켓이 `canceled`면 `action` / `dependency_canceled`로 두고 "의존 해제" 또는 "취소"를 받는다.
@@ -118,6 +139,21 @@ spec 문서의 작성·개정(Step 6), 저장 구조(Step 7), 실행·판정·�
 | `release_rework` | 릴리즈를 처음부터 다시 해야 함 | 다시 시작 |
 | `push_failed` | 로컬 머지 후 push 실패 | 재시도, push 없이 완료(취소 불가) |
 | `manual_step` | 수동 단계(`manual_step` 상태) | 완료 알림 |
+
+### 3.3 자원 일시정지 (FR-WF-14)
+
+측정값·임계값·정지 대상 순서의 단일 출처는 19 5~8절이다.
+
+| 항목 | 값 |
+|---|---|
+| 표현 | `status` 유지, `waitingFor=resource`, `holdReason` 없음, 작업 `waiting`(`resource`), run `interrupted`(사유 `resource`) |
+| 표시 | 카드 배지 "자원 대기". 하위 티켓이 멈추면 상위 카드는 "하위 대기". "내 응답 대기"에 포함하지 않음 |
+| 자동 재개 | 메모리 `E ≥ 4.0GiB`·부하 `L < 0.6`이 60초 연속이고 디스크 `D ≥ 6GB`이면 30초에 1개씩 T-C-12(기본값, 19 6.1절). 실행 중 `ai`·`build` 작업이 0개면 19 8.3절의 최소 1개 진행 보장 적용 |
+| 장기 대기 | 60분 대기 시 `action_required` 알림 1회. `waitingFor`는 `resource` 그대로 |
+| 횟수 | 재시도·중단·자동 해결·한도 대기 횟수를 늘리지 않음 |
+| 사람의 개입 | "일시정지" → `action` / `paused`(자동 재개 없음, "재개"로 대기열 복귀 후 자원 조건 적용). "취소" → 10.2절 |
+
+- `merge`·`merge_sub`·`version`·`deploy` 작업은 자원 때문에 중간에 끊지 않는다. 따라서 `merging`·`versioning`·`deploying` 상태의 서버 작업에는 T-C-11이 적용되지 않는다(`merging`에서 `claude` run은 없다).
 
 ## 4. 신규 개발 (FR-WF-3, `new_dev`)
 
@@ -162,12 +198,12 @@ stateDiagram-v2
 | T-NEW-04 | `spec_approval` → `planning` | 사람 | "승인". 요청의 commit 해시가 현재 spec과 같음 |
 | T-NEW-05 | `spec_approval` → `spec_writing` | 사람 | "반려" + 사유 |
 | T-NEW-06 | `planning` → `implementing` | AI | 계획 검증 통과, 하위 티켓 생성(04 3절). "계획 후 멈춤"을 켠 티켓은 `plan_confirm`으로 멈추고 "구현 시작"(사람)으로 전이 |
-| T-NEW-07 | `implementing` → `documenting` | 시스템 | 취소 건을 뺀 하위 티켓이 1개 이상이고 모두 `done` |
-| T-NEW-08 | `implementing` → `planning` | 사람 | `waitingFor=action`이고 실행 중 run이 없을 때 "재계획"(INH-12) |
+| T-NEW-07 | `implementing` → `documenting` | 시스템 | 8.3절의 상위 완료 조건 충족 |
+| T-NEW-08 | `implementing` → `planning` | 사람 | `waitingFor=action`(상위 또는 하위)이고 상위·하위 모두 실행 중 run이 없을 때 "재계획"(INH-12) |
 | T-NEW-09 | `implementing`·`documenting` → `spec_approval` | 시스템 | run이 `spec/`을 바꿨고 9.2절 기준에 해당 |
 | T-NEW-10 | `planning`·`implementing`·`documenting` → `spec_writing` | 사람 | `request_changed`에서 "spec 다시 작성" |
 | T-NEW-11 | `documenting` → `merging` | AI | `docs/install.md`·`docs/usage.md`에 제목 외의 본문이 있고 commit됨. 미달은 T-C-05·06 |
-| T-NEW-12 | `merging` → `implementing` | 시스템 | `testCommand`·`buildCommand` 실패 또는 머지 충돌. 수정용 하위 티켓 1개를 자동 추가. 이 자동 추가는 요청 티켓당 `maxRetries`회까지, 초과 시 T-C-06 |
+| T-NEW-12 | `merging` → `implementing` | 시스템 | `testCommand`·`buildCommand` 실패 또는 머지 충돌. 수정용 하위 티켓 1개를 자동 추가(`persona=impl_general`). 이 자동 추가는 `auto_fix_count`가 `maxRetries` 이하일 때까지, 초과 시 T-C-06(19 4.4절) |
 | T-NEW-13 | `merging` → `done` | 시스템 | 머지 전 확인 통과, 기본 브랜치 머지, 원격이 있으면 push 성공(또는 "push 없이 완료"). 브랜치 삭제 실패는 경고만 남김 |
 | T-NEW-14 | `spec_approval` → `implementing`·`documenting` | 사람 | T-NEW-09로 온 요청을 "승인". 재계획 없이 원래 상태로 복귀(T-NEW-04보다 우선) |
 
@@ -239,6 +275,71 @@ stateDiagram-v2
 
 - 이슈에는 `documenting` 단계가 없다. 수정으로 설치·사용 방법이 바뀌면 계획에 가이드 갱신 항목을 포함한다.
 - `issue`·`enhancement`의 `spec_review`는 충돌 검사는 전체 spec을 대상으로 하고, 최적화는 이번에 바꾼 문서와 `spec/README.md`만 대상으로 한다.
+
+### 5.1 자가 장애 티켓 (FR-WF-15, `issue` + `origin=system`)
+
+감지·병합·상한·등급·반영 절차의 단일 출처는 21이다. 티켓 상태는 5절의 이슈 흐름(T-ISS-01~17)을 그대로 쓰고 **상태 값을 늘리지 않는다**. `done`은 기본 브랜치 머지까지이며, 운영 반영은 `status=done`인 티켓의 별도 필드 `applyState`로 관리한다.
+
+**이슈 흐름과의 차이**
+
+| 항목 | 규칙 |
+|---|---|
+| 생성 | 서버 코드가 `open`으로 만든다. `onConflict=ask` 고정, "계획 후 멈춤" 해제 |
+| 배정 | 자가 장애 티켓은 동시에 1건만 진행(등급 높은 순 → 생성 순). 나머지는 `open` |
+| 상한 | AI run 15회 초과는 `action` / `failed`. 같은 지문의 수정 세대 3번째부터는 `open`에서 `action` / `paused`(21 6.2절) |
+| 승인 지점(`done` 전) | 5절과 같음: spec 조건부 승인(9.2절), 결정 질문(T-C-01), `no_action`의 "변경 없이 완료". 등급과 무관 |
+| 승인 지점(`done` 후) | 아래 표 |
+
+**등급별 승인 지점**
+
+| 등급 | 운영 반영 |
+|---|---|
+| `critical`·`high`·`medium` | 항상 관리자의 "반영 승인" |
+| `low` | 21 7.1절 AA-1~AA-8을 전부 통과하면 자동 반영, 하나라도 불충족이면 "반영 승인" |
+
+**`applyState` 전이표** (현재 값 → 다음 값. `status`는 `done` 유지)
+
+| ID | 현재 → 다음 | 경로 | 주체 | 전이 조건 |
+|---|---|---|---|---|
+| T-APL-01 | (없음) → `evaluating` | 공통 | 시스템 | T-ISS-16으로 `done`이 되고 `resolution=completed`. `no_change`·`canceled`는 `applyState`를 만들지 않음 |
+| T-APL-02 | `evaluating` → `queued` | **자동** | 시스템 | AA-1~AA-8 전부 통과 |
+| T-APL-03 | `evaluating` → `approval_waiting` | **승인** | 시스템 | 조건 1개 이상 불충족, 또는 업데이트 프로세스 미설치 |
+| T-APL-04 | `approval_waiting` → `queued` | **승인** | 사람 | "반영 승인"(재인증, 요청의 `C`·`M`이 현재와 같음) |
+| T-APL-05 | `approval_waiting` → `rejected` | **승인** | 사람 | "반영 거부" + 사유 |
+| T-APL-06 | `queued` → `approval_waiting` | **승인** | 시스템 | 자동 반영 건이 적용 전에 `selfHeal.autoApply=false`가 됨, 또는 실행 작업 종료 대기(30분 제한)가 1시간 간격 재시도 3회까지 모두 초과 |
+| T-APL-07 | `queued` → `applying` | 공통 | 시스템 | 빌드·시험 기동 통과 후 실행 작업이 0개가 되어 백업 시작(21 8.2절 5단계). 그전의 대기·재시도 동안은 `queued` |
+| T-APL-08 | `queued` → `failed` | 공통 | 시스템 | 태그·빌드·시험 기동 실패(21 8.2절 1~3단계). 운영 영향 없음 |
+| T-APL-09 | `applying` → `applied` | 공통 | 시스템 | 전환, 상태 점검, 10분 관찰 통과 |
+| T-APL-10 | `applying` → `failed` | 공통 | 시스템 | 백업 실패, 또는 롤백 점검 실패 |
+| T-APL-11 | `applying` → `rolled_back` | 공통 | 시스템 | 전환 후 점검·관찰 실패, 이전 버전 복귀 성공 |
+| T-APL-12 | `approval_waiting`·`rejected`·`failed`·`rolled_back` → `superseded`·`applied` | 공통 | 시스템 | 이 `M`이 더 새 반영에 포함되면 `superseded`, 관리자의 수동 업데이트(15 8.1절)에 포함되면 `applied` |
+
+```mermaid
+stateDiagram-v2
+    [*] --> evaluating : 티켓 done
+    evaluating --> queued : 자동(low, AA 전부 통과)
+    evaluating --> approval_waiting : 승인 필요
+    approval_waiting --> queued : 반영 승인
+    approval_waiting --> rejected : 반영 거부
+    queued --> approval_waiting : 자동 반영 중지·대기 초과
+    queued --> applying : 업데이트 시작
+    queued --> failed : 태그·빌드·시험 기동 실패
+    applying --> applied : 점검·관찰 통과
+    applying --> failed : 백업 또는 롤백 실패
+    applying --> rolled_back : 전환 후 실패
+    approval_waiting --> superseded : 다른 반영에 포함
+    rejected --> superseded : 다른 반영에 포함
+    failed --> superseded : 다른 반영에 포함
+    rolled_back --> superseded : 다른 반영에 포함
+    approval_waiting --> applied : 수동 업데이트에 포함
+    rejected --> applied : 수동 업데이트에 포함
+    failed --> applied : 수동 업데이트에 포함
+    rolled_back --> applied : 수동 업데이트에 포함
+    applied --> [*]
+    superseded --> [*]
+```
+
+**종료와 이탈**: `applied`·`superseded`는 끝이다. `approval_waiting`은 승인·거부로 나간다. `rejected`·`failed`·`rolled_back`은 그 티켓에서 다시 반영하지 않으며 "되돌리기 티켓 만들기"(09 8절) 또는 후속 수정 티켓으로 해결하고, 그 commit이 반영 버전에 포함되면 T-APL-12로 닫힌다. `approval_waiting`만 "내 응답 대기"에 포함한다. 배포 워크플로우(7절)의 `release_approval`과는 무관하며 자가 반영은 `release` 티켓을 만들지 않는다.
 
 ## 6. 추가 개발 (FR-WF-5, `enhancement`)
 
@@ -363,8 +464,8 @@ stateDiagram-v2
 ```mermaid
 stateDiagram-v2
     [*] --> open
-    open --> implementing : 순서 도래·작업 배정
-    implementing --> done : 판정 통과
+    open --> implementing : 착수 조건 충족·작업 배정
+    implementing --> done : 판정 통과·상위 브랜치 머지
     open --> canceled
     implementing --> canceled
     done --> [*]
@@ -373,12 +474,14 @@ stateDiagram-v2
 
 | ID | 현재 → 다음 | 주체 | 전이 조건 |
 |---|---|---|---|
-| T-SUB-01 | `open` → `implementing` | 시스템 | 상위가 `implementing`이고 `waitingFor=none`, 앞 `planOrder` 항목이 모두 `done`·`canceled`, 의존 항목이 `done` |
-| T-SUB-02 | `implementing` → `done` | AI | run 성공 + `verifyCommand` 통과 + 티켓 브랜치 commit(판정 상세는 Step 8) |
+| T-SUB-01 | `open` → `implementing` | 시스템 | 19 3.2절의 착수 조건 전부: 상위가 `implementing`·`waitingFor=none`, `dependsOn`이 모두 `done`, `changeFiles`가 겹치는 앞선·착수 중 형제 없음, `maxSteps` 여유. 슬롯·자원 조건은 19 6.3절 |
+| T-SUB-02 | `implementing` → `done` | 시스템 | run 성공 + `verifyCommand` 통과 + 하위 브랜치(`ticket/<하위 키>`) commit + `merge_sub`로 상위 브랜치 반영(19 4.2·4.3절) |
 | T-SUB-03 | `open`·`implementing` → `canceled` | 사람·시스템 | 관리자의 취소, 재계획(`replanned`), 상위 취소(`parent_canceled`) |
 
-- 질문·실패·한도는 하위 티켓의 `waitingFor`에 기록한다. 상위의 `waitingFor`는 바꾸지 않고 상위 카드에 "하위 대기"를 표시한다(응답 대기 건수의 중복 방지).
-- 대기 중인 하위 티켓을 취소하면 다음 항목을 진행한다. 완료한 하위 티켓이 0개인데 모두 취소되면 상위를 `no_subtasks`로 멈춘다.
+- 의존성이 없고 파일이 겹치지 않는 하위 티켓은 동시에 `implementing`이 된다(FR-WF-13). `planOrder`는 배정 순서일 뿐이다. 하위 티켓 1개의 run은 동시에 1개다.
+- `merge_sub`는 프로젝트당 1개씩 실행한다. 순서를 기다리는 동안 상태는 `implementing`(`blockedBy=merge_queue`)이다. 머지 충돌·재검증 실패는 상태를 바꾸지 않고 같은 하위 티켓에서 해결 run을 돌리며, `auto_fix_count`가 `maxRetries`를 넘으면 T-C-06(19 4.4절).
+- 질문·실패·한도·자원 일시정지는 하위 티켓의 `waitingFor`에 기록한다. 상위의 `waitingFor`는 바꾸지 않고 상위 카드에 "하위 대기"를 표시한다(응답 대기 건수의 중복 방지).
+- 멈춘 하위 티켓은 그것에 의존하거나 파일이 겹치는 항목만 막고 나머지는 계속한다. 대기 중인 하위 티켓을 취소하면 그 때문에 막힌 항목의 착수 조건을 다시 판정한다. 완료한 하위 티켓이 0개인데 모두 취소되면 상위를 `no_subtasks`로 멈춘다.
 
 ### 8.2 설정 티켓 (`setup`)
 
@@ -393,6 +496,16 @@ stateDiagram-v2
 
 온보딩·import의 단계 진행, 실패, 재시도는 마법사의 단계 상태(`spec/requirements/03-projects.md` 4절·6절)로 관리하고 티켓은 `open`에 머문다. 이 티켓은 상세 화면의 "취소" 대신 마법사의 취소(FR-PRJ-15)로만 취소한다.
 
+### 8.3 상위 티켓의 완료 조건
+
+`implementing`을 벗어나는 전이(T-NEW-07, T-ISS-14, T-ENH-14)는 아래를 **모두** 만족할 때 일어난다.
+
+1. 취소 건을 뺀 하위 티켓이 1개 이상이고 모두 `done`(상위 브랜치 머지 포함)이다.
+2. 상위·하위에 `running`·`waiting` 작업(`implement`, `merge_sub`)이 없다.
+3. 상위의 `waitingFor=none`이고 미해결 승인 요청이 없다.
+
+예: 하위 4개 중 3개가 `done`, 1개가 `resource` 대기면 상위는 `implementing`에 남고 재개 후 그 항목이 머지되면 전이한다.
+
 ## 9. 승인 판정 (FR-WF-8)
 
 ### 9.1 필수 승인(설정으로 끌 수 없음)
@@ -402,7 +515,7 @@ stateDiagram-v2
 | APR-1 | `new_dev`의 `spec_approval` | 항상. spec 변경 diff가 비어 있어도 요청 |
 | APR-2 | `release_approval` | 항상. `deploy.target=none`도 포함 |
 
-서버는 `new_dev`의 `planning` 진입 시 유효한 승인 기록을, `release`의 `merging`·`deploying` 진입 시 승인 기록을 다시 확인하고, 없으면 전이를 거부한다. AI, Slack 답글, `onConflict=auto`는 승인을 대신할 수 없다.
+서버는 `new_dev`의 `planning` 진입 시 유효한 승인 기록을, `release`의 `merging`·`deploying` 진입 시 승인 기록을 다시 확인하고, 없으면 전이를 거부한다. AI와 `onConflict=auto`는 승인을 대신할 수 없다. 승인 수단은 웹의 버튼뿐이다(Slack은 발송 전용, 04 6.1절).
 
 ### 9.2 조건부 승인(`issue`·`enhancement`의 spec 변경)
 
@@ -421,7 +534,7 @@ stateDiagram-v2
 - 서버 판정이 해당이면 AI가 "불필요"라고 해도 요청한다. AI 판정 결과가 없거나 형식이 틀리면 해당으로 본다.
 - 어느 기준에도 해당하지 않는 변경(오탈자, 표현 정리, 구현 설명 정정)은 승인을 생략하고 문서의 승인 상태를 유지한다(문서 상태는 Step 6).
 - 승인 요청에는 해당한 기준 ID, 문서 목록, commit 해시, diff 링크를 넣는다.
-- 구현·가이드 작성 중의 spec 변경(T-NEW-09, T-ISS-12, T-ENH-12)에는 이 기준을 적용한다(`new_dev` 포함). 승인 대기 중에는 남은 하위 티켓을 시작하지 않는다.
+- 구현·가이드 작성 중의 spec 변경(T-NEW-09, T-ISS-12, T-ENH-12)에는 이 기준을 적용한다(`new_dev` 포함). 승인 대기 중에는 남은 하위 티켓을 시작하지 않는다. 이미 실행 중인 하위 티켓의 run과 머지는 끝까지 진행한다. 하위 티켓의 판정은 상위 브랜치 머지 범위 `P..M`에 적용한다(19 4.3절).
 
 ### 9.3 선택적 확인
 
@@ -429,7 +542,7 @@ stateDiagram-v2
 
 ### 9.4 승인 후 요청 변경
 
-spec 승인 후(승인을 생략한 경우는 `planning` 진입 후) 요청 티켓의 **설명 또는 첨부**를 바꾸면 실행 중 run이 끝난 뒤 `request_changed`로 멈춘다. "기존 spec으로 계속"은 승인을 유지하고, "spec 다시 작성"은 승인을 만료하고 `spec_writing`으로 보낸다. 이 전이는 `planning`·`implementing`·`documenting`에서 허용한다(T-NEW-10, T-ISS-13, T-ENH-13). 제목·우선순위·라벨 변경은 영향이 없다. `merging`에 들어간 뒤에는 설명·첨부를 바꿀 수 없다.
+spec 승인 후(승인을 생략한 경우는 `planning` 진입 후) 요청 티켓의 **설명 또는 첨부**를 바꾸면 상위·하위의 실행 중 run이 모두 끝난 뒤 `request_changed`로 멈춘다. "기존 spec으로 계속"은 승인을 유지하고, "spec 다시 작성"은 승인을 만료하고 `spec_writing`으로 보낸다. 이 전이는 `planning`·`implementing`·`documenting`에서 허용한다(T-NEW-10, T-ISS-13, T-ENH-13). 제목·우선순위·라벨 변경은 영향이 없다. `merging`에 들어간 뒤에는 설명·첨부를 바꿀 수 없다.
 
 ## 10. 반려·취소·일시정지·재개
 
@@ -447,7 +560,7 @@ spec 승인 후(승인을 생략한 경우는 `planning` 진입 후) 요청 티�
 ### 10.2 취소 (FR-WF-10)
 
 1. 확인 창에 취소될 하위 티켓 수, 남는 브랜치, 미커밋 파일 수를 표시한다.
-2. 실행 중 프로세스를 중지하고 대기·예약 작업을 제거한다.
+2. 상위·하위의 실행 중 프로세스를 모두 중지하고 대기·예약 작업(자원 일시정지 작업 포함)을 제거한다. 실행 중인 `merge_sub`는 끝난 뒤 처리한다.
 3. 미해결 질문·승인 요청을 만료하고 `waitingFor=none`으로 바꾼다.
 4. 완료되지 않은 하위 티켓을 `parent_canceled`로 취소한다.
 5. 티켓 브랜치와 미커밋 변경은 지우지 않고 보존한다(정리는 Step 9). 이미 머지·push한 것은 되돌리지 않는다.
@@ -468,16 +581,16 @@ spec 승인 후(승인을 생략한 경우는 `planning` 진입 후) 요청 티�
 |---|---|---|---|
 | 일시정지 | 끝까지 실행하고 결과를 반영 | 다음 작업을 배정하지 않음, `paused` | 영향 없음 |
 | 중지 | 프로세스 그룹에 SIGTERM, 20초 후 SIGKILL. run은 "중단됨" | `paused`, 미커밋 변경 보존 | 소모하지 않음 |
-| 재개 | — | `waitingFor=none`, 같은 상태에서 재투입. 가능하면 같은 세션(INH-13) | 유지 |
+| 재개 | — | `waitingFor=none`, 같은 상태에서 재투입(자원이 부족하면 `blockedBy=resource`로 대기). 가능하면 같은 세션(INH-13) | 유지 |
 | 재시도 | — | 재개와 같음 | 0으로 초기화 |
 
-- 요청 티켓의 일시정지·중지는 그 하위 티켓의 실행에도 적용한다.
+- 요청 티켓의 일시정지·중지는 동시에 실행 중인 모든 하위 티켓에도 적용한다. 하위 티켓 1개만 일시정지·중지하면 다른 하위 티켓은 계속한다.
 - `paused`인 동안 한도 해제·답변 접수가 있어도 자동 재개하지 않는다. 미해결 질문·승인 요청이 있으면 "재개" 후 `waitingFor`를 `answer`·`approval`로 되돌린다.
 - `spec_approval`·`release_approval`·`manual_step`에서 일시정지하면 해당 버튼("승인"·"반려"·"완료 알림")을 비활성화하고 "재개" 후 다시 활성화한다.
 
 ## 11. 상태별 이탈 경로 점검
 
-모든 비종료 상태에는 T-C-09(일시정지)와 T-C-10(취소)이 추가로 적용된다(취소 예외는 10.2절).
+모든 비종료 상태에는 T-C-09(일시정지)와 T-C-10(취소)이 추가로 적용된다(취소 예외는 10.2절). T-C-11로 `resource`가 된 티켓은 T-C-12(자동 재개), 일시정지, 취소의 3개 경로로 나간다. `applyState`의 이탈 경로는 5.1절에 있다.
 
 | 상태 | 정상 | 실패 | 반려·재작업 |
 |---|---|---|---|
