@@ -1,0 +1,129 @@
+import Fastify, { type FastifyInstance } from 'fastify';
+import type { Clock } from '../adapters/host/clock.js';
+import type { IdGen } from '../adapters/host/id-gen.js';
+import type { RepoDeps } from '../db/repos/deps.js';
+import type { EventBus } from '../events/bus.js';
+import { runWithLogContext, type AccessLogger, type ModuleLogger } from '../logging/index.js';
+import { ApiError, notFound, sendApiError, toApiError } from './errors.js';
+import type { HealthCheck } from './health.js';
+import { registerIdempotency } from './idempotency.js';
+import { applySecurityHeaders } from './security/headers.js';
+import {
+  assertHostAllowed,
+  assertOriginAllowed,
+  clientIp,
+  policyFromPublicOrigin,
+  type HostOriginPolicy,
+} from './security/origin.js';
+
+// 02 6.2절: http 계층. 12 1절 공통 규칙(요청 ID·오류 형식·보안 헤더·Host/Origin·멱등성)을 여기서 건다.
+// 개별 엔드포인트(`/api/v1/...`)는 `routes` 콜백이 `/api/v1` 접두 아래에 등록한다.
+
+export const API_PREFIX = '/api/v1';
+export const JSON_BODY_LIMIT = 1024 * 1024;
+
+export interface AppDeps {
+  repo: RepoDeps;
+  clock: Clock;
+  ids: IdGen;
+  bus: EventBus;
+  log: ModuleLogger;
+  access?: AccessLogger;
+  health: HealthCheck;
+  publicOrigin: string;
+  clientIpHeader: string;
+  /** 추가 허용 `Host` 이름(개발 모드 `localhost` 등) */
+  extraHosts?: string[];
+  extraOrigins?: string[];
+}
+
+export type RouteRegistrar = (api: FastifyInstance, deps: AppDeps) => void | Promise<void>;
+
+declare module 'fastify' {
+  interface FastifyRequest {
+    startedAtMs: number;
+  }
+}
+
+export function buildApp(deps: AppDeps, routes?: RouteRegistrar): FastifyInstance {
+  const policy: HostOriginPolicy = policyFromPublicOrigin(deps.publicOrigin, {
+    hosts: deps.extraHosts,
+    origins: deps.extraOrigins,
+  });
+  const hsts = new URL(deps.publicOrigin).protocol === 'https:';
+
+  const app = Fastify({
+    logger: false,
+    bodyLimit: JSON_BODY_LIMIT,
+    // 클라이언트가 보낸 X-Request-ID는 믿지 않고 서버가 만든다(12 1.2절).
+    requestIdHeader: false,
+    genReqId: () => deps.ids.next(),
+    forceCloseConnections: true,
+    trustProxy: false,
+  });
+
+  app.decorateRequest('startedAtMs', 0);
+  registerIdempotency(app, deps.repo);
+
+  // 상관관계 ID(요청 ID)를 로그 컨텍스트로 전파하고 헤더·보안 헤더를 단다.
+  app.addHook('onRequest', (request, reply, done) => {
+    request.startedAtMs = deps.clock.now();
+    void reply.header('X-Request-ID', request.id);
+    applySecurityHeaders(reply, request.url.split('?')[0] ?? '/', { hsts });
+    runWithLogContext({ requestId: request.id }, done);
+  });
+
+  app.addHook('onRequest', async (request) => {
+    const path = request.url.split('?')[0] ?? '/';
+    assertHostAllowed(policy, request, path);
+    assertOriginAllowed(policy, request);
+  });
+
+  app.addHook('onResponse', async (request, reply) => {
+    deps.access?.log({
+      method: request.method,
+      url: request.url,
+      status: reply.statusCode,
+      durationMs: Math.max(0, deps.clock.now() - request.startedAtMs),
+      ip: clientIp(request, deps.clientIpHeader),
+      requestId: request.id,
+    });
+  });
+
+  app.setErrorHandler((error, request, reply) => {
+    const { api, internal } = toApiError(error);
+    if (internal) {
+      deps.log.error('http.unhandled_error', '처리되지 않은 오류', {
+        err: error,
+        method: request.method,
+        path: request.url.split('?')[0],
+      });
+    }
+    return sendApiError(reply, api, request.id);
+  });
+
+  app.setNotFoundHandler((request, reply) => sendApiError(reply, notFound(), request.id));
+
+  // SEC-9: 인증 없이 응답하는 경로. 본문은 `ok`뿐이고 실패 사유는 로그에만 남긴다.
+  app.get('/healthz', async (_request, reply) => {
+    const r = deps.health();
+    void reply.type('text/plain; charset=utf-8');
+    if (r.ok) return 'ok';
+    deps.log.error('health.failed', '상태 점검 실패', { reason: r.reason });
+    void reply.code(503);
+    return 'unavailable';
+  });
+
+  if (routes) {
+    void app.register(
+      async (api) => {
+        await routes(api, deps);
+        // `/api/v1` 아래 미등록 경로도 같은 오류 형식(404)이다.
+      },
+      { prefix: API_PREFIX },
+    );
+  }
+  return app;
+}
+
+export { ApiError };

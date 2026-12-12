@@ -1,0 +1,145 @@
+import type { FastifyError, FastifyReply, FastifyRequest } from 'fastify';
+import type { ZodError } from 'zod';
+
+// 12 1.3절: 모든 오류는 `{ error: { code, message, details, current, requestId } }`.
+// 내부 예외 문구·스택은 담지 않는다.
+
+export const API_ERROR_STATUS = {
+  validation_failed: 400,
+  invalid_cursor: 400,
+  unauthenticated: 401,
+  csrf_failed: 403,
+  reauth_required: 403,
+  not_found: 404,
+  project_read_only: 409,
+  state_conflict: 409,
+  stale_target: 409,
+  already_decided: 409,
+  idempotency_in_progress: 409,
+  version_conflict: 412,
+  payload_too_large: 413,
+  host_not_allowed: 421,
+  idempotency_mismatch: 422,
+  precondition_required: 428,
+  rate_limited: 429,
+  internal_error: 500,
+  setup_required: 503,
+  unavailable: 503,
+} as const;
+
+export type ApiErrorCode = keyof typeof API_ERROR_STATUS;
+
+export interface ErrorDetail {
+  path: string;
+  message: string;
+}
+
+export interface ApiErrorInit {
+  details?: ErrorDetail[];
+  /** `409`·`412`에서 최신 값 */
+  current?: unknown;
+  headers?: Record<string, string>;
+}
+
+export class ApiError extends Error {
+  readonly status: number;
+  readonly details: ErrorDetail[];
+  readonly current: unknown;
+  readonly headers: Record<string, string>;
+
+  constructor(
+    readonly code: ApiErrorCode,
+    message: string,
+    init: ApiErrorInit = {},
+  ) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = API_ERROR_STATUS[code];
+    this.details = init.details ?? [];
+    this.current = init.current ?? null;
+    this.headers = init.headers ?? {};
+  }
+}
+
+export interface ErrorBody {
+  error: {
+    code: ApiErrorCode;
+    message: string;
+    details: ErrorDetail[];
+    current: unknown;
+    requestId: string;
+  };
+}
+
+export function errorBody(e: ApiError, requestId: string): ErrorBody {
+  return {
+    error: {
+      code: e.code,
+      message: e.message,
+      details: e.details,
+      current: e.current,
+      requestId,
+    },
+  };
+}
+
+export function zodDetails(error: ZodError): ErrorDetail[] {
+  return error.issues.map((i) => ({ path: i.path.join('.'), message: i.message }));
+}
+
+export function validationFailed(details: ErrorDetail[], message?: string): ApiError {
+  return new ApiError('validation_failed', message ?? '입력값이 올바르지 않습니다.', { details });
+}
+
+/** Zod 스키마로 입력을 검증한다. 모든 위반을 `details`에 담고 일부만 통과시키지 않는다. */
+export function parseWith<T>(
+  schema: {
+    safeParse(input: unknown): { success: true; data: T } | { success: false; error: ZodError };
+  },
+  input: unknown,
+): T {
+  const r = schema.safeParse(input);
+  if (!r.success) throw validationFailed(zodDetails(r.error));
+  return r.data;
+}
+
+export function notFound(message = '대상을 찾을 수 없습니다.'): ApiError {
+  return new ApiError('not_found', message);
+}
+
+/** Fastify가 던지는 오류(JSON 문법·본문 크기·미디어 형식 등)를 12 1.3절 코드로 바꾼다. */
+export function toApiError(error: unknown): { api: ApiError; internal: boolean } {
+  if (error instanceof ApiError) return { api: error, internal: false };
+  const fe = error as Partial<FastifyError> | null;
+  const status = typeof fe?.statusCode === 'number' ? fe.statusCode : 500;
+  const fcode = typeof fe?.code === 'string' ? fe.code : '';
+  if (status === 413 || fcode === 'FST_ERR_CTP_BODY_TOO_LARGE') {
+    return {
+      api: new ApiError('payload_too_large', '요청 본문이 너무 큽니다(JSON은 1MB까지).'),
+      internal: false,
+    };
+  }
+  if (status >= 400 && status < 500) {
+    const message =
+      fcode === 'FST_ERR_CTP_INVALID_JSON_BODY' || fcode === 'FST_ERR_CTP_EMPTY_JSON_BODY'
+        ? '요청 본문이 올바른 JSON이 아닙니다.'
+        : fcode === 'FST_ERR_CTP_INVALID_MEDIA_TYPE'
+          ? '지원하지 않는 Content-Type입니다(application/json).'
+          : '요청이 올바르지 않습니다.';
+    return { api: validationFailed([], message), internal: false };
+  }
+  return {
+    api: new ApiError(
+      'internal_error',
+      '서버 내부 오류가 발생했습니다. 요청 ID로 로그를 확인하세요.',
+    ),
+    internal: true,
+  };
+}
+
+export function sendApiError(reply: FastifyReply, e: ApiError, requestId: string): FastifyReply {
+  for (const [k, v] of Object.entries(e.headers)) void reply.header(k, v);
+  return reply.code(e.status).type('application/json; charset=utf-8').send(errorBody(e, requestId));
+}
+
+export type ErrorLogFn = (request: FastifyRequest, error: unknown) => void;

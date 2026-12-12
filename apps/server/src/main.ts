@@ -1,0 +1,206 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { FastifyInstance } from 'fastify';
+import { SystemClock, type Clock } from './adapters/host/clock.js';
+import { UlidGen, type IdGen } from './adapters/host/id-gen.js';
+import {
+  WATCHDOG_INTERVAL_MS,
+  createNotifier,
+  watchdogIntervalMs,
+  type SdNotifier,
+} from './adapters/host/sd-notify.js';
+import { Masker, collectServerEnvSecrets, loadServerEnv, type ServerEnv } from './config/index.js';
+import { openDb, type DbHandle } from './db/client.js';
+import { runMigrations } from './db/migrate.js';
+import { EventBus } from './events/bus.js';
+import { buildApp, type RouteRegistrar } from './http/app.js';
+import { createEventLoopLagProbe, createHealthCheck, type LagProbe } from './http/health.js';
+import { NoopSupervisor, createShutdown, type ProcessSupervisor } from './lifecycle.js';
+import { createAccessLogger, createServerLogger, ensurePrivateDir } from './logging/index.js';
+
+// 02 8.3절 기동 순서: 설정 → DB 마이그레이션 → 복구 → 서버 listen(127.0.0.1) → READY=1 → 배정 시작.
+// 종료(SIGTERM·SIGINT)는 lifecycle.ts의 순서를 따른다.
+
+export const BIND_HOST = '127.0.0.1';
+const APP_VERSION = '0.0.0';
+
+export interface StartOptions {
+  env: ServerEnv;
+  /** 시험은 0(임의 포트). 기본은 `env.PORT` */
+  port?: number;
+  clock?: Clock;
+  ids?: IdGen;
+  notifier?: SdNotifier;
+  supervisor?: ProcessSupervisor;
+  routes?: RouteRegistrar;
+  lag?: LagProbe;
+  /** 시험용: 파일 대신 메모리 DB */
+  dbFile?: string;
+  /** 종료 시 SIGTERM→SIGKILL 대기(ms). 기본 20초 */
+  graceMs?: number;
+  /** 시험용 watchdog 간격 강제 지정(ms) */
+  watchdogMs?: number | null;
+}
+
+export interface RunningServer {
+  app: FastifyInstance;
+  port: number;
+  url: string;
+  bus: EventBus;
+  db: DbHandle;
+  stop(reason?: string): Promise<void>;
+}
+
+export async function startServer(o: StartOptions): Promise<RunningServer> {
+  const clock = o.clock ?? new SystemClock();
+  const ids = o.ids ?? new UlidGen(clock);
+  const notifier = o.notifier ?? createNotifier();
+  const supervisor = o.supervisor ?? new NoopSupervisor();
+  const lag = o.lag ?? createEventLoopLagProbe();
+  const { env } = o;
+
+  const bootId = ids.next();
+  const logOpts = {
+    dataRoot: env.DATA_ROOT,
+    level: env.LOG_LEVEL,
+    clock,
+    masker: new Masker(collectServerEnvSecrets(env)),
+    appVersion: APP_VERSION,
+    bootId,
+    stdout: process.stdout,
+  };
+  ensurePrivateDir(env.DATA_ROOT, path.dirname(env.DATA_ROOT));
+  const serverLog = createServerLogger(logOpts);
+  const accessLog = createAccessLogger(logOpts);
+  const log = serverLog.module('http');
+  log.info('server.starting', '서버를 시작합니다.');
+
+  const dbFile = o.dbFile ?? path.join(env.DATA_ROOT, 'db', 'devserver.sqlite');
+  const db = openDb({ file: dbFile });
+  try {
+    await runMigrations(db, {
+      beforeApply: ({ pending }) => backupBeforeMigrate(db, env.DATA_ROOT, clock, pending),
+    });
+    await supervisor.recover();
+  } catch (err) {
+    log.fatal('server.start_failed', '기동 중 오류로 중단합니다.', { err });
+    db.close();
+    serverLog.close();
+    accessLog.close();
+    lag.stop();
+    throw err;
+  }
+
+  const bus = new EventBus({
+    now: () => clock.now(),
+    onListenerError: (err, event) =>
+      log.error('events.listener_failed', '이벤트 리스너 오류', { err, type: event.type }),
+  });
+  const health = createHealthCheck({ sqlite: db.sqlite, lag });
+  const app = buildApp(
+    {
+      repo: { db: db.db, clock, ids },
+      clock,
+      ids,
+      bus,
+      log,
+      access: accessLog,
+      health,
+      publicOrigin: env.PUBLIC_ORIGIN,
+      clientIpHeader: env.CLIENT_IP_HEADER,
+    },
+    o.routes,
+  );
+  await app.listen({ host: BIND_HOST, port: o.port ?? env.PORT });
+  const addr = app.server.address();
+  const port = typeof addr === 'object' && addr ? addr.port : (o.port ?? env.PORT);
+
+  // watchdog: 건강할 때만 통지한다(막히면 통지가 끊겨 systemd가 재시작).
+  const wdMs = o.watchdogMs === undefined ? watchdogIntervalMs() : o.watchdogMs;
+  let wdTimer: { cancel(): void } | null = null;
+  const wdTick = (): void => {
+    if (health().ok) void notifier.notify('WATCHDOG=1');
+    wdTimer = clock.setTimer(wdTick, wdMs ?? WATCHDOG_INTERVAL_MS);
+  };
+  if (wdMs !== null) wdTimer = clock.setTimer(wdTick, wdMs);
+
+  await notifier.notify('READY=1', `STATUS=listening on ${BIND_HOST}:${port}`);
+  supervisor.startAssigning();
+  log.info('server.started', '서버가 요청을 받기 시작했습니다.', { port });
+
+  const shutdown = createShutdown({
+    supervisor,
+    clock,
+    log,
+    graceMs: o.graceMs,
+    steps: {
+      beforeStop: () => notifier.notify('STOPPING=1'),
+      closeResources: async () => {
+        wdTimer?.cancel();
+        await app.close();
+        db.close();
+        lag.stop();
+        serverLog.close();
+        accessLog.close();
+      },
+    },
+  });
+
+  return {
+    app,
+    port,
+    url: `http://${BIND_HOST}:${port}`,
+    bus,
+    db,
+    stop: (r = 'stop') => shutdown(r),
+  };
+}
+
+/** 마이그레이션 적용 전 DB를 `<dataRoot>/backups/`에 online backup으로 보관한다(07 5절). */
+async function backupBeforeMigrate(
+  db: DbHandle,
+  dataRoot: string,
+  clock: Clock,
+  pending: string[],
+): Promise<void> {
+  // 새 DB(적용된 것이 하나도 없음)는 백업할 내용이 없다.
+  const hasData = db.sqlite
+    .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='__drizzle_migrations'")
+    .get();
+  if (!hasData) return;
+  const dir = path.join(dataRoot, 'backups');
+  ensurePrivateDir(dir, dataRoot);
+  const file = path.join(dir, `pre-migrate-${clock.now()}-${pending.length}.sqlite`);
+  await db.sqlite.backup(file);
+  fs.chmodSync(file, 0o600);
+}
+
+export function wireSignals(server: RunningServer, proc: NodeJS.Process = process): void {
+  for (const sig of ['SIGTERM', 'SIGINT'] as const) {
+    proc.once(sig, () => {
+      void server.stop(sig).then(() => proc.exit(0));
+    });
+  }
+}
+
+/** 실행 진입점: `server.env`를 읽어 서버를 띄운다. 설정 오류는 코드 1로 끝난다. */
+export async function main(): Promise<void> {
+  let env: ServerEnv;
+  try {
+    env = loadServerEnv();
+  } catch (e) {
+    process.stderr.write(`설정 오류: ${(e as Error).message}\n`);
+    process.exit(1);
+  }
+  try {
+    wireSignals(await startServer({ env }));
+  } catch (e) {
+    process.stderr.write(`기동 실패: ${(e as Error).message}\n`);
+    process.exit(1);
+  }
+}
+
+if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  void main();
+}

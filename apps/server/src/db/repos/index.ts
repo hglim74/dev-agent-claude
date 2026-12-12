@@ -11,3 +11,4 @@ export * from './vcs.js';
 export * from './notifications.js';
 export * from './housekeeping.js';
 export * from './retention.js';
+export * from './idempotency.js';
