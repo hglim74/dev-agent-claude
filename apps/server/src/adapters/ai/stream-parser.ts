@@ -20,6 +20,17 @@ export interface StreamSummary {
   /** 마지막 도구 동작(예 `Edit`) */
   lastTool: string | null;
   nonJsonLines: number;
+  /** 구조화된 한도 표시(8.1절 1번). `rate_limit_event`가 거부 상태이거나 결과 오류가 429·한도 코드를 담으면 그 설명 1줄. 필드 이름은 추정 */
+  limitHint: string | null;
+  /** 토큰 사용량(9절). 사용량 객체가 아예 없으면 null, 보고되지 않은 항목은 null */
+  usage: TokenUsage | null;
+}
+
+export interface TokenUsage {
+  inputTokens: number | null;
+  outputTokens: number | null;
+  cacheCreationTokens: number | null;
+  cacheReadTokens: number | null;
 }
 
 export function emptySummary(): StreamSummary {
@@ -36,6 +47,21 @@ export function emptySummary(): StreamSummary {
     structuredOutput: null,
     lastTool: null,
     nonJsonLines: 0,
+    limitHint: null,
+    usage: null,
+  };
+}
+
+function numOrNull(v: unknown): number | null {
+  return typeof v === 'number' && Number.isFinite(v) ? v : null;
+}
+
+function readUsage(u: Record<string, unknown>): TokenUsage {
+  return {
+    inputTokens: numOrNull(u.input_tokens),
+    outputTokens: numOrNull(u.output_tokens),
+    cacheCreationTokens: numOrNull(u.cache_creation_input_tokens),
+    cacheReadTokens: numOrNull(u.cache_read_input_tokens),
   };
 }
 
@@ -110,7 +136,24 @@ export class StreamJsonParser {
         if (typeof ev.num_turns === 'number') s.turns = ev.num_turns;
         if (typeof ev.total_cost_usd === 'number') s.costUsd = ev.total_cost_usd;
         if (ev.structured_output !== undefined) s.structuredOutput = ev.structured_output;
+        if (isObject(ev.usage)) s.usage = readUsage(ev.usage);
+        if (
+          ev.is_error === true &&
+          (ev.api_error_status === 429 || /rate_limit|usage_limit/i.test(String(ev.subtype ?? '')))
+        ) {
+          s.limitHint ??= typeof ev.result === 'string' ? ev.result : 'rate limit';
+        }
         break;
+      case 'rate_limit_event': {
+        const info = isObject(ev.rate_limit_info) ? ev.rate_limit_info : ev;
+        const status = typeof info.status === 'string' ? info.status : '';
+        if (/^(rejected|exceeded|blocked|limit_reached)$/i.test(status)) {
+          const at = info.resetsAt ?? info.resets_at;
+          s.limitHint =
+            typeof at === 'number' ? `usage limit reached|${String(at)}` : `rate limit ${status}`;
+        }
+        break;
+      }
       default:
         break;
     }

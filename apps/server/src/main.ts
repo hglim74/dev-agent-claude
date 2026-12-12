@@ -31,7 +31,9 @@ import { createShutdown, type ProcessSupervisor } from './lifecycle.js';
 import { QueueSupervisor } from './queue/supervisor.js';
 import type { ExecutorMap } from './engine/job-runner.js';
 import { TicketCore } from './workflows/ticket-core.js';
-import { createQueueBridge } from './workflows/queue-bridge.js';
+import { createQueueBridge, createScriptLockHooks } from './workflows/queue-bridge.js';
+import { FlockHolder, FlockProbe, ScriptLockManager } from './engine/script-lock.js';
+import { SystemSpawner } from './adapters/process/spawn.js';
 import { createAccessLogger, createServerLogger, ensurePrivateDir } from './logging/index.js';
 
 // 02 8.3절 기동 순서: 설정 → DB 마이그레이션 → 복구 → 서버 listen(127.0.0.1) → READY=1 → 배정 시작.
@@ -129,11 +131,20 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
         ...(o.milestone ? { milestone: o.milestone } : {}),
       });
       const bridge = createQueueBridge(core, queueLog);
+      const procs = o.processTable ?? new SystemProcessTable();
+      const scriptLocks = new ScriptLockManager({
+        probe: new FlockProbe(),
+        holder: new FlockHolder(new SystemSpawner(procs)),
+        onError: (err, info) =>
+          queueLog.warn('queue.script_lock_failed', '스크립트 락 처리 오류', { err, ...info }),
+      });
       supervisor = new QueueSupervisor({
         repo,
+        onShutdown: () => scriptLocks.releaseAll(),
+        schedulerHooks: createScriptLockHooks(core, repo, scriptLocks, queueLog),
         clock,
         log: queueLog,
-        procs: o.processTable ?? new SystemProcessTable(),
+        procs,
         bus,
         executors: o.executors,
         runnerHooks: bridge.runnerHooks,

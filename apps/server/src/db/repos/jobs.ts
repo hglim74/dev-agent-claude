@@ -413,6 +413,42 @@ export function openLimitEvent(
   });
 }
 
+/** 열린 사건의 해제 시각을 더 늦은 쪽으로 바꾼다(08 8.3절 1). 바뀐 사건을 돌려 준다. */
+export function extendLimitEvent(deps: RepoDeps, id: string, resumeAt: number) {
+  return deps.db
+    .update(limitEvents)
+    .set({ resumeAt: sql`max(${limitEvents.resumeAt}, ${resumeAt})` })
+    .where(and(eq(limitEvents.id, id), isNull(limitEvents.clearedAt)))
+    .returning()
+    .get();
+}
+
+/** 작업의 `limit_wait_count`를 1 올리고 새 값을 돌려 준다. */
+export function bumpLimitWaitCount(deps: RepoDeps, jobId: string): number {
+  const row = deps.db
+    .update(jobs)
+    .set({ limitWaitCount: sql`${jobs.limitWaitCount} + 1` })
+    .where(eq(jobs.id, jobId))
+    .returning({ n: jobs.limitWaitCount })
+    .get();
+  return row?.n ?? 0;
+}
+
+/** `waiting` 작업의 대기 사유만 바꾼다(한도 대기 중 일시정지 등). */
+export function retargetWaitingJob(
+  deps: RepoDeps,
+  id: string,
+  reason: Exclude<JobRow['waitReason'], null>,
+): boolean {
+  return (
+    deps.db
+      .update(jobs)
+      .set({ waitReason: reason, notBeforeAt: null })
+      .where(and(eq(jobs.id, id), eq(jobs.state, 'waiting')))
+      .run().changes === 1
+  );
+}
+
 export function clearLimitEvent(deps: RepoDeps, id: string): boolean {
   return (
     deps.db

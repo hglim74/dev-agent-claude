@@ -24,6 +24,7 @@ import {
   listDependents,
   listOpenSubtasks,
   markJobWaiting,
+  retargetWaitingJob,
   resetJobCounters,
   resumeJob,
   updateTicket,
@@ -307,6 +308,10 @@ export class TicketCore {
       case 'stop_processes': {
         const job = getActiveJobForTicket(r, row.id);
         if (job?.state === 'queued') markJobWaiting(r, job.id, 'action');
+        // ERR-LIM-4: 한도 대기 중 일시정지면 해제 시각이 되어도 재개하지 않는다
+        if (job?.state === 'waiting' && job.waitReason === 'limit') {
+          retargetWaitingJob(r, job.id, 'action');
+        }
         if (job?.state === 'running') {
           o.outbox.push({
             type: 'job.stop_requested',

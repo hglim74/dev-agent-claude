@@ -18,6 +18,7 @@ export type FailureCode =
   | 'decision_in_auto'
   | 'out_of_scope'
   | 'kind_check'
+  | 'budget'
   | 'verify'
   | 'commit';
 
@@ -43,6 +44,8 @@ export interface JudgeInput {
   abortKind: 'stop' | 'cancel' | 'server' | 'resource' | null;
   /** 2. 사용량 한도 감지 결과(8.1절) */
   limitReached: boolean;
+  /** ERR-LIM-5: 호출당 예산 초과(한도가 아니라 실패) */
+  budgetExceeded?: boolean;
   /** 3. 실행 환경 오류(7.4절) */
   envError: EnvErrorInfo | null;
   /** 4. */
@@ -96,6 +99,7 @@ export function judgeRun(i: JudgeInput): JudgeResult {
       consumesRetry: false,
     };
   }
+  if (i.budgetExceeded) return fail('budget', '호출당 예산을 초과했습니다.');
   if (i.adapterOutcome === 'timed_out_run') return fail('timeout_run', '실행 시간 초과');
   if (i.adapterOutcome === 'timed_out_no_output') return fail('timeout_no_output', '응답 없음');
   if (i.adapterOutcome === 'aborted') {

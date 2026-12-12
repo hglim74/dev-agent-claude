@@ -38,6 +38,11 @@ export function readConcurrencyLimits(repo: RepoDeps): ConcurrencyLimits {
   };
 }
 
+/** 전역 `maxLimitWaits`(0~100, 기본 24). 0이면 한도에 처음 도달할 때 바로 조치 대기(ERR-LIM-3) */
+export function readMaxLimitWaits(repo: RepoDeps): number {
+  return clampInt(getSetting(repo, { scope: 'global' }, 'maxLimitWaits'), 0, 100, 24);
+}
+
 /** 머지 직렬화 대상 */
 export const MERGE_KINDS: readonly JobRow['kind'][] = ['merge', 'merge_sub'];
 /** 프로젝트 폴더를 직접 쓰므로 그 프로젝트에서 단독 실행하는 작업 */

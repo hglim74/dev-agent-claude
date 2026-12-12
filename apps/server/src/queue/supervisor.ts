@@ -2,11 +2,17 @@ import type { Clock } from '../adapters/host/clock.js';
 import type { ProcessTable } from '../adapters/host/process-table.js';
 import type { RepoDeps } from '../db/repos/index.js';
 import { JobRunner, type ExecutorMap, type RunnerHooks } from '../engine/job-runner.js';
+import { LimitCoordinator } from '../engine/limit-wait.js';
 import { recoverOnStartup, type RecoveryHooks, type RecoveryReport } from '../engine/recovery.js';
 import type { EventBus } from '../events/bus.js';
 import type { ProcessSupervisor } from '../lifecycle.js';
 import type { ModuleLogger } from '../logging/index.js';
-import { BuildSlots, readConcurrencyLimits, type ConcurrencyLimits } from './limits.js';
+import {
+  BuildSlots,
+  readConcurrencyLimits,
+  readMaxLimitWaits,
+  type ConcurrencyLimits,
+} from './limits.js';
 import { Scheduler, type SchedulerHooks } from './scheduler.js';
 
 // 02 8.3절: 서버 수명주기(`lifecycle.ts`)가 부르는 `ProcessSupervisor`의 실제 구현.
@@ -22,6 +28,8 @@ export interface QueueSupervisorOptions {
   runnerHooks?: RunnerHooks;
   recoveryHooks?: RecoveryHooks;
   schedulerHooks?: SchedulerHooks;
+  /** 종료 때 중단 기록 뒤에 부른다(스크립트 락 보조 프로세스 해제 등) */
+  onShutdown?(): Promise<void>;
   /** 시험: 설정 대신 고정 한도 */
   limits?: () => ConcurrencyLimits;
   graceMs?: number;
@@ -32,6 +40,8 @@ export class QueueSupervisor implements ProcessSupervisor {
   readonly runner: JobRunner;
   readonly scheduler: Scheduler;
   readonly buildSlots: BuildSlots;
+  /** 사용량 한도 사건·해제 타이머(08 8.3절). 실행기가 `limit_reached`로 판정하면 `handle()`을 부른다 */
+  readonly limitCoordinator: LimitCoordinator;
   lastRecovery: RecoveryReport | null = null;
   private unsubscribe: (() => void) | null = null;
 
@@ -65,6 +75,16 @@ export class QueueSupervisor implements ProcessSupervisor {
       hooks: o.schedulerHooks,
       intervalMs: o.intervalMs,
     });
+    this.limitCoordinator = new LimitCoordinator({
+      repo: o.repo,
+      clock: o.clock,
+      log: o.log,
+      maxLimitWaits: () => readMaxLimitWaits(o.repo),
+      hooks: {
+        onLimitReleased: o.recoveryHooks?.onLimitReleased,
+        wake: () => this.scheduler.trigger(),
+      },
+    });
   }
 
   async recover(): Promise<void> {
@@ -76,6 +96,8 @@ export class QueueSupervisor implements ProcessSupervisor {
       hooks: this.o.recoveryHooks,
       graceMs: this.o.graceMs,
     });
+    // 복구가 닫지 않은(아직 해제 시각 전인) 한도 사건은 타이머를 다시 건다.
+    this.limitCoordinator.arm();
   }
 
   startAssigning(): void {
@@ -93,6 +115,7 @@ export class QueueSupervisor implements ProcessSupervisor {
   }
 
   stopAssigning(): void {
+    this.limitCoordinator.stop();
     this.scheduler.stop();
   }
 
@@ -108,5 +131,6 @@ export class QueueSupervisor implements ProcessSupervisor {
     this.unsubscribe?.();
     this.unsubscribe = null;
     await this.runner.recordInterrupted();
+    await this.o.onShutdown?.();
   }
 }

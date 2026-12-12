@@ -69,6 +69,10 @@ export interface SchedulerHooks {
   resourcesAllow?(job: JobRow): boolean;
   /** 작업이 `running`으로 바뀌고 실행기에 넘어간 직후 */
   onStarted?(job: JobRow): void;
+  /** 실행기가 돌아온 직후(성공·실패·대기·중단 모두). 스크립트 락 참조 횟수 반납에 쓴다(3.5절). */
+  onFinished?(job: JobRow): void;
+  /** 작업이 처음 `external_script`로 막혔을 때 1회(락 대기 코멘트용, 3.5절) */
+  onExternalScriptBlocked?(job: JobRow): void;
 }
 
 export interface SchedulerOptions {
@@ -122,6 +126,7 @@ export class Scheduler {
   private assigning = false;
   private pendingTrigger = false;
   private lastAiStartAt = Number.NEGATIVE_INFINITY;
+  private readonly externalNotified = new Set<string>();
 
   constructor(o: SchedulerOptions) {
     this.repo = o.repo;
@@ -336,8 +341,10 @@ export class Scheduler {
       const reason = this.check(c.job, s, group2Queued);
       if (reason) {
         blocked.set(c.job.id, reason);
+        if (reason === 'external_script') this.noteExternalBlocked(c.job);
         continue;
       }
+      this.externalNotified.delete(c.job.id);
       const job = this.begin(c.job, s);
       if (!job) {
         blocked.set(c.job.id, 'slot');
@@ -348,6 +355,16 @@ export class Scheduler {
       if (job.resource === 'ai') this.lastAiStartAt = s.now;
     }
     return { started, blocked };
+  }
+
+  private noteExternalBlocked(job: JobRow): void {
+    if (this.externalNotified.has(job.id)) return;
+    this.externalNotified.add(job.id);
+    try {
+      this.hooks.onExternalScriptBlocked?.(job);
+    } catch (err) {
+      this.log.error('queue.hook_failed', '스크립트 락 대기 알림 오류', { err, jobId: job.id });
+    }
   }
 
   /** `queued` → `running`(포트 번호 배정)으로 바꾸고 실행기에 넘긴다. 실패(경쟁·유일 인덱스)면 null */
@@ -380,6 +397,11 @@ export class Scheduler {
       this.log.error('queue.hook_failed', '배정 후처리 오류', { err, jobId: job.id });
     }
     void this.runner.start(running).finally(() => {
+      try {
+        this.hooks.onFinished?.(running);
+      } catch (err) {
+        this.log.error('queue.hook_failed', '작업 종료 후처리 오류', { err, jobId: job.id });
+      }
       this.buildSlots.release(job.id);
       this.trigger();
     });
