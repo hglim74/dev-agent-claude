@@ -5,12 +5,14 @@ import {
   getJob,
   interruptJobForServer,
   listRunningRunsOfJob,
+  markJobPausedForResource,
   markJobWaiting,
   requeueJobForRetry,
   resetInterruptCount,
   recordRunProcess,
   type JobRow,
   type RepoDeps,
+  type ResourcePauseInput,
 } from '../db/repos/index.js';
 import type { ModuleLogger } from '../logging/index.js';
 
@@ -31,7 +33,7 @@ export interface ActiveProcess {
   kill(signal: KillSignal): void;
 }
 
-export type AbortKind = 'stop' | 'cancel' | 'server';
+export type AbortKind = 'stop' | 'cancel' | 'server' | 'resource';
 
 export type JobResult =
   | { status: 'succeeded' }
@@ -67,6 +69,8 @@ export type ExecutorMap = Partial<Record<JobRow['kind'], JobExecutor>>;
 export interface RunnerHooks {
   /** 서버 중단으로 작업이 `queued`(또는 3회 연속이면 `waiting`)로 바뀐 직후. 티켓 전이(T-C-07)를 잇는다. */
   onServerInterrupted?(job: JobRow, info: { consecutive: number; stopped: boolean }): void;
+  /** 자원 일시정지(19 7.2절)를 `jobs`에 기록한 직후. 티켓 `waitingFor=resource`(T-C-11)와 시스템 코멘트를 잇는다. */
+  onResourcePaused?(job: JobRow, info: ResourcePauseInput): void;
   /** 작업 결과를 `jobs`에 반영한 직후(서버 중단 제외). 티켓 전이·다음 작업 등록(08 2.4절)을 잇는다. */
   onJobEnded?(job: JobRow, result: JobResult): void;
   /** 배정 가능 여부가 바뀔 수 있는 사건(작업 종료 등) */
@@ -103,6 +107,8 @@ export class JobRunner {
   private readonly acquire: (ownerId: string) => Promise<() => void>;
   private readonly graceMs: number;
   private readonly active = new Map<string, Active>();
+  /** `pauseForResource`가 정한 일시정지 정보. 실행기가 돌아오면 `applyResult`가 꺼내 쓴다 */
+  private readonly pendingPause = new Map<string, ResourcePauseInput>();
   private idleWaiters: (() => void)[] = [];
 
   constructor(o: JobRunnerOptions) {
@@ -218,7 +224,14 @@ export class JobRunner {
     const cur = getJob(this.repo, jobId);
     if (cur?.state !== 'running') return;
     if (result.status === 'interrupted' && result.reason === 'server') {
+      this.pendingPause.delete(jobId);
       this.interruptForServer(cur);
+      return;
+    }
+    const pause = this.pendingPause.get(jobId);
+    this.pendingPause.delete(jobId);
+    if (pause && result.status === 'interrupted' && result.reason === 'resource') {
+      this.pauseForResourceRecorded(cur, pause);
       return;
     }
     // 정상 종료 외의 결과도 "interrupted 외"이므로 연속 중단 횟수를 되돌린다.
@@ -242,7 +255,7 @@ export class JobRunner {
       case 'interrupted':
         if (result.reason === 'cancel') finishJob(this.repo, jobId, 'canceled');
         else {
-          // stop·environment, 그리고 자원 일시정지 트랜잭션이 처리하지 않고 남긴 경우 모두 사람 조치 대기
+          // stop·environment, 그리고 자원 일시정지 정보 없이 남은 경우 모두 사람 조치 대기
           if (result.reason === 'resource') {
             this.log.warn(
               'job.resource_unhandled',
@@ -264,6 +277,36 @@ export class JobRunner {
         this.log.error('job.hook_failed', '작업 종료 후처리 오류', { err, jobId });
       }
     }
+  }
+
+  /**
+   * 19 7.2절: 자원 일시정지 기록. run은 `interrupted`(사유 `resource`), 작업은 `waiting`(`resource`)이다.
+   * `retry_count`·`interrupt_count`·`limit_wait_count`는 바꾸지 않는다(연속 중단 횟수도 되돌리지 않는다).
+   */
+  private pauseForResourceRecorded(job: JobRow, info: ResourcePauseInput): void {
+    for (const run of listRunningRunsOfJob(this.repo, job.id)) {
+      finishRun(this.repo, run.id, { status: 'interrupted', interruptReason: 'resource' });
+    }
+    if (!markJobPausedForResource(this.repo, job.id, info)) return;
+    const after = getJob(this.repo, job.id);
+    if (!after) return;
+    try {
+      this.hooks.onResourcePaused?.(after, info);
+    } catch (err) {
+      this.log.error('job.hook_failed', '자원 일시정지 후처리 오류', { err, jobId: job.id });
+    }
+  }
+
+  /**
+   * 자원 일시정지를 요청한다: 정보를 기록해 두고 프로세스 그룹에 SIGTERM(20초 뒤 SIGKILL, 08 4.5절)을 보낸다.
+   * 실행 중이 아니면 false. 실행기는 `abortKind()==='resource'`일 때 `{ status:'interrupted', reason:'resource' }`를 돌려줘야 한다.
+   */
+  pauseForResource(jobId: string, info: ResourcePauseInput): boolean {
+    const entry = this.active.get(jobId);
+    if (!entry || entry.abortKind) return false;
+    this.pendingPause.set(jobId, info);
+    this.abort(entry, 'resource');
+    return true;
   }
 
   /** 서버 중단: 남은 run을 `interrupted`로, 작업을 `queued`·`queue_rank=0`으로(3회 연속이면 `waiting`). */
@@ -293,6 +336,11 @@ export class JobRunner {
     const entry = this.active.get(jobId);
     if (!entry) return false;
     const k = kind ?? (getJob(this.repo, jobId)?.state === 'canceled' ? 'cancel' : 'stop');
+    // 자원 일시정지 도중 사람의 중지·취소가 오면 그쪽이 이긴다(자동 재개하지 않는다).
+    if (entry.abortKind === 'resource' && k !== 'server') {
+      entry.abortKind = k;
+      this.pendingPause.delete(jobId);
+    }
     this.abort(entry, k);
     return true;
   }

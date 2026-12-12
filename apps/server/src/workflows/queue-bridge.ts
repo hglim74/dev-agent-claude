@@ -1,13 +1,17 @@
 import {
+  createNotification,
   getProject,
   getTicket,
   resumeJob,
   retargetWaitingJob,
+  setJobWaitReason,
   type JobRow,
   type RepoDeps,
+  type ResourcePauseInput,
 } from '../db/repos/index.js';
 import type { ScriptLockManager } from '../engine/script-lock.js';
 import type { SchedulerHooks } from '../queue/scheduler.js';
+import type { MonitorHooks } from '../queue/supervisor.js';
 import type { RecoveryHooks } from '../engine/recovery.js';
 import type { RunnerHooks } from '../engine/job-runner.js';
 import type { ModuleLogger } from '../logging/index.js';
@@ -19,6 +23,25 @@ import { Outbox, type TicketCore } from './ticket-core.js';
 export interface QueueBridge {
   runnerHooks: RunnerHooks;
   recoveryHooks: RecoveryHooks;
+  /** 자원 재개(T-C-12)·60분 대기 알림을 티켓에 잇는다 */
+  monitorHooks: MonitorHooks;
+}
+
+const CAUSE_LABEL: Record<NonNullable<JobRow['pauseCause']>, { name: string; unit: string }> = {
+  memory: { name: '가용 메모리', unit: 'GiB' },
+  memory_emergency: { name: '가용 메모리', unit: 'GiB' },
+  load: { name: 'CPU 부하', unit: '' },
+  disk: { name: '디스크 여유', unit: 'GB' },
+};
+
+/** 19 7.2절 시스템 코멘트 문구 */
+export function resourcePauseText(info: ResourcePauseInput): string {
+  const l = CAUSE_LABEL[info.cause];
+  return `자원 일시정지: ${l.name} ${info.detail.value}${l.unit}(기준 ${info.detail.threshold}${l.unit}). 회복되면 자동으로 이어갑니다.`;
+}
+
+function minutesText(ms: number): string {
+  return `${Math.max(0, Math.round(ms / 60_000))}분`;
 }
 
 export function createQueueBridge(core: TicketCore, log: ModuleLogger): QueueBridge {
@@ -83,9 +106,89 @@ export function createQueueBridge(core: TicketCore, log: ModuleLogger): QueueBri
     }
   };
 
+  // 19 7.2절: 티켓 `waitingFor=resource`(`status` 유지, T-C-11)와 `system` 코멘트
+  const onResourcePaused = (job: JobRow, info: ResourcePauseInput): void => {
+    const outbox = new Outbox();
+    try {
+      core.tx((r) => {
+        const row = getTicket(r, job.ticketId);
+        if (!row) return;
+        try {
+          core.applyTransition(r, row, { type: 'resource_pause' }, core.buildContext(r, row), {
+            userId: null,
+            outbox,
+          });
+        } catch {
+          // 사람의 일시정지 등으로 전이가 거부되면 자동 재개하지 않도록 조치 대기로 둔다(19 7.2절).
+          setJobWaitReason(r, job.id, 'action');
+          return;
+        }
+        core.systemComment(r, row.id, resourcePauseText(info), 'note', {
+          resourcePause: true,
+          jobId: job.id,
+        });
+      });
+      core.flush(outbox);
+    } catch (err) {
+      log.warn(
+        'queue.bridge_resource_pause_failed',
+        '자원 일시정지를 티켓에 반영하지 못했습니다.',
+        {
+          err,
+          jobId: job.id,
+        },
+      );
+    }
+  };
+
+  const onResumed = (job: JobRow, pausedMs: number): void => {
+    const outbox = new Outbox();
+    try {
+      core.tx((r) => {
+        const row = getTicket(r, job.ticketId);
+        if (!row || row.waitingFor !== 'resource') return;
+        core.applyTransition(r, row, { type: 'resource_resume' }, core.buildContext(r, row), {
+          userId: null,
+          outbox,
+        });
+        core.systemComment(
+          r,
+          row.id,
+          `자원 회복으로 재개합니다(일시정지 ${minutesText(pausedMs)}).`,
+        );
+      });
+      core.flush(outbox);
+    } catch (err) {
+      log.warn('queue.bridge_resource_resume_failed', '자원 재개를 티켓에 반영하지 못했습니다.', {
+        err,
+        jobId: job.id,
+      });
+    }
+  };
+
+  const onLongWait = (job: JobRow, info: { memoryGiB: number | null }): void => {
+    try {
+      const mem =
+        info.memoryGiB === null ? '알 수 없음' : `${Math.round(info.memoryGiB * 10) / 10}GiB`;
+      createNotification(core.repo, {
+        event: 'action_required',
+        projectId: job.projectId,
+        ticketId: job.ticketId,
+        title: `자원 부족으로 60분째 대기 중입니다(가용 메모리 ${mem}).`,
+        dedupeKey: `resource_wait:${job.id}:${job.pauseCount}`,
+      });
+    } catch (err) {
+      log.warn('queue.bridge_resource_alert_failed', '60분 대기 알림을 만들지 못했습니다.', {
+        err,
+        jobId: job.id,
+      });
+    }
+  };
+
   return {
-    runnerHooks: { onServerInterrupted },
+    runnerHooks: { onServerInterrupted, onResourcePaused },
     recoveryHooks: { onServerInterrupted, onLimitReleased },
+    monitorHooks: { onResumed, onLongWait },
   };
 }
 

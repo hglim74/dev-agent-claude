@@ -29,6 +29,8 @@ import { createEventLoopLagProbe, createHealthCheck, type LagProbe } from './htt
 import { SystemProcessTable, type ProcessTable } from './adapters/host/process-table.js';
 import { createShutdown, type ProcessSupervisor } from './lifecycle.js';
 import { QueueSupervisor } from './queue/supervisor.js';
+import { LinuxResourceProbe } from './resources/probe-linux.js';
+import type { ResourceStatusProvider } from './resources/monitor.js';
 import type { ExecutorMap } from './engine/job-runner.js';
 import { TicketCore } from './workflows/ticket-core.js';
 import { createQueueBridge, createScriptLockHooks } from './workflows/queue-bridge.js';
@@ -51,6 +53,8 @@ export interface StartOptions {
   notifier?: SdNotifier;
   /** 지정하지 않으면 `QueueSupervisor`(큐·스케줄러·기동 복구)를 쓴다. */
   supervisor?: ProcessSupervisor;
+  /** 자원 표본 읽기(19 5절). 시험은 가짜 값을 넣는다. 기본은 `/proc`·`statfs` */
+  resourceProbe?: Pick<LinuxResourceProbe, 'read'>;
   /** 작업 종류별 실행기(Step 16~). 없는 종류는 배정하지 않는다. */
   executors?: ExecutorMap;
   processTable?: ProcessTable;
@@ -108,6 +112,7 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
   const db = openDb({ file: dbFile });
   let bus: EventBus;
   let supervisor: ProcessSupervisor;
+  let resourceProvider: ResourceStatusProvider | null = null;
   try {
     await runMigrations(db, {
       beforeApply: ({ pending }) => backupBeforeMigrate(db, env.DATA_ROOT, clock, pending),
@@ -142,6 +147,11 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
         repo,
         onShutdown: () => scriptLocks.releaseAll(),
         schedulerHooks: createScriptLockHooks(core, repo, scriptLocks, queueLog),
+        resources: {
+          probe: o.resourceProbe ?? new LinuxResourceProbe(),
+          dataRoot: env.DATA_ROOT,
+          hooks: bridge.monitorHooks,
+        },
         clock,
         log: queueLog,
         procs,
@@ -151,6 +161,7 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
         recoveryHooks: bridge.recoveryHooks,
         graceMs: o.graceMs,
       });
+      resourceProvider = (supervisor as QueueSupervisor).resourceProvider;
     }
     await supervisor.recover();
   } catch (err) {
@@ -175,6 +186,7 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
       publicOrigin: env.PUBLIC_ORIGIN,
       clientIpHeader: env.CLIENT_IP_HEADER,
       dataRoot: env.DATA_ROOT,
+      ...(resourceProvider ? { resources: resourceProvider } : {}),
       masker,
       ...(o.sseTimers ? { sseTimers: o.sseTimers } : {}),
       ...(o.milestone ? { milestone: o.milestone } : {}),

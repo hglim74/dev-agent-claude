@@ -19,7 +19,8 @@ import {
   getOpenLimitEvent,
   updateTicket,
 } from '../../src/db/repos/index.js';
-import type { ExecutorMap, JobResult } from '../../src/engine/job-runner.js';
+import type { ExecutorMap, JobContext, JobResult } from '../../src/engine/job-runner.js';
+import type { ResourceReading } from '../../src/resources/probe-linux.js';
 import { startServer, type RunningServer } from '../../src/main.js';
 import { getTestRoot } from '../harness/test-root.js';
 import { ManualExecutor, tick } from '../harness/queue-kit.js';
@@ -44,12 +45,25 @@ function makeEnv(): ServerEnv {
   };
 }
 
+const GOOD_PROBE: { read(): Promise<ResourceReading> } = {
+  read: () =>
+    Promise.resolve({
+      memoryGiB: 8,
+      load: 0.1,
+      loadAvg1: 1.2,
+      cpuCount: 12,
+      diskFreeGb: 100,
+      failed: [],
+    }),
+};
+
 function boot(
   env: ServerEnv,
   clock: FakeClock,
   ids: SequentialIdGen,
   executors: ExecutorMap,
   procs = new FakeProcessTable(),
+  probe: { read(): Promise<ResourceReading> } = GOOD_PROBE,
 ) {
   return startServer({
     env,
@@ -61,6 +75,7 @@ function boot(
     watchdogMs: null,
     masterKey: Buffer.alloc(32, 9),
     executors,
+    resourceProbe: probe,
     processTable: procs,
     graceMs: 1000,
     sseTimers: undefined,
@@ -133,6 +148,101 @@ describe('큐·스케줄러 (서버 기동)', () => {
     ex.finish(job.id, { status: 'interrupted', reason: 'stop' });
     await tick();
     expect(getJob(repo, job.id)).toMatchObject({ state: 'waiting', waitReason: 'action' });
+    await s.stop();
+  });
+});
+
+describe('자원 일시정지·재개 (TS-RES, 서버 기동)', () => {
+  it('메모리 부족이 15초 지속되면 1개를 정지하고(waitingFor=resource, 시스템 코멘트), 회복되면 재시도 횟수 없이 재개한다', async () => {
+    const clock = new FakeClock();
+    const ids = new SequentialIdGen();
+    let mem = 8;
+    const probe = {
+      read: () =>
+        Promise.resolve({
+          memoryGiB: mem,
+          load: 0.1,
+          loadAvg1: 1.2,
+          cpuCount: 12,
+          diskFreeGb: 100,
+          failed: [],
+        }),
+    };
+    const ex = new ManualExecutor();
+    const executor = {
+      execute: (ctx: JobContext): Promise<JobResult> =>
+        new Promise((resolve) => {
+          ex.started.push(ctx);
+          ctx.signal.addEventListener('abort', () =>
+            resolve({
+              status: 'interrupted',
+              reason: ctx.abortKind() === 'resource' ? 'resource' : 'stop',
+            }),
+          );
+        }),
+    };
+    const s = await boot(
+      makeEnv(),
+      clock,
+      ids,
+      { analyze: executor },
+      new FakeProcessTable(),
+      probe,
+    );
+    const { repo, ticket, project } = seed(s, clock, ids);
+    const second = createTicket(repo, {
+      projectId: project.id,
+      type: 'issue',
+      title: '버그2',
+      origin: 'admin',
+    });
+    updateTicket(repo, second.id, { status: 'analyzing' });
+    const mk = (t: { id: string }) =>
+      enqueueJob(repo, {
+        projectId: project.id,
+        ticketId: t.id,
+        kind: 'analyze',
+        resource: 'ai',
+        persona: 'requirements_analyst',
+      });
+    const j1 = mk(ticket);
+    const j2 = mk(second);
+    const step = async (): Promise<void> => {
+      clock.advance(5_000);
+      for (let i = 0; i < 5; i++) await tick();
+    };
+    await step();
+    await step();
+    expect(getJob(repo, j1.id)?.state).toBe('running');
+    expect(getJob(repo, j2.id)?.state).toBe('running');
+
+    mem = 1.2;
+    await step();
+    await step();
+    await step();
+    const paused = [getJob(repo, j1.id)!, getJob(repo, j2.id)!].filter(
+      (j) => j.state === 'waiting',
+    );
+    expect(paused).toHaveLength(1);
+    const pj = paused[0]!;
+    expect(pj).toMatchObject({ waitReason: 'resource', pauseCause: 'memory', retryCount: 0 });
+    const pt = getTicket(repo, pj.ticketId)!;
+    expect(pt.waitingFor).toBe('resource');
+    expect(pt.status).toBe('analyzing');
+    expect(
+      listComments(repo, pt.id).some((c) =>
+        c.body.startsWith('자원 일시정지: 가용 메모리 1.2GiB(기준 1.5GiB)'),
+      ),
+    ).toBe(true);
+
+    mem = 8;
+    for (let i = 0; i < 40 && getTicket(repo, pt.id)?.waitingFor === 'resource'; i++) await step();
+    expect(getTicket(repo, pt.id)?.waitingFor).toBe('none');
+    expect(
+      listComments(repo, pt.id).some((c) => c.body.startsWith('자원 회복으로 재개합니다')),
+    ).toBe(true);
+    for (let i = 0; i < 4; i++) await step();
+    expect(getJob(repo, pj.id)).toMatchObject({ state: 'running', retryCount: 0 });
     await s.stop();
   });
 });

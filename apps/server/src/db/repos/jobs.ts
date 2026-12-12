@@ -608,3 +608,92 @@ export function clearAllPortSlots(deps: RepoDeps): number {
     .where(sql`${jobs.portSlot} IS NOT NULL`)
     .run().changes;
 }
+
+// ---- 자원 일시정지·재개(19 7·8절) ----
+
+export interface ResourcePauseInput {
+  cause: NonNullable<JobRow['pauseCause']>;
+  detail: { value: number; threshold: number };
+  stage: NonNullable<JobRow['pauseStage']>;
+}
+
+/**
+ * `running` → `waiting`(`resource`). `retry_count`·`interrupt_count`·`limit_wait_count`는 건드리지 않는다.
+ * `pause_count`는 1 늘리고, 처음 자원 때문에 대기한 시각을 남긴다(60분 알림 기준).
+ */
+export function markJobPausedForResource(
+  deps: RepoDeps,
+  id: string,
+  p: ResourcePauseInput,
+): boolean {
+  const now = deps.clock.now();
+  return (
+    deps.db
+      .update(jobs)
+      .set({
+        state: 'waiting',
+        waitReason: 'resource',
+        portSlot: null,
+        pauseCause: p.cause,
+        pauseDetailJson: JSON.stringify(p.detail),
+        pauseStage: p.stage,
+        pausedAt: now,
+        pauseCount: sql`${jobs.pauseCount} + 1`,
+        resourceWaitSinceAt: sql`COALESCE(${jobs.resourceWaitSinceAt}, ${now})`,
+      })
+      .where(and(eq(jobs.id, id), eq(jobs.state, 'running')))
+      .run().changes === 1
+  );
+}
+
+/** 자원 일시정지 때문에 `waiting`인 작업(재개 후보). */
+export function listResourcePausedJobs(deps: RepoDeps): JobRow[] {
+  return deps.db
+    .select()
+    .from(jobs)
+    .where(and(eq(jobs.state, 'waiting'), eq(jobs.waitReason, 'resource')))
+    .all();
+}
+
+/**
+ * `waiting`(`resource`) → `queued`. 재개 직후 보호 시간(`protectedUntilAt`)을 건다. `paused_at`·`pause_cause`는
+ * 남겨 두어(정렬 그룹 2) 배정 순서에서 앞서게 한다. 배정되면(`markJobRunning`) 대기 시작 시각이 지워진다.
+ */
+export function resumeResourcePausedJob(
+  deps: RepoDeps,
+  id: string,
+  protectedUntilAt: number,
+): boolean {
+  return (
+    deps.db
+      .update(jobs)
+      .set({ state: 'queued', waitReason: null, protectedUntilAt, queuedAt: deps.clock.now() })
+      .where(and(eq(jobs.id, id), eq(jobs.state, 'waiting'), eq(jobs.waitReason, 'resource')))
+      .run().changes === 1
+  );
+}
+
+/** 장기 대기 승격(19 8.2절). 이미 승격됐으면 false. */
+export function promoteJob(deps: RepoDeps, id: string): boolean {
+  return (
+    deps.db
+      .update(jobs)
+      .set({ promotedAt: deps.clock.now() })
+      .where(and(eq(jobs.id, id), isNull(jobs.promotedAt)))
+      .run().changes === 1
+  );
+}
+
+/** 재개된 작업이 다시 `running`이 된 직후 보호 시간을 건다(승격 작업은 15분, 19 8.2절). */
+export function setJobProtectedUntil(deps: RepoDeps, id: string, until: number | null): void {
+  deps.db.update(jobs).set({ protectedUntilAt: until }).where(eq(jobs.id, id)).run();
+}
+
+/** 자원 대기가 끝나(재개 배정) 일시정지 표시를 지운다. `pause_count`·`promoted_at`은 유지한다. */
+export function clearResourcePauseMark(deps: RepoDeps, id: string): void {
+  deps.db
+    .update(jobs)
+    .set({ pauseCause: null, pauseDetailJson: null, pauseStage: null, pausedAt: null })
+    .where(eq(jobs.id, id))
+    .run();
+}

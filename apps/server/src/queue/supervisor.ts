@@ -8,6 +8,14 @@ import type { EventBus } from '../events/bus.js';
 import type { ProcessSupervisor } from '../lifecycle.js';
 import type { ModuleLogger } from '../logging/index.js';
 import {
+  ResourceMonitor,
+  type MonitorHooks,
+  type ResourceStatusProvider,
+} from '../resources/monitor.js';
+import type { LinuxResourceProbe } from '../resources/probe-linux.js';
+import type { ResourceThresholds } from '../resources/thresholds.js';
+import { listQueuedJobs } from '../db/repos/index.js';
+import {
   BuildSlots,
   readConcurrencyLimits,
   readMaxLimitWaits,
@@ -28,6 +36,14 @@ export interface QueueSupervisorOptions {
   runnerHooks?: RunnerHooks;
   recoveryHooks?: RecoveryHooks;
   schedulerHooks?: SchedulerHooks;
+  /** 있으면 자원 감시(19 5~8절)를 켠다: 5초 표본·일시정지·재개와 스케줄러의 `resourcesAllow` */
+  resources?: {
+    probe: Pick<LinuxResourceProbe, 'read'>;
+    /** 디스크 `D`를 잴 경로(기본: 등록된 프로젝트 폴더 + 이 값) */
+    dataRoot: string;
+    hooks?: MonitorHooks;
+    thresholds?: () => ResourceThresholds;
+  };
   /** 종료 때 중단 기록 뒤에 부른다(스크립트 락 보조 프로세스 해제 등) */
   onShutdown?(): Promise<void>;
   /** 시험: 설정 대신 고정 한도 */
@@ -36,12 +52,29 @@ export interface QueueSupervisorOptions {
   intervalMs?: number;
 }
 
+/** 스케줄러의 내부 사유 → API `queue.blockedBy`(19 10절) */
+const BLOCKED_BY: Record<string, string> = {
+  resources: 'resource',
+  resource_paused: 'resource',
+  ai_slot: 'slot',
+  ai_rate: 'slot',
+  slot: 'slot',
+  family_running: 'parent_busy',
+  subtask_start: 'parent_busy',
+  external_script: 'script_lock',
+  merge_running: 'merge_queue',
+};
+
+export type { MonitorHooks };
+
 export class QueueSupervisor implements ProcessSupervisor {
   readonly runner: JobRunner;
   readonly scheduler: Scheduler;
   readonly buildSlots: BuildSlots;
   /** 사용량 한도 사건·해제 타이머(08 8.3절). 실행기가 `limit_reached`로 판정하면 `handle()`을 부른다 */
   readonly limitCoordinator: LimitCoordinator;
+  /** 자원 감시(`resources` 옵션이 있을 때만) */
+  readonly resourceMonitor: ResourceMonitor | null = null;
   lastRecovery: RecoveryReport | null = null;
   private unsubscribe: (() => void) | null = null;
 
@@ -65,6 +98,37 @@ export class QueueSupervisor implements ProcessSupervisor {
       acquireBuildSlot: (owner) => this.buildSlots.acquire(owner),
       graceMs: o.graceMs,
     });
+    const base = o.schedulerHooks ?? {};
+    let hooks = base;
+    if (o.resources) {
+      const res = o.resources;
+      const monitor = new ResourceMonitor({
+        repo: o.repo,
+        clock: o.clock,
+        log: o.log,
+        probe: res.probe,
+        executor: this.runner,
+        bus: o.bus,
+        diskPaths: () => ResourceMonitor.pathsFrom(o.repo, res.dataRoot),
+        hooks: res.hooks,
+        thresholds: res.thresholds,
+        limits,
+        wake: () => this.scheduler.trigger(),
+      });
+      this.resourceMonitor = monitor;
+      hooks = {
+        ...base,
+        resourcesAllow: (job) => monitor.allowsAssignment(job),
+        onStarted: (job) => {
+          monitor.noteStarted(job);
+          base.onStarted?.(job);
+        },
+        onFinished: (job) => {
+          monitor.noteFinished(job);
+          base.onFinished?.(job);
+        },
+      };
+    }
     this.scheduler = new Scheduler({
       repo: o.repo,
       clock: o.clock,
@@ -72,7 +136,7 @@ export class QueueSupervisor implements ProcessSupervisor {
       runner: this.runner,
       buildSlots: this.buildSlots,
       limits,
-      hooks: o.schedulerHooks,
+      hooks,
       intervalMs: o.intervalMs,
     });
     this.limitCoordinator = new LimitCoordinator({
@@ -98,6 +162,12 @@ export class QueueSupervisor implements ProcessSupervisor {
     });
     // 복구가 닫지 않은(아직 해제 시각 전인) 한도 사건은 타이머를 다시 건다.
     this.limitCoordinator.arm();
+    // 첫 배정 전에 자원 표본을 한 번 읽어 둔다(표본이 없으면 배정하지 않는다, 19 5절).
+    try {
+      await this.resourceMonitor?.tick();
+    } catch (err) {
+      this.o.log.warn('resources.first_sample_failed', '첫 자원 표본을 읽지 못했습니다.', { err });
+    }
   }
 
   startAssigning(): void {
@@ -112,9 +182,30 @@ export class QueueSupervisor implements ProcessSupervisor {
         })
       : null;
     this.scheduler.start();
+    this.resourceMonitor?.start();
+  }
+
+  /** 12 11.4절 `GET /system/resources`의 데이터 원본. 자원 감시가 꺼져 있으면 null */
+  get resourceProvider(): ResourceStatusProvider | null {
+    const m = this.resourceMonitor;
+    if (!m) return null;
+    return { status: () => m.status(), queuedByReason: () => this.queuedByReason() };
+  }
+
+  /** 대기 중 작업의 `queue.blockedBy`(19 10절) 집계 */
+  queuedByReason(): Record<string, number> {
+    const out: Record<string, number> = {};
+    for (const job of listQueuedJobs(this.o.repo)) {
+      const reason = this.scheduler.explain(job.id);
+      if (!reason) continue;
+      const key = BLOCKED_BY[reason] ?? reason;
+      out[key] = (out[key] ?? 0) + 1;
+    }
+    return out;
   }
 
   stopAssigning(): void {
+    this.resourceMonitor?.stop();
     this.limitCoordinator.stop();
     this.scheduler.stop();
   }
