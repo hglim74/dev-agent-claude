@@ -255,3 +255,173 @@ export type PlanItemState = (typeof PLAN_ITEM_STATES)[number];
 
 export const DOC_ACTIONS = ['create', 'modify', 'delete'] as const;
 export type DocAction = (typeof DOC_ACTIONS)[number];
+
+// ---- 07 3.5~3.11절 (Step 7): 코멘트·작업·Git·알림·정리·장애 ----
+
+export const COMMENT_AUTHORS = ['admin', 'ai', 'system'] as const;
+export const COMMENT_SOURCES = ['web', 'server'] as const;
+
+export const DECISION_MODES = ['ask', 'pause'] as const;
+export const DECISION_STATES = ['open', 'answered', 'expired'] as const;
+
+export const APPROVAL_KINDS = ['spec', 'release', 'apply'] as const;
+export const APPROVAL_STATES = ['pending', 'approved', 'rejected', 'expired'] as const;
+export const APPROVAL_RETURN_STATUSES = ['implementing', 'documenting'] as const;
+export const RELEASE_TRACKS = ['internal', 'alpha', 'beta', 'production'] as const;
+
+export const JOB_KINDS = [
+  'claude_init',
+  'import_claude_md',
+  'analyze',
+  'spec_plan',
+  'spec_doc',
+  'spec_cross_check',
+  'spec_optimize',
+  'impl_plan',
+  'implement',
+  'guide',
+  'version',
+  'build',
+  'test',
+  'merge_sub',
+  'merge',
+  'deploy',
+  'failure_analysis',
+] as const;
+export const JOB_RESOURCES = ['ai', 'build', 'other'] as const;
+export const JOB_STATES = [
+  'queued',
+  'running',
+  'waiting',
+  'succeeded',
+  'failed',
+  'canceled',
+] as const;
+export const JOB_WAIT_REASONS = ['answer', 'approval', 'action', 'limit', 'resource'] as const;
+export const PAUSE_CAUSES = ['memory', 'memory_emergency', 'load', 'disk'] as const;
+export const PAUSE_STAGES = ['claude', 'verify', 'command'] as const;
+
+export const RUN_STATUSES = [
+  'running',
+  'succeeded',
+  'failed',
+  'interrupted',
+  'limit_reached',
+  'needs_decision',
+] as const;
+export const INTERRUPT_REASONS = ['stop', 'cancel', 'server', 'environment', 'resource'] as const;
+export const COMMAND_KINDS = [
+  'setup',
+  'verify',
+  'test',
+  'build',
+  'deploy_build',
+  'git',
+  'deploy',
+] as const;
+export const COMMAND_STATUSES = [
+  'running',
+  'succeeded',
+  'failed',
+  'interrupted',
+  'timed_out',
+] as const;
+
+export const BRANCH_STATES = ['active', 'merged', 'preserved', 'deleted'] as const;
+export const COMMIT_LINK_SOURCES = ['server', 'trailer', 'head_range', 'manual'] as const;
+export const COMMIT_ORIGINS = ['server', 'ai', 'external'] as const;
+export const SPEC_CATEGORIES = ['spec', 'index', 'guide', 'decisions', 'asset'] as const;
+export const SPEC_APPROVAL_STATUSES = ['draft', 'in_review', 'approved', 'deprecated'] as const;
+export const SPEC_REVISION_ACTIONS = [
+  'write',
+  'cross-check',
+  'optimize',
+  'implement',
+  'edit',
+  'restore',
+  'external',
+] as const;
+export const SPEC_REVISION_AUTHORS = ['ai', 'admin', 'external'] as const;
+export const SPEC_APPROVAL_BASES = ['ticket', 'inherited', 'auto_merged', 'manual'] as const;
+
+export const DEPLOY_TARGETS = ['none', 'google_play'] as const;
+export const DEPLOY_STATES = [
+  'not_started',
+  'uploading',
+  'uploaded',
+  'verified',
+  'skipped',
+  'unknown',
+] as const;
+
+export const NOTIFICATION_EVENTS = [
+  'question',
+  'approval_request',
+  'action_required',
+  'ticket_done',
+  'stage_progress',
+  'limit_started',
+  'limit_resumed',
+  'reminder',
+  'external_change',
+  'resource_paused',
+  'resource_resumed',
+  'cleanup_done',
+  'incident',
+  'apply_result',
+] as const;
+export const DELIVERY_CHANNELS = ['web_push', 'slack'] as const;
+export const DELIVERY_STATES = ['pending', 'sent', 'failed'] as const;
+export const AUDIT_ACTOR_TYPES = ['admin', 'system', 'anonymous'] as const;
+export const AUDIT_RESULTS = ['success', 'failure', 'denied'] as const;
+
+export const CLEANUP_TRIGGERS = ['auto', 'manual'] as const;
+export const CLEANUP_RESULTS = [
+  'target_reached',
+  'below_target',
+  'below_start',
+  'blocked',
+  'interrupted',
+] as const;
+export const CLEANUP_RULES = [
+  'A1',
+  'A2',
+  'A3',
+  'A4',
+  'A5',
+  'A6',
+  'A7',
+  'A8',
+  'downloads',
+  'large_file',
+  'unregistered_build',
+  'local_repo',
+  'android_avd',
+  'docker_image',
+  'docker_volume',
+  'snap_revision',
+  'unremovable',
+] as const;
+export const CLEANUP_ITEM_STATES = [
+  'deleting',
+  'deleted',
+  'skipped',
+  'failed',
+  'candidate',
+] as const;
+
+export const INCIDENT_DETECTORS = ['DET-1', 'DET-2', 'DET-3', 'DET-4', 'DET-5', 'DET-6'] as const;
+export const INCIDENT_DISPOSITIONS = ['created', 'merged', 'suppressed', 'recorded'] as const;
+export const SELF_UPDATE_MODES = ['auto', 'approved'] as const;
+export const SELF_UPDATE_RESULTS = ['applied', 'failed', 'rolled_back', 'returned'] as const;
+
+/** 07 6절 보관 기간(밀리초). */
+export const RETENTION_MS = {
+  notifications: 90 * 86_400_000,
+  events: 24 * 3_600_000,
+  incidents: 90 * 86_400_000,
+  cleanupRuns: 365 * 86_400_000,
+  idempotencyKeys: 24 * 3_600_000,
+  authSessions: 7 * 86_400_000,
+  attachments: 30 * 86_400_000,
+} as const;

@@ -95,7 +95,7 @@ function mkProject(deps: RepoDeps, over: Partial<Parameters<typeof createProject
 describe('마이그레이션', () => {
   it('적용 후 다시 적용해도 멱등이고 모든 테이블이 STRICT다', async () => {
     const h = openDb({ file: ':memory:' });
-    expect((await runMigrations(h)).applied).toEqual(['0000_part1_core']);
+    expect((await runMigrations(h)).applied).toEqual(['0000_part1_core', '0001_part2_activity']);
     expect((await runMigrations(h)).applied).toEqual([]);
     const tables = h.sqlite
       .prepare("SELECT name, strict FROM pragma_table_list WHERE schema='main' AND type='table'")
@@ -105,8 +105,37 @@ describe('마이그레이션', () => {
     );
     expect(own.map((t) => t.name).sort()).toEqual(
       [
+        'ai_sessions',
+        'approval_documents',
+        'approvals',
+        'attachments',
+        'audit_logs',
         'auth_sessions',
+        'cleanup_items',
+        'cleanup_locks',
+        'cleanup_runs',
+        'command_runs',
+        'comment_anchors',
+        'comment_revisions',
+        'comments',
+        'decision_requests',
+        'events',
+        'git_commits',
         'idempotency_keys',
+        'incidents',
+        'jobs',
+        'limit_events',
+        'notification_deliveries',
+        'notifications',
+        'push_subscriptions',
+        'release_manual_steps',
+        'releases',
+        'runs',
+        'self_updates',
+        'spec_approvals',
+        'spec_documents',
+        'spec_revisions',
+        'ticket_branches',
         'plan_items',
         'plans',
         'projects',
@@ -178,7 +207,7 @@ describe('마이그레이션', () => {
         },
       }),
     ).rejects.toThrow('백업 실패');
-    expect(seen).toEqual([['0000_part1_core']]);
+    expect(seen).toEqual([['0000_part1_core', '0001_part2_activity']]);
     expect(
       h.sqlite.prepare("SELECT 1 FROM sqlite_master WHERE name='users'").get(),
     ).toBeUndefined();

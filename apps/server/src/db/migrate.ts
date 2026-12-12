@@ -60,6 +60,19 @@ export async function runMigrations(
   const pending = journal.filter((e) => !done.has(e.when)).map((e) => e.tag);
   if (pending.length === 0) return { applied: [] };
   if (opts.beforeApply) await opts.beforeApply({ pending });
-  migrate(handle.db, { migrationsFolder: dir });
+  // 테이블 재작성(07 5절 4번)은 foreign_keys=OFF에서 해야 한다. PRAGMA는 트랜잭션 안에서 효과가 없으므로
+  // drizzle의 트랜잭션 밖에서 끄고, 적용 뒤 foreign_key_check가 0행이어야 한다(아니면 기동 중단).
+  handle.sqlite.pragma('foreign_keys = OFF');
+  try {
+    migrate(handle.db, { migrationsFolder: dir });
+    const violations = handle.sqlite.pragma('foreign_key_check') as unknown[];
+    if (violations.length > 0) {
+      throw new Error(
+        `마이그레이션 후 외래키 검사에 실패했습니다(${violations.length}건). 백업을 복원하세요.`,
+      );
+    }
+  } finally {
+    handle.sqlite.pragma('foreign_keys = ON');
+  }
   return { applied: pending };
 }

@@ -29,6 +29,7 @@ import {
 } from '@devserver/shared';
 import { users } from './identity.js';
 import { projects } from './projects.js';
+import { runs } from './activity.js';
 
 // 07 3.3절·3.4절. SQL(migrations/)이 단일 출처.
 
@@ -119,7 +120,7 @@ export const ticketEvents = sqliteTable('ticket_events', {
   fromValue: text('from_value'),
   toValue: text('to_value'),
   userId: text('user_id').references(() => users.id, { onDelete: 'set null' }),
-  runId: text('run_id'),
+  runId: text('run_id').references((): AnySQLiteColumn => runs.id, { onDelete: 'set null' }),
   createdAt: integer('created_at').notNull(),
 });
 
@@ -130,7 +131,9 @@ export const plans = sqliteTable('plans', {
     .references(() => tickets.id, { onDelete: 'cascade' }),
   kind: text('kind', { enum: PLAN_KINDS }).notNull(),
   revision: integer('revision').notNull(),
-  sourceRunId: text('source_run_id'),
+  sourceRunId: text('source_run_id').references((): AnySQLiteColumn => runs.id, {
+    onDelete: 'set null',
+  }),
   resultHash: text('result_hash').notNull(),
   supersededAt: integer('superseded_at'),
   createdAt: integer('created_at').notNull(),
