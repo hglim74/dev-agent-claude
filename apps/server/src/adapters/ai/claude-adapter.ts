@@ -95,7 +95,13 @@ export interface ClaudeAdapterOptions {
    * 샌드박스 래퍼(SEC-17). `bwrap` 인자 조립은 보안 단계에서 만들어 주입한다.
    * 없으면 `claude`를 그대로 실행한다(시험용).
    */
-  wrapCommand?(cmd: { command: string; args: string[]; cwd: string }): {
+  wrapCommand?(cmd: {
+    command: string;
+    args: string[];
+    cwd: string;
+    /** 서버가 허용 목록으로 만든 환경(샌드박스 `--setenv`용) */
+    env: Record<string, string>;
+  }): {
     command: string;
     args: string[];
   };
@@ -217,18 +223,19 @@ export class ClaudeCliAdapter implements AiAdapter {
       if (req.signal?.aborted) {
         return this.result('aborted', null, null, emptySummary(), '', null, startedAt, built);
       }
+      const env = buildClaudeEnv({
+        base: this.opts.baseEnv ?? process.env,
+        claudeEnv: req.claudeEnv,
+        portSlot: req.portSlot,
+      });
       const wrapped = this.opts.wrapCommand
-        ? this.opts.wrapCommand({ command: this.command, args: built.args, cwd: req.cwd })
+        ? this.opts.wrapCommand({ command: this.command, args: built.args, cwd: req.cwd, env })
         : { command: this.command, args: built.args };
       proc = await this.opts.spawner.spawn({
         command: wrapped.command,
         args: wrapped.args,
         cwd: req.cwd,
-        env: buildClaudeEnv({
-          base: this.opts.baseEnv ?? process.env,
-          claudeEnv: req.claudeEnv,
-          portSlot: req.portSlot,
-        }),
+        env,
         stdin: req.prompt,
         onStdout: (chunk) => {
           armNoOutput();

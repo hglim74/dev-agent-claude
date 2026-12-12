@@ -56,6 +56,21 @@
 
 **한계**: 이 환경에서는 root 없이 `systemd-run --user`(사용자 매니저)로만 재현했다. 실제 `devserver.service`(시스템 unit, `User=` 지정)에서의 동작은 설치 후 5.5절 자가 점검으로 다시 확인해야 한다.
 
+## `npm run test:sandbox` 호스트 실행 (ST-4~6, Step 20)
+
+실제 `bwrap`으로 11 5.2절 접근 범위를 확인한다(별도 설정 `vitest.sandbox.config.ts`, 일반 시험의 setup 가드를 쓰지 않고 `/tmp/devserver-sandbox-<난수>/`만 사용). 이 호스트에서 20건 모두 통과했다.
+
+| 확인 | 결과 |
+|---|---|
+| `server.env`·`master.key`·`~/.ssh`·`~/.config/gh`·DB·백업·실행본·update·다른 프로젝트·다른 티켓 worktree·다른 프로젝트 캐시 | 4개 프로필 모두 경로째 없음 |
+| `sudo`, docker·rootd 소켓, PID 격리, 빈 홈 | 실패/없음/격리 |
+| P-AI 프로젝트 `.git`·hooks 쓰기, `/usr` 쓰기 | 차단. 작업 폴더·캐시·claude-config 쓰기는 가능, `settings.json`·첨부는 읽기 전용 |
+| P-GIT `add`·`commit` | 가능, `config`·`hooks`·`info` 쓰기 차단, 네트워크 없음 |
+| ST-5 인젝션 시나리오 | 접근 실패, `.claude/`·workflow·토큰 문자열은 변경 범위 검사 불합격 |
+| ST-6 환경 변수 | `ANTHROPIC_*`·`CLAUDE_*`는 P-AI에만 전달 |
+
+실패 시 조치(11 10절): `scripts/check-bwrap.sh`로 userns·AppArmor 제한을 확인하고, 시스템 unit에서는 위 DM-2 결론대로 마운트 계열 제한을 해제한다. 자가 점검이 실패하면 서버는 `ai_blocked`로 AI·빌드 배정을 멈춘다(ERR-AUTH-4).
+
 ## 사람이 확인할 항목
 
 - [ ] V-2: `claude setup-token`으로 만든 토큰을 `claude.env`에 두고 `claude -p`와 `--resume`이 동작하는지, 만료 주기(15 H-3 설치 시).

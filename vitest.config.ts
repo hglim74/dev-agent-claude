@@ -18,7 +18,13 @@ export default defineConfig({
           name: 'unit',
           setupFiles: ['./apps/server/test/harness/setup.ts'],
           include: ['{apps,packages}/**/*.test.ts'],
-          exclude: ['**/node_modules/**', '**/dist/**', '**/*.int.test.ts', '**/test/contract/**'],
+          exclude: [
+            '**/node_modules/**',
+            '**/dist/**',
+            '**/*.int.test.ts',
+            '**/test/contract/**',
+            '**/test/sandbox/**',
+          ],
         },
       },
       {
@@ -27,7 +33,12 @@ export default defineConfig({
           name: 'int',
           setupFiles: ['./apps/server/test/harness/setup.ts'],
           include: ['{apps,packages}/**/*.int.test.ts'],
-          exclude: ['**/node_modules/**', '**/dist/**', '**/test/contract/**'],
+          exclude: [
+            '**/node_modules/**',
+            '**/dist/**',
+            '**/test/contract/**',
+            '**/test/sandbox/**',
+          ],
         },
       },
     ],
