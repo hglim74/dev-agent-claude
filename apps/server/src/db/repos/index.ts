@@ -12,3 +12,4 @@ export * from './notifications.js';
 export * from './housekeeping.js';
 export * from './retention.js';
 export * from './idempotency.js';
+export * from './auth.js';

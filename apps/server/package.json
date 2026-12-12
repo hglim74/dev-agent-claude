@@ -6,6 +6,7 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "dependencies": {
+    "@node-rs/argon2": "^2.2.2",
     "better-sqlite3": "^13.2.0",
     "drizzle-orm": "^0.45.4",
     "fastify": "^5.12.9",
@@ -15,5 +16,8 @@
   "devDependencies": {
     "@types/better-sqlite3": "^9.6.0",
     "drizzle-kit": "^0.31.11"
+  },
+  "bin": {
+    "devserver": "dist/cli/index.js"
   }
 }

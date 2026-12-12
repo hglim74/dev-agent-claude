@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { serverState } from '../schema/index.js';
 import type { RepoDeps } from './deps.js';
 
@@ -27,4 +27,29 @@ export function setServerState(deps: RepoDeps, key: string, value: unknown): num
 
 export function deleteServerState(deps: RepoDeps, key: string): void {
   deps.db.delete(serverState).where(eq(serverState.key, key)).run();
+}
+
+/** 키가 `prefix`로 시작하는 행(접두어의 `%`·`_` 문자를 와일드카드로 해석하지 않는다). */
+export function listServerStateByPrefix<T = unknown>(
+  deps: RepoDeps,
+  prefix: string,
+): { key: string; value: T; updatedAt: number }[] {
+  return deps.db
+    .select()
+    .from(serverState)
+    .where(sql`substr(${serverState.key}, 1, ${prefix.length}) = ${prefix}`)
+    .all()
+    .map((r) => ({ key: r.key, value: JSON.parse(r.valueJson) as T, updatedAt: r.updatedAt }));
+}
+
+export function deleteServerStateByPrefix(
+  deps: RepoDeps,
+  prefix: string,
+  olderThan?: number,
+): number {
+  const cond =
+    olderThan === undefined
+      ? sql`substr(${serverState.key}, 1, ${prefix.length}) = ${prefix}`
+      : sql`substr(${serverState.key}, 1, ${prefix.length}) = ${prefix} AND ${serverState.updatedAt} < ${olderThan}`;
+  return deps.db.delete(serverState).where(cond).run().changes;
 }

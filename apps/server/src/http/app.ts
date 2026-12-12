@@ -6,6 +6,8 @@ import type { EventBus } from '../events/bus.js';
 import { runWithLogContext, type AccessLogger, type ModuleLogger } from '../logging/index.js';
 import { ApiError, notFound, sendApiError, toApiError } from './errors.js';
 import type { HealthCheck } from './health.js';
+import { registerAuth } from './auth/plugin.js';
+import { AuthService, type AuthOptions } from './auth/service.js';
 import { registerIdempotency } from './idempotency.js';
 import { applySecurityHeaders } from './security/headers.js';
 import {
@@ -35,6 +37,8 @@ export interface AppDeps {
   /** 추가 허용 `Host` 이름(개발 모드 `localhost` 등) */
   extraHosts?: string[];
   extraOrigins?: string[];
+  /** 있으면 `/api/v1`에 인증·CSRF·요청 제한과 `/auth/*`를 건다(11 3절). 없으면 인증 없는 골격 시험용 */
+  auth?: AuthOptions;
 }
 
 export type RouteRegistrar = (api: FastifyInstance, deps: AppDeps) => void | Promise<void>;
@@ -62,6 +66,8 @@ export function buildApp(deps: AppDeps, routes?: RouteRegistrar): FastifyInstanc
     trustProxy: false,
   });
 
+  const authService = deps.auth ? new AuthService(deps.repo, deps.clock, deps.auth) : null;
+
   app.decorateRequest('startedAtMs', 0);
   registerIdempotency(app, deps.repo);
 
@@ -76,7 +82,19 @@ export function buildApp(deps: AppDeps, routes?: RouteRegistrar): FastifyInstanc
   app.addHook('onRequest', async (request) => {
     const path = request.url.split('?')[0] ?? '/';
     assertHostAllowed(policy, request, path);
-    assertOriginAllowed(policy, request);
+    try {
+      assertOriginAllowed(policy, request);
+    } catch (e) {
+      // SEC-36: 출처가 다른 요청의 거부를 감사 로그에 남긴다.
+      if (authService && path.startsWith(`${API_PREFIX}/`)) {
+        authService.audit('request.csrf_denied', 'denied', {
+          ip: clientIp(request, deps.clientIpHeader),
+          targetType: 'request',
+          targetId: `${request.method} ${path}`,
+        });
+      }
+      throw e;
+    }
   });
 
   app.addHook('onResponse', async (request, reply) => {
@@ -114,10 +132,11 @@ export function buildApp(deps: AppDeps, routes?: RouteRegistrar): FastifyInstanc
     return 'unavailable';
   });
 
-  if (routes) {
+  if (routes || authService) {
     void app.register(
       async (api) => {
-        await routes(api, deps);
+        if (authService) registerAuth(api, authService, { clientIpHeader: deps.clientIpHeader });
+        if (routes) await routes(api, deps);
         // `/api/v1` 아래 미등록 경로도 같은 오류 형식(404)이다.
       },
       { prefix: API_PREFIX },

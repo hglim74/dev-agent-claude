@@ -10,10 +10,17 @@ import {
   watchdogIntervalMs,
   type SdNotifier,
 } from './adapters/host/sd-notify.js';
-import { Masker, collectServerEnvSecrets, loadServerEnv, type ServerEnv } from './config/index.js';
+import {
+  Masker,
+  collectServerEnvSecrets,
+  loadMasterKey,
+  loadServerEnv,
+  type ServerEnv,
+} from './config/index.js';
 import { openDb, type DbHandle } from './db/client.js';
 import { runMigrations } from './db/migrate.js';
 import { EventBus } from './events/bus.js';
+import type { SecurityEvent } from './http/auth/service.js';
 import { buildApp, type RouteRegistrar } from './http/app.js';
 import { createEventLoopLagProbe, createHealthCheck, type LagProbe } from './http/health.js';
 import { NoopSupervisor, createShutdown, type ProcessSupervisor } from './lifecycle.js';
@@ -34,6 +41,9 @@ export interface StartOptions {
   notifier?: SdNotifier;
   supervisor?: ProcessSupervisor;
   routes?: RouteRegistrar;
+  /** 있으면 인증 계층을 켠다(운영은 `master.key`를 읽어 항상 넘긴다) */
+  masterKey?: Buffer;
+  onSecurityEvent?: (e: SecurityEvent) => void;
   lag?: LagProbe;
   /** 시험용: 파일 대신 메모리 DB */
   dbFile?: string;
@@ -109,6 +119,13 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
       health,
       publicOrigin: env.PUBLIC_ORIGIN,
       clientIpHeader: env.CLIENT_IP_HEADER,
+      auth: o.masterKey
+        ? {
+            masterKey: o.masterKey,
+            sessionSecret: Buffer.from(env.SESSION_SECRET, 'base64'),
+            notify: o.onSecurityEvent,
+          }
+        : undefined,
     },
     o.routes,
   );
@@ -194,7 +211,7 @@ export async function main(): Promise<void> {
     process.exit(1);
   }
   try {
-    wireSignals(await startServer({ env }));
+    wireSignals(await startServer({ env, masterKey: loadMasterKey() }));
   } catch (e) {
     process.stderr.write(`기동 실패: ${(e as Error).message}\n`);
     process.exit(1);
