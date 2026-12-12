@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNull, lte, or } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, lte, or, sql } from 'drizzle-orm';
 import { aiSessions, commandRuns, jobs, limitEvents, runs } from '../schema/index.js';
 import type { RepoDeps } from './deps.js';
 
@@ -473,4 +473,102 @@ export function setJobWaitReason(
       .where(and(eq(jobs.id, id), eq(jobs.state, 'waiting')))
       .run().changes === 1
   );
+}
+
+// ---- 스케줄러·복구 보조(08 3.3·3.4절) ----
+
+/** 배정 후보: `queued`이고 `not_before_at`이 지난 작업(정렬은 queue 계층이 한다). */
+export function listQueuedJobs(deps: RepoDeps): JobRow[] {
+  const now = deps.clock.now();
+  return deps.db
+    .select()
+    .from(jobs)
+    .where(and(eq(jobs.state, 'queued'), or(isNull(jobs.notBeforeAt), lte(jobs.notBeforeAt, now))))
+    .all();
+}
+
+export function listJobsByState(deps: RepoDeps, state: JobRow['state']): JobRow[] {
+  return deps.db.select().from(jobs).where(eq(jobs.state, state)).all();
+}
+
+export function listRunningJobs(deps: RepoDeps): JobRow[] {
+  return listJobsByState(deps, 'running');
+}
+
+/** 해당 작업이 `running`인 run(보통 0~1개). */
+export function listRunningRunsOfJob(deps: RepoDeps, jobId: string): RunRow[] {
+  return deps.db
+    .select()
+    .from(runs)
+    .where(and(eq(runs.jobId, jobId), eq(runs.status, 'running')))
+    .all();
+}
+
+export function listRunningCommandRuns(deps: RepoDeps): CommandRunRow[] {
+  return deps.db.select().from(commandRuns).where(eq(commandRuns.status, 'running')).all();
+}
+
+/**
+ * 서버 중단 복구: `running` → `queued`(`queue_rank=0`), `interrupt_count+1`. 3 이상이면 `waiting`(`action`)으로
+ * 자동 재개를 멈춘다. 재시도 횟수는 쓰지 않는다. 이미 `running`이 아니면 `undefined`.
+ */
+export function interruptJobForServer(
+  deps: RepoDeps,
+  id: string,
+  maxConsecutive = 3,
+): { job: JobRow; consecutive: number; stopped: boolean } | undefined {
+  return deps.db.transaction((tx) => {
+    const cur = tx.select().from(jobs).where(eq(jobs.id, id)).get();
+    if (cur?.state !== 'running') return undefined;
+    const consecutive = cur.interruptCount + 1;
+    const stopped = consecutive >= maxConsecutive;
+    const job = tx
+      .update(jobs)
+      .set(
+        stopped
+          ? { state: 'waiting', waitReason: 'action', interruptCount: consecutive, portSlot: null }
+          : {
+              state: 'queued',
+              waitReason: null,
+              queueRank: 0,
+              interruptCount: consecutive,
+              portSlot: null,
+            },
+      )
+      .where(eq(jobs.id, id))
+      .returning()
+      .get();
+    return { job, consecutive, stopped };
+  });
+}
+
+/** 같은 작업을 다시 `queued`로(자동 재시도). `queued_at`은 바꾸지 않아 원래 순서를 지킨다(INH-30). */
+export function requeueJobForRetry(deps: RepoDeps, id: string): boolean {
+  return (
+    deps.db
+      .update(jobs)
+      .set({
+        state: 'queued',
+        waitReason: null,
+        portSlot: null,
+        retryCount: sql`${jobs.retryCount} + 1`,
+        interruptCount: 0,
+      })
+      .where(and(eq(jobs.id, id), eq(jobs.state, 'running')))
+      .run().changes === 1
+  );
+}
+
+/** run이 `interrupted` 외의 결과로 끝나면 연속 중단 횟수를 0으로 돌린다(08 3.4절). */
+export function resetInterruptCount(deps: RepoDeps, id: string): void {
+  deps.db.update(jobs).set({ interruptCount: 0 }).where(eq(jobs.id, id)).run();
+}
+
+/** `running`의 포트 번호를 비운다. */
+export function clearAllPortSlots(deps: RepoDeps): number {
+  return deps.db
+    .update(jobs)
+    .set({ portSlot: null })
+    .where(sql`${jobs.portSlot} IS NOT NULL`)
+    .run().changes;
 }

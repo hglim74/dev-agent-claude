@@ -11,6 +11,7 @@ import { purgeExpired } from '../../src/db/repos/retention.js';
 import { createAdminAccount } from '../../src/http/auth/account.js';
 import { totpCode } from '../../src/http/auth/totp.js';
 import type { SseTimers } from '../../src/http/sse/channel.js';
+import { NoopSupervisor } from '../../src/lifecycle.js';
 import { startServer, type RunningServer } from '../../src/main.js';
 import { getTestRoot } from '../harness/test-root.js';
 
@@ -176,6 +177,8 @@ async function withEnv(fn: (e: Env) => Promise<void>): Promise<void> {
     notifier: new FakeNotifier(),
     dbFile: ':memory:',
     watchdogMs: null,
+    // 큐는 이 시험의 관심사가 아니고, 며칠씩 시계를 돌리면 5초 배정 타이머가 수십만 번 돈다
+    supervisor: new NoopSupervisor(),
     masterKey: Buffer.alloc(32, 9),
     milestone: 'M4',
     sseTimers: timers,

@@ -26,7 +26,12 @@ import { DbEventStore } from './events/store.js';
 import type { SecurityEvent } from './http/auth/service.js';
 import { buildApp, type RouteRegistrar } from './http/app.js';
 import { createEventLoopLagProbe, createHealthCheck, type LagProbe } from './http/health.js';
-import { NoopSupervisor, createShutdown, type ProcessSupervisor } from './lifecycle.js';
+import { SystemProcessTable, type ProcessTable } from './adapters/host/process-table.js';
+import { createShutdown, type ProcessSupervisor } from './lifecycle.js';
+import { QueueSupervisor } from './queue/supervisor.js';
+import type { ExecutorMap } from './engine/job-runner.js';
+import { TicketCore } from './workflows/ticket-core.js';
+import { createQueueBridge } from './workflows/queue-bridge.js';
 import { createAccessLogger, createServerLogger, ensurePrivateDir } from './logging/index.js';
 
 // 02 8.3절 기동 순서: 설정 → DB 마이그레이션 → 복구 → 서버 listen(127.0.0.1) → READY=1 → 배정 시작.
@@ -42,7 +47,11 @@ export interface StartOptions {
   clock?: Clock;
   ids?: IdGen;
   notifier?: SdNotifier;
+  /** 지정하지 않으면 `QueueSupervisor`(큐·스케줄러·기동 복구)를 쓴다. */
   supervisor?: ProcessSupervisor;
+  /** 작업 종류별 실행기(Step 16~). 없는 종류는 배정하지 않는다. */
+  executors?: ExecutorMap;
+  processTable?: ProcessTable;
   routes?: RouteRegistrar;
   /** 있으면 인증 계층을 켠다(운영은 `master.key`를 읽어 항상 넘긴다) */
   masterKey?: Buffer;
@@ -73,7 +82,6 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
   const clock = o.clock ?? new SystemClock();
   const ids = o.ids ?? new UlidGen(clock);
   const notifier = o.notifier ?? createNotifier();
-  const supervisor = o.supervisor ?? new NoopSupervisor();
   const lag = o.lag ?? createEventLoopLagProbe();
   const { env } = o;
 
@@ -96,10 +104,43 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
 
   const dbFile = o.dbFile ?? path.join(env.DATA_ROOT, 'db', 'devserver.sqlite');
   const db = openDb({ file: dbFile });
+  let bus: EventBus;
+  let supervisor: ProcessSupervisor;
   try {
     await runMigrations(db, {
       beforeApply: ({ pending }) => backupBeforeMigrate(db, env.DATA_ROOT, clock, pending),
     });
+    // 이벤트 저장소는 마이그레이션이 만든 `events` 테이블을 읽으므로 그 뒤에 만든다.
+    bus = new EventBus({
+      now: () => clock.now(),
+      store: new DbEventStore({ db: db.db }),
+      onListenerError: (err, event) =>
+        log.error('events.listener_failed', '이벤트 리스너 오류', { err, type: event.type }),
+    });
+    const repo = { db: db.db, clock, ids };
+    if (o.supervisor) {
+      supervisor = o.supervisor;
+    } else {
+      const queueLog = serverLog.module('queue');
+      const core = new TicketCore({
+        repo,
+        bus,
+        dataRoot: env.DATA_ROOT,
+        ...(o.milestone ? { milestone: o.milestone } : {}),
+      });
+      const bridge = createQueueBridge(core, queueLog);
+      supervisor = new QueueSupervisor({
+        repo,
+        clock,
+        log: queueLog,
+        procs: o.processTable ?? new SystemProcessTable(),
+        bus,
+        executors: o.executors,
+        runnerHooks: bridge.runnerHooks,
+        recoveryHooks: bridge.recoveryHooks,
+        graceMs: o.graceMs,
+      });
+    }
     await supervisor.recover();
   } catch (err) {
     log.fatal('server.start_failed', '기동 중 오류로 중단합니다.', { err });
@@ -110,12 +151,6 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
     throw err;
   }
 
-  const bus = new EventBus({
-    now: () => clock.now(),
-    store: new DbEventStore({ db: db.db }),
-    onListenerError: (err, event) =>
-      log.error('events.listener_failed', '이벤트 리스너 오류', { err, type: event.type }),
-  });
   const health = createHealthCheck({ sqlite: db.sqlite, lag });
   const app = buildApp(
     {
