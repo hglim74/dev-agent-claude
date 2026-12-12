@@ -77,7 +77,12 @@ export function getRunningCleanupRun(deps: RepoDeps): CleanupRunRow | undefined 
 }
 
 export function listCleanupRuns(deps: RepoDeps, limit = 50): CleanupRunRow[] {
-  return deps.db.select().from(cleanupRuns).orderBy(desc(cleanupRuns.startedAt)).limit(limit).all();
+  return deps.db
+    .select()
+    .from(cleanupRuns)
+    .orderBy(desc(cleanupRuns.startedAt), desc(cleanupRuns.id))
+    .limit(limit)
+    .all();
 }
 
 export function addCleanupItem(
@@ -321,4 +326,56 @@ export function countSelfUpdates(
     .from(selfUpdates)
     .where(and(...conds))
     .get()!.c;
+}
+
+export function getCleanupRun(deps: RepoDeps, id: string): CleanupRunRow | undefined {
+  return deps.db.select().from(cleanupRuns).where(eq(cleanupRuns.id, id)).get();
+}
+
+export function getCleanupItem(deps: RepoDeps, id: string): CleanupItemRow | undefined {
+  return deps.db.select().from(cleanupItems).where(eq(cleanupItems.id, id)).get();
+}
+
+/** 가장 최근 스캔(`scanned_at`) 회차. 없으면 undefined */
+export function getLatestScanRun(deps: RepoDeps): CleanupRunRow | undefined {
+  return deps.db
+    .select()
+    .from(cleanupRuns)
+    .where(sql`${cleanupRuns.scannedAt} IS NOT NULL`)
+    .orderBy(desc(cleanupRuns.scannedAt))
+    .limit(1)
+    .get();
+}
+
+export function listCleanupRunItems(
+  deps: RepoDeps,
+  runId: string,
+  state?: CleanupItemRow['state'],
+): CleanupItemRow[] {
+  return deps.db
+    .select()
+    .from(cleanupItems)
+    .where(
+      state
+        ? and(eq(cleanupItems.runId, runId), eq(cleanupItems.state, state))
+        : eq(cleanupItems.runId, runId),
+    )
+    .orderBy(desc(cleanupItems.sizeBytes), asc(cleanupItems.id))
+    .all();
+}
+
+export function markCleanupRunInterrupted(deps: RepoDeps, id: string): void {
+  deps.db
+    .update(cleanupRuns)
+    .set({ result: 'interrupted', endedAt: deps.clock.now() })
+    .where(and(eq(cleanupRuns.id, id), isNull(cleanupRuns.endedAt)))
+    .run();
+}
+
+export function addCleanupRunFreed(deps: RepoDeps, id: string, bytes: number): void {
+  deps.db
+    .update(cleanupRuns)
+    .set({ freedBytes: sql`${cleanupRuns.freedBytes} + ${bytes}` })
+    .where(eq(cleanupRuns.id, id))
+    .run();
 }

@@ -46,6 +46,17 @@ import os from 'node:os';
 import type { AiAdapter } from './adapters/ai/claude-adapter.js';
 import { SystemGhCli, SystemGitCli, type GhCli, type GitCli } from './adapters/git/index.js';
 import { ensureSystemProject } from './engine/system-project.js';
+import { SystemDiskProbe, type DiskProbe } from './adapters/host/disk-probe.js';
+import { SystemDeleter, type Deleter } from './adapters/host/delete.js';
+import {
+  NoRootdClient,
+  SocketRootdClient,
+  type RootdClient,
+} from './adapters/host/rootd-client.js';
+import { CleanupRunner } from './cleanup/runner.js';
+import { recoverCleanup } from './cleanup/recovery.js';
+import { ProcOpenPaths, type OpenPathsProbe } from './cleanup/proc-open.js';
+import type { CleanupEnv } from './cleanup/types.js';
 import { createAccessLogger, createServerLogger, ensurePrivateDir } from './logging/index.js';
 
 // 02 8.3절 기동 순서: 설정 → DB 마이그레이션 → 복구 → 서버 listen(127.0.0.1) → READY=1 → 배정 시작.
@@ -90,6 +101,15 @@ export interface StartOptions {
   homeDir?: string;
   /** 실행본 폴더(기본 `<홈>/apps/devserver`) */
   releaseDir?: string;
+  /** 디스크 정리(20절). 시험은 임시 루트의 가짜 환경을 넣고, 자동 회차 타이머는 운영(`main`)만 켠다 */
+  cleanup?: {
+    autoStart?: boolean;
+    env?: Partial<CleanupEnv>;
+    disk?: DiskProbe;
+    deleter?: Deleter;
+    rootd?: RootdClient;
+    openPaths?: OpenPathsProbe;
+  };
   /** 온보딩 `claude_init` 실행기. 샌드박스 연결 전에는 운영 기본값이 없다(3단계는 503, 건너뛰기 가능) */
   ai?: AiAdapter;
 }
@@ -101,6 +121,7 @@ export interface RunningServer {
   bus: EventBus;
   db: DbHandle;
   stop(reason?: string): Promise<void>;
+  cleanup: CleanupRunner;
 }
 
 export async function startServer(o: StartOptions): Promise<RunningServer> {
@@ -137,6 +158,7 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
   let bus: EventBus;
   let supervisor: ProcessSupervisor;
   let resourceProvider: ResourceStatusProvider | null = null;
+  let cleanupRunner: CleanupRunner;
   try {
     await runMigrations(db, {
       beforeApply: ({ pending }) => backupBeforeMigrate(db, env.DATA_ROOT, clock, pending),
@@ -149,6 +171,9 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
         log.error('events.listener_failed', '이벤트 리스너 오류', { err, type: event.type }),
     });
     const repo = { db: db.db, clock, ids };
+    const cleanupDeleter = o.cleanup?.deleter ?? new SystemDeleter();
+    // 20 7.3절: 정리 중 종료됐다면 `.devserver-del-*`를 마저 지우고 남은 잠금을 푼다(작업 배정 전에).
+    await recoverCleanup(repo, cleanupDeleter, serverLog.module('cleanup'));
     if (o.supervisor) {
       supervisor = o.supervisor;
     } else {
@@ -189,6 +214,31 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
       resourceProvider = (supervisor as QueueSupervisor).resourceProvider;
     }
     await supervisor.recover();
+    const cleanupEnv: CleanupEnv = {
+      homeDir,
+      dataRoot: env.DATA_ROOT,
+      releaseDir,
+      tmpDirs: ['/tmp', '/var/tmp'],
+      toolDirs: [],
+      hostRoots: ['/var', '/opt', '/usr/share'],
+      mountinfoPath: '/proc/self/mountinfo',
+      procRoot: '/proc',
+      reserveBytes: 200_000_000,
+      ...o.cleanup?.env,
+    };
+    cleanupRunner = new CleanupRunner({
+      repo,
+      bus,
+      clock,
+      log: serverLog.module('cleanup'),
+      env: cleanupEnv,
+      git,
+      disk: o.cleanup?.disk ?? new SystemDiskProbe(),
+      deleter: cleanupDeleter,
+      rootd: o.cleanup?.rootd ?? (o.masterKey ? new SocketRootdClient() : new NoRootdClient()),
+      lockProbe,
+      openPaths: o.cleanup?.openPaths ?? new ProcOpenPaths(cleanupEnv.procRoot),
+    });
     // 03 8.1절: 기본(시스템) 프로젝트 자동 등록. 대상 폴더에는 아무것도 쓰지 않는다.
     await ensureSystemProject({
       repo,
@@ -220,6 +270,7 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
       clientIpHeader: env.CLIENT_IP_HEADER,
       dataRoot: env.DATA_ROOT,
       ...(resourceProvider ? { resources: resourceProvider } : {}),
+      cleanup: cleanupRunner,
       masker,
       projectApi: {
         homeDir,
@@ -258,6 +309,7 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
 
   await notifier.notify('READY=1', `STATUS=listening on ${BIND_HOST}:${port}`);
   supervisor.startAssigning();
+  if (o.cleanup?.autoStart) cleanupRunner.start();
   log.info('server.started', '서버가 요청을 받기 시작했습니다.', { port });
 
   const shutdown = createShutdown({
@@ -269,6 +321,7 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
       beforeStop: () => notifier.notify('STOPPING=1'),
       closeResources: async () => {
         wdTimer?.cancel();
+        await cleanupRunner.stop();
         await app.close();
         db.close();
         lag.stop();
@@ -284,6 +337,7 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
     url: `http://${BIND_HOST}:${port}`,
     bus,
     db,
+    cleanup: cleanupRunner,
     stop: (r = 'stop') => shutdown(r),
   };
 }
@@ -325,7 +379,9 @@ export async function main(): Promise<void> {
     process.exit(1);
   }
   try {
-    wireSignals(await startServer({ env, masterKey: loadMasterKey() }));
+    wireSignals(
+      await startServer({ env, masterKey: loadMasterKey(), cleanup: { autoStart: true } }),
+    );
   } catch (e) {
     process.stderr.write(`기동 실패: ${(e as Error).message}\n`);
     process.exit(1);

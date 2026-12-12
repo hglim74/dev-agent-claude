@@ -402,6 +402,7 @@ export const CLEANUP_RULES = [
   'snap_revision',
   'unremovable',
 ] as const;
+export type CleanupRule = (typeof CLEANUP_RULES)[number];
 export const CLEANUP_ITEM_STATES = [
   'deleting',
   'deleted',

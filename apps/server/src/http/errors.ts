@@ -66,6 +66,10 @@ export const API_ERROR_STATUS = {
   project_read_only: 409,
   state_conflict: 409,
   stale_target: 409,
+  cleanup_running: 409,
+  candidate_expired: 409,
+  protected_target: 409,
+  not_removable: 409,
   already_decided: 409,
   idempotency_in_progress: 409,
   version_conflict: 412,
@@ -192,6 +196,16 @@ export function toApiError(error: unknown): { api: ApiError; internal: boolean }
       ),
       internal: true,
     };
+  }
+  // cleanup 계층의 도메인 오류(http를 import할 수 없어 이름으로 알아본다)
+  if (error instanceof Error && error.name === 'CleanupError') {
+    const ce = error as Error & { code: string; details?: ErrorDetail[] };
+    if (ce.code in API_ERROR_STATUS) {
+      return {
+        api: new ApiError(ce.code as ApiErrorCode, ce.message, { details: ce.details ?? [] }),
+        internal: false,
+      };
+    }
   }
   const fe = error as Partial<FastifyError> | null;
   const status = typeof fe?.statusCode === 'number' ? fe.statusCode : 500;

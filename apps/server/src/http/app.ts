@@ -12,6 +12,8 @@ import { AuthService, type AuthOptions } from './auth/service.js';
 import { registerIdempotency } from './idempotency.js';
 import { registerProjectApi, registerTicketApi, type ProjectApiOptions } from './routes/index.js';
 import { registerSystemResourcesRoute } from './routes/system-resources.js';
+import { registerCleanupRoutes } from './routes/cleanup.js';
+import type { CleanupRunner } from '../cleanup/runner.js';
 import type { ResourceStatusProvider } from '../resources/monitor.js';
 import { registerLastEventIdHeader, registerSse } from './sse/index.js';
 import type { SseTimers } from './sse/channel.js';
@@ -52,6 +54,8 @@ export interface AppDeps {
   milestone?: Milestone;
   /** 있으면 프로젝트·설정·비밀정보 API(12 4.1·4.4절)를 건다(`dataRoot` 필요) */
   projectApi?: ProjectApiOptions;
+  /** 있으면 디스크 정리 API(12 11.5절)를 건다 */
+  cleanup?: CleanupRunner;
   /** 있으면 `GET /system/resources`(12 11.4절)를 건다 */
   resources?: ResourceStatusProvider;
   /** SSE 출력(이벤트 데이터·로그 항목)에 적용하는 비밀값 마스커(SEC-32) */
@@ -179,6 +183,13 @@ export function buildApp(deps: AppDeps, routes?: RouteRegistrar): FastifyInstanc
           });
         }
         if (deps.resources) registerSystemResourcesRoute(api, deps.resources);
+        if (deps.cleanup) {
+          registerCleanupRoutes(api, {
+            runner: deps.cleanup,
+            repo: deps.repo,
+            clientIpHeader: deps.clientIpHeader,
+          });
+        }
         if (deps.dataRoot) {
           registerSse(api, {
             repo: deps.repo,

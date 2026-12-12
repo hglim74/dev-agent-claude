@@ -1,4 +1,4 @@
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, isNull, lte } from 'drizzle-orm';
 import type { TrashKind } from '@devserver/shared';
 import { trashEntries } from '../schema/index.js';
 import type { RepoDeps } from './deps.js';
@@ -34,4 +34,21 @@ export function listTrashEntries(deps: RepoDeps, projectId: string): TrashEntryR
     .from(trashEntries)
     .where(and(eq(trashEntries.projectId, projectId), isNull(trashEntries.purgedAt)))
     .all();
+}
+
+/** 보관 30일이 끝났고 아직 지우지 않은 휴지통 항목(20 4절 A2). */
+export function listExpiredTrashEntries(deps: RepoDeps, now: number): TrashEntryRow[] {
+  return deps.db
+    .select()
+    .from(trashEntries)
+    .where(and(isNull(trashEntries.purgedAt), lte(trashEntries.expiresAt, now)))
+    .all();
+}
+
+export function markTrashPurged(deps: RepoDeps, id: string): void {
+  deps.db
+    .update(trashEntries)
+    .set({ purgedAt: deps.clock.now() })
+    .where(and(eq(trashEntries.id, id), isNull(trashEntries.purgedAt)))
+    .run();
 }
