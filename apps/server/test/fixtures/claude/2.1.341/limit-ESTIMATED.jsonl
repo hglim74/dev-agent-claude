@@ -1,0 +1,2 @@
+{"type":"system","subtype":"init","session_id":"00000000-0000-4000-8000-000000000002","model":"fake-model","cwd":"/tmp/fake"}
+{"type":"result","subtype":"error","is_error":true,"result":"Claude AI usage limit reached|resets 3pm (Asia/Seoul)","session_id":"00000000-0000-4000-8000-000000000002","num_turns":0,"total_cost_usd":0}

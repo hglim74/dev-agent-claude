@@ -1,0 +1,4 @@
+Login method: Claude Pro account
+Organization: (masked)
+Email: user@example.invalid
+Sign-in ends: between 2027-01-04 and 2027-01-07 (2027-01-07T16:02:00.450Z)
