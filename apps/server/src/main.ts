@@ -27,6 +27,7 @@ import type { SecurityEvent } from './http/auth/service.js';
 import { buildApp, type RouteRegistrar } from './http/app.js';
 import { createEventLoopLagProbe, createHealthCheck, type LagProbe } from './http/health.js';
 import { SystemProcessTable, type ProcessTable } from './adapters/host/process-table.js';
+import { ProcNetListeningPorts } from './adapters/host/listening-ports.js';
 import { createShutdown, type ProcessSupervisor } from './lifecycle.js';
 import { QueueSupervisor } from './queue/supervisor.js';
 import { LinuxResourceProbe } from './resources/probe-linux.js';
@@ -146,6 +147,7 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
       supervisor = new QueueSupervisor({
         repo,
         onShutdown: () => scriptLocks.releaseAll(),
+        listeningPorts: new ProcNetListeningPorts(),
         schedulerHooks: createScriptLockHooks(core, repo, scriptLocks, queueLog),
         resources: {
           probe: o.resourceProbe ?? new LinuxResourceProbe(),

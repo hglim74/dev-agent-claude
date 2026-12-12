@@ -21,6 +21,8 @@ import {
   readMaxLimitWaits,
   type ConcurrencyLimits,
 } from './limits.js';
+import type { ListeningPorts } from '../adapters/host/listening-ports.js';
+import { ParallelGate } from './parallel-gate.js';
 import { Scheduler, type SchedulerHooks } from './scheduler.js';
 
 // 02 8.3절: 서버 수명주기(`lifecycle.ts`)가 부르는 `ProcessSupervisor`의 실제 구현.
@@ -36,6 +38,8 @@ export interface QueueSupervisorOptions {
   runnerHooks?: RunnerHooks;
   recoveryHooks?: RecoveryHooks;
   schedulerHooks?: SchedulerHooks;
+  /** 19 9절: 시험 포트 범위 안에 열린 포트가 있는 번호를 건너뛴다(운영: `ProcNetListeningPorts`) */
+  listeningPorts?: ListeningPorts;
   /** 있으면 자원 감시(19 5~8절)를 켠다: 5초 표본·일시정지·재개와 스케줄러의 `resourcesAllow` */
   resources?: {
     probe: Pick<LinuxResourceProbe, 'read'>;
@@ -60,6 +64,7 @@ const BLOCKED_BY: Record<string, string> = {
   ai_rate: 'slot',
   slot: 'slot',
   family_running: 'parent_busy',
+  file_overlap: 'file_overlap',
   subtask_start: 'parent_busy',
   external_script: 'script_lock',
   merge_running: 'merge_queue',
@@ -98,7 +103,17 @@ export class QueueSupervisor implements ProcessSupervisor {
       acquireBuildSlot: (owner) => this.buildSlots.acquire(owner),
       graceMs: o.graceMs,
     });
-    const base = o.schedulerHooks ?? {};
+    const gate = new ParallelGate(o.repo);
+    const base: SchedulerHooks = {
+      subtaskStartBlock: (_job, ticket) => {
+        const b = gate.subtaskBlock(ticket);
+        if (!b) return null;
+        return b.reason === 'dependency' || b.reason === 'file_overlap'
+          ? b.reason
+          : 'subtask_start';
+      },
+      ...o.schedulerHooks,
+    };
     let hooks = base;
     if (o.resources) {
       const res = o.resources;
@@ -137,6 +152,7 @@ export class QueueSupervisor implements ProcessSupervisor {
       buildSlots: this.buildSlots,
       limits,
       hooks,
+      listeningPorts: o.listeningPorts,
       intervalMs: o.intervalMs,
     });
     this.limitCoordinator = new LimitCoordinator({

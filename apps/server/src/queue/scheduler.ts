@@ -16,6 +16,7 @@ import {
   type RepoDeps,
   type TicketRow,
 } from '../db/repos/index.js';
+import type { ListeningPorts } from '../adapters/host/listening-ports.js';
 import type { JobRunner } from '../engine/job-runner.js';
 import type { ModuleLogger } from '../logging/index.js';
 import { sortCandidates, type DispatchCandidate, type Priority } from './dispatch-order.js';
@@ -24,11 +25,11 @@ import {
   EXCLUSIVE_KINDS,
   PARENT_SCOPE_KINDS,
   isMergeKind,
-  pickPortSlot,
   type BuildSlots,
   type ConcurrencyLimits,
 } from './limits.js';
 import { orderGroup } from './dispatch-order.js';
+import { pickTestPortSlot } from './test-ports.js';
 
 // 08 3.3절·19 6.3절: 배정. 작업 등록·종료·재개 직후(`trigger`)와 5초 주기(`start`)로 시도한다.
 // 조건에 막힌 후보는 건너뛰고 다음 후보를 본다. 막힌 이유(`BlockReason`)는 조회 때 계산한다(`explain`).
@@ -49,6 +50,7 @@ export type BlockReason =
   | 'incident_running'
   | 'dependency'
   | 'subtask_start'
+  | 'file_overlap'
   | 'external_script'
   | 'cleanup'
   | 'limit'
@@ -65,6 +67,11 @@ export interface SchedulerHooks {
   externalScriptBusy?(project: ProjectRow): boolean;
   /** 19 3.2절: 하위 티켓의 첫 작업 착수 조건(상위 상태·`changeFiles` 겹침·`maxSteps` 여유) */
   subtaskMayStart?(job: JobRow, ticket: TicketRow): boolean;
+  /** 19 3.2절: `subtaskMayStart`의 이유 있는 형태. 있으면 이것을 먼저 본다(`dependency`·`file_overlap`·`subtask_start`) */
+  subtaskStartBlock?(
+    job: JobRow,
+    ticket: TicketRow,
+  ): 'dependency' | 'file_overlap' | 'subtask_start' | null;
   /** 19 6.1절: 메모리·부하·디스크 배정 조건(머지는 디스크만) */
   resourcesAllow?(job: JobRow): boolean;
   /** 작업이 `running`으로 바뀌고 실행기에 넘어간 직후 */
@@ -83,6 +90,8 @@ export interface SchedulerOptions {
   buildSlots: BuildSlots;
   limits: () => ConcurrencyLimits;
   hooks?: SchedulerHooks;
+  /** 19 9절: 지금 LISTEN 중인 포트. 범위 안에 열린 포트가 있는 번호는 건너뛴다 */
+  listeningPorts?: ListeningPorts;
   intervalMs?: number;
 }
 
@@ -111,6 +120,7 @@ interface Snapshot {
   limitOpen: boolean;
   resourcePausedPending: boolean;
   limits: ConcurrencyLimits;
+  listening: ReadonlySet<number>;
 }
 
 export class Scheduler {
@@ -121,6 +131,7 @@ export class Scheduler {
   private readonly buildSlots: BuildSlots;
   private readonly limits: () => ConcurrencyLimits;
   private readonly hooks: SchedulerHooks;
+  private readonly listeningPorts: ListeningPorts | undefined;
   private readonly intervalMs: number;
   private timer: TimerHandle | null = null;
   private assigning = false;
@@ -136,6 +147,7 @@ export class Scheduler {
     this.buildSlots = o.buildSlots;
     this.limits = o.limits;
     this.hooks = o.hooks ?? {};
+    this.listeningPorts = o.listeningPorts;
     this.intervalMs = o.intervalMs ?? DISPATCH_INTERVAL_MS;
   }
 
@@ -200,6 +212,7 @@ export class Scheduler {
       limitOpen: getOpenLimitEvent(this.repo) !== undefined,
       resourcePausedPending: waitingResource,
       limits: this.limits(),
+      listening: this.listeningPorts?.listening() ?? new Set<number>(),
     };
   }
 
@@ -287,8 +300,10 @@ export class Scheduler {
     // dependsOn의 티켓이 모두 done
     if (listDependencies(this.repo, ticket.id).some((d) => d.status !== 'done'))
       return 'dependency';
-    if (ticket.type === 'subtask' && this.hooks.subtaskMayStart?.(job, ticket) === false) {
-      return 'subtask_start';
+    if (ticket.type === 'subtask') {
+      const sb = this.hooks.subtaskStartBlock?.(job, ticket);
+      if (sb) return sb;
+      if (this.hooks.subtaskMayStart?.(job, ticket) === false) return 'subtask_start';
     }
     if (this.hooks.externalScriptBusy?.(project)) return 'external_script';
     if (isProjectCleanupLocked(this.repo, job.projectId)) return 'cleanup';
@@ -300,7 +315,7 @@ export class Scheduler {
       if (s.now - this.lastAiStartAt < AI_START_INTERVAL_MS) return 'ai_rate';
     }
     if (job.resource === 'build' && !this.buildSlots.available) return 'build_slot';
-    if (pickPortSlot(s.running.map((r) => r.portSlot)) === null) return 'slot';
+    if (this.pickSlot(s) === null) return 'slot';
 
     if (this.hooks.resourcesAllow?.(job) === false) return 'resources';
     // 재개 가능한 자원 일시정지 작업이 있으면 새 ai·build는 배정하지 않는다(최소 1개 진행 보장은 예외, 19 8.3절).
@@ -312,6 +327,13 @@ export class Scheduler {
       if (s.running.some((r) => r.resource !== 'other')) return 'resource_paused';
     }
     return null;
+  }
+
+  private pickSlot(s: Snapshot): number | null {
+    return pickTestPortSlot(
+      s.running.map((r) => r.portSlot),
+      s.listening,
+    );
   }
 
   private candidates(s: Snapshot): DispatchCandidate[] {
@@ -369,7 +391,7 @@ export class Scheduler {
 
   /** `queued` → `running`(포트 번호 배정)으로 바꾸고 실행기에 넘긴다. 실패(경쟁·유일 인덱스)면 null */
   private begin(job: JobRow, s: Snapshot): JobRow | null {
-    const port = pickPortSlot(s.running.map((r) => r.portSlot));
+    const port = this.pickSlot(s);
     const holdsBuild = job.resource === 'build';
     if (holdsBuild && !this.buildSlots.tryAcquire(job.id)) return null;
     let ok = false;
