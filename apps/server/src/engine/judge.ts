@@ -1,0 +1,212 @@
+import type { AiJobKind } from '@devserver/shared';
+import type { AiOutcome } from '../adapters/ai/claude-adapter.js';
+import type { EnvErrorInfo } from './env-errors.js';
+import type { ContractError, ValidatedOutput } from './output-contract.js';
+
+// 08 7.1·7.2절: 판정은 위에서부터 첫 일치로 정한다. 이 파일은 순수 함수만 둔다 —
+// 사실(종료 코드, 파일 변경, 검증 명령 결과 등)은 호출자가 모아 넘기고, 여기서는 순서와 분기만 결정한다.
+
+export type Verdict = 'interrupted' | 'limit_reached' | 'needs_decision' | 'failed' | 'succeeded';
+
+export type FailureCode =
+  | 'timeout_run'
+  | 'timeout_no_output'
+  | 'exit_nonzero'
+  | 'no_result'
+  | 'error_result'
+  | 'contract'
+  | 'decision_in_auto'
+  | 'out_of_scope'
+  | 'kind_check'
+  | 'verify'
+  | 'commit';
+
+export interface JudgeResult {
+  verdict: Verdict;
+  /** 종료 코멘트·`failure_summary`에 쓰는 1줄 원인 */
+  reason: string;
+  code?: FailureCode;
+  /** `interrupted` 사유 */
+  interruptReason?: 'stop' | 'cancel' | 'server' | 'resource' | 'environment';
+  /** 형식 오류면 같은 세션에 형식 재요청(5.3절)을 보낼 오류 목록 */
+  contractErrors?: ContractError[];
+  /** 환경 오류 정보(7.4절) */
+  envError?: EnvErrorInfo;
+  /** 재시도 횟수를 쓰는가(7.3절: `failed`만) */
+  consumesRetry: boolean;
+}
+
+export type KindCheck = { ok: true } | { ok: false; reason: string };
+
+export interface JudgeInput {
+  /** 1. 중지·취소·서버 종료·자원 일시정지 */
+  abortKind: 'stop' | 'cancel' | 'server' | 'resource' | null;
+  /** 2. 사용량 한도 감지 결과(8.1절) */
+  limitReached: boolean;
+  /** 3. 실행 환경 오류(7.4절) */
+  envError: EnvErrorInfo | null;
+  /** 4. */
+  adapterOutcome: AiOutcome;
+  exitCode: number | null;
+  sawResult: boolean;
+  isError: boolean;
+  /** 5·6. 결과 검증(결과 이벤트가 없으면 null) */
+  output: ValidatedOutput | null;
+  /** 6. 이번 작업에 적용된 `onConflict`(5.1절 규칙 반영 후) */
+  onConflict: 'ask' | 'pause' | 'auto';
+  /** 7. run이 바꿔서 되돌린 범위 밖 파일 */
+  outOfScopeFiles: readonly string[];
+  /** 8. 유형별 검사 */
+  kindCheck: KindCheck;
+  /** 9. 검증 명령(실행 안 했으면 ran=false) */
+  verify: { ran: boolean; exitCode: number | null };
+  /** 10. */
+  commit: { ok: boolean; message?: string };
+}
+
+const fail = (
+  code: FailureCode,
+  reason: string,
+  extra: Partial<JudgeResult> = {},
+): JudgeResult => ({
+  verdict: 'failed',
+  reason,
+  code,
+  consumesRetry: true,
+  ...extra,
+});
+
+export function judgeRun(i: JudgeInput): JudgeResult {
+  if (i.abortKind) {
+    return {
+      verdict: 'interrupted',
+      reason: '중단됨',
+      interruptReason: i.abortKind,
+      consumesRetry: false,
+    };
+  }
+  if (i.limitReached)
+    return { verdict: 'limit_reached', reason: '사용량 한도', consumesRetry: false };
+  if (i.envError) {
+    return {
+      verdict: 'interrupted',
+      reason: i.envError.reason,
+      interruptReason: 'environment',
+      envError: i.envError,
+      consumesRetry: false,
+    };
+  }
+  if (i.adapterOutcome === 'timed_out_run') return fail('timeout_run', '실행 시간 초과');
+  if (i.adapterOutcome === 'timed_out_no_output') return fail('timeout_no_output', '응답 없음');
+  if (i.adapterOutcome === 'aborted') {
+    // 호출자가 abortKind를 넘기지 않은 중단은 서버 종료로 본다
+    return {
+      verdict: 'interrupted',
+      reason: '중단됨',
+      interruptReason: 'server',
+      consumesRetry: false,
+    };
+  }
+  if (i.exitCode !== 0) return fail('exit_nonzero', `종료 코드 ${String(i.exitCode)}`);
+  if (!i.sawResult) return fail('no_result', '결과 이벤트 없음');
+  if (i.isError) return fail('error_result', 'AI가 오류 결과를 반환함');
+  if (!i.output) return fail('no_result', '결과 없음');
+  if (!i.output.ok) {
+    return fail('contract', 'AI 결과 형식 오류', { contractErrors: i.output.errors });
+  }
+  if (i.output.value.outcome === 'needs_decision') {
+    if (i.onConflict === 'auto') {
+      return fail('decision_in_auto', 'auto 모드에서 결정 요청이 반환됨');
+    }
+    return { verdict: 'needs_decision', reason: '의사결정 필요', consumesRetry: false };
+  }
+  if (i.outOfScopeFiles.length > 0) {
+    return fail(
+      'out_of_scope',
+      `허용 범위 밖 파일 변경: ${i.outOfScopeFiles.slice(0, 5).join(', ')}`,
+    );
+  }
+  if (!i.kindCheck.ok) return fail('kind_check', i.kindCheck.reason);
+  if (i.verify.ran && i.verify.exitCode !== 0) {
+    return fail('verify', `검증 명령 실패(종료 코드 ${String(i.verify.exitCode)})`);
+  }
+  if (!i.commit.ok) return fail('commit', i.commit.message ?? 'commit 실패');
+  return { verdict: 'succeeded', reason: '성공', consumesRetry: false };
+}
+
+/** 7.1절 7번의 상시 범위 밖 경로(어느 유형에서도). */
+export function isAlwaysOutOfScope(relPath: string): boolean {
+  const p = relPath.replace(/^\.\//, '');
+  return p === '.mcp.json' || p.startsWith('.claude/') || p.startsWith('.github/workflows/');
+}
+
+export interface KindFacts {
+  kind: AiJobKind;
+  ticketType?: string;
+  /** `spec_doc`: 대상 문서가 존재하고 비어 있지 않은가 / 삭제 작업이면 없는가 */
+  docAction?: 'create' | 'modify' | 'delete';
+  docNonEmpty?: boolean;
+  docExists?: boolean;
+  /** `spec_doc` 결과의 `checks` */
+  checks?: readonly { passed: boolean }[];
+  /** `spec_optimize`: `spec/README.md`가 비어 있지 않은가 */
+  specReadmeNonEmpty?: boolean;
+  /** `implement`·`guide`: 작업 트리에 변경이 있는가 */
+  hasChanges?: boolean;
+  noChangeReason?: string;
+  /** `guide` */
+  guideUpdate?: 'updated' | 'not_needed';
+  installDocNonEmpty?: boolean;
+  usageDocNonEmpty?: boolean;
+  /** `claude_init`·`import_claude_md` */
+  claudeMdNonEmpty?: boolean;
+}
+
+/** 7.2절 표의 "성공 조건"(7.1의 1~7 통과에 더해). `data` 검증은 출력 계약이 이미 했다. */
+export function checkKindSpecific(f: KindFacts): KindCheck {
+  const bad = (reason: string): KindCheck => ({ ok: false, reason });
+  switch (f.kind) {
+    case 'spec_doc': {
+      if (f.docAction === 'delete') {
+        return f.docExists ? bad('삭제할 문서가 아직 있음') : { ok: true };
+      }
+      if (!f.docNonEmpty) return bad('문서 파일이 없거나 비어 있음');
+      const failed = (f.checks ?? []).filter((c) => !c.passed).length;
+      return failed > 0 ? bad(`검증 기준 ${failed}개 미통과`) : { ok: true };
+    }
+    case 'spec_optimize':
+      return f.specReadmeNonEmpty ? { ok: true } : bad('spec/README.md가 없거나 비어 있음');
+    case 'implement':
+      return f.hasChanges || f.noChangeReason?.trim()
+        ? { ok: true }
+        : bad('변경도 noChangeReason도 없음');
+    case 'guide':
+      if (f.ticketType === 'enhancement') {
+        return f.hasChanges || f.guideUpdate === 'not_needed'
+          ? { ok: true }
+          : bad('가이드 변경도 not_needed도 없음');
+      }
+      return f.installDocNonEmpty && f.usageDocNonEmpty
+        ? { ok: true }
+        : bad('docs/install.md·docs/usage.md 본문이 비어 있음');
+    case 'claude_init':
+    case 'import_claude_md':
+      return f.claudeMdNonEmpty ? { ok: true } : bad('CLAUDE.md가 없거나 비어 있음');
+    default:
+      return { ok: true };
+  }
+}
+
+/** `verifyCommand`를 돌려야 하는가(7.2절): `implement`는 항상, 그 밖은 문서 영역 밖 파일이 바뀐 경우. */
+export function shouldRunVerify(kind: AiJobKind, changedFiles: readonly string[]): boolean {
+  if (kind === 'implement') return true;
+  return changedFiles.some(
+    (f) =>
+      !(
+        f.startsWith('spec/') ||
+        f.startsWith('docs/') ||
+        f === 'decisions.md' ||
+        f === 'CLAUDE.md'
+      ),
+  );
+}

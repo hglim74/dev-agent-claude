@@ -21,7 +21,7 @@
     "test:sandbox": "echo 'test:sandbox: 아직 없음' && exit 0",
     "test:contract": "vitest run --config vitest.contract.config.ts",
     "test:load": "echo 'test:load: 아직 없음' && exit 0",
-    "build": "tsc -p packages/shared && tsc -p apps/server/tsconfig.build.json && cp -r apps/server/src/db/migrations apps/server/dist/db/ && tsc -p apps/web",
+    "build": "tsc -p packages/shared && tsc -p apps/server/tsconfig.build.json && cp -r apps/server/src/db/migrations apps/server/dist/db/ && cp -r apps/server/src/prompts/personas apps/server/dist/prompts/ && tsc -p apps/web",
     "dev": "echo 'dev: 서버·웹 구현 후 연결' && exit 0",
     "verify": "npm run lint && npm run typecheck && npm run test:unit && npm run test:int"
   },
