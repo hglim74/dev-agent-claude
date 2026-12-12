@@ -43,6 +43,7 @@ import {
 } from './engine/script-lock.js';
 import { SystemSpawner } from './adapters/process/spawn.js';
 import os from 'node:os';
+import type { AiAdapter } from './adapters/ai/claude-adapter.js';
 import { SystemGhCli, SystemGitCli, type GhCli, type GitCli } from './adapters/git/index.js';
 import { ensureSystemProject } from './engine/system-project.js';
 import { createAccessLogger, createServerLogger, ensurePrivateDir } from './logging/index.js';
@@ -89,6 +90,8 @@ export interface StartOptions {
   homeDir?: string;
   /** 실행본 폴더(기본 `<홈>/apps/devserver`) */
   releaseDir?: string;
+  /** 온보딩 `claude_init` 실행기. 샌드박스 연결 전에는 운영 기본값이 없다(3단계는 503, 건너뛰기 가능) */
+  ai?: AiAdapter;
 }
 
 export interface RunningServer {
@@ -226,6 +229,7 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
         systemRepoPath: env.SYSTEM_REPO_PATH,
         releaseDir,
         env,
+        ...(o.ai ? { ai: o.ai } : {}),
       },
       ...(o.sseTimers ? { sseTimers: o.sseTimers } : {}),
       ...(o.milestone ? { milestone: o.milestone } : {}),

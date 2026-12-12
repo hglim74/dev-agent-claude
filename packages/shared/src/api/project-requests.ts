@@ -75,3 +75,51 @@ export const SECRET_MAX_BYTES = 1024 * 1024;
 
 export const PutSecretRequestSchema = z.object({ value: z.string().min(1) });
 export type PutSecretRequest = z.infer<typeof PutSecretRequestSchema>;
+
+// ───────── 온보딩 마법사 (12 4.2절, 03 4절) ─────────
+
+/** 02 7절 `<slug>` 형식 */
+export const SLUG_RE = /^[a-z0-9][a-z0-9-]{1,39}$/;
+/** 04 4절 티켓키 접두어 형식 */
+export const TICKET_PREFIX_RE = /^[A-Z][A-Z0-9]{1,9}$/;
+
+export const OnboardingBasicRequestSchema = z.object({
+  name: z.string().trim().min(1).max(60),
+  slug: z.string().regex(SLUG_RE, 'slug 형식이 올바르지 않습니다(소문자·숫자·하이픈, 2~40자)'),
+  description: z.string().max(500).default(''),
+  stack: z.enum(PROJECT_STACKS),
+  ticketPrefix: z.string().regex(TICKET_PREFIX_RE, '접두어는 대문자·숫자 2~10자(첫 글자 대문자)'),
+});
+export type OnboardingBasicRequest = z.infer<typeof OnboardingBasicRequestSchema>;
+
+export const GithubRepoInputSchema = z.object({
+  owner: z.string().trim().min(1).max(100),
+  name: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z0-9._-]{1,100}$/, '저장소 이름 형식이 올바르지 않습니다'),
+  visibility: z.enum(['private', 'public']).default('private'),
+});
+export type GithubRepoInput = z.infer<typeof GithubRepoInputSchema>;
+
+export const ClaudeInitInputSchema = z.object({
+  productDescription: z.string().min(20).max(4000),
+  constraints: z.string().max(2000).optional(),
+  model: z.string().trim().min(1).max(100).optional(),
+});
+export type ClaudeInitInput = z.infer<typeof ClaudeInitInputSchema>;
+
+export const SettingsStepInputSchema = z.object({
+  set: z.record(z.string(), z.unknown()).default({}),
+});
+
+export const WIZARD_RUN_STEP_KEYS = ['folder', 'claude_init', 'github', 'settings'] as const;
+export const WizardRunBodySchema = z.object({
+  input: z.record(z.string(), z.unknown()).default({}),
+});
+export const WizardPreviewQuerySchema = z.object({
+  step: z.enum(['folder', 'supplement']),
+  items: z.string().max(200).optional(),
+});
+export const WizardCancelRequestSchema = z.object({ deleteRepo: z.boolean().default(false) });
+export type WizardCancelRequest = z.infer<typeof WizardCancelRequestSchema>;

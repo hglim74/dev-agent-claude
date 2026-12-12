@@ -23,6 +23,10 @@ import type { Masker, ServerEnv } from '../../config/index.js';
 import { ProjectService } from '../../workflows/project-service.js';
 import { SecretService } from '../../workflows/secret-service.js';
 import { SettingsService } from '../../workflows/settings-service.js';
+import type { AiAdapter } from '../../adapters/ai/claude-adapter.js';
+import { OnboardingService } from '../../workflows/onboarding.js';
+import { TicketCore } from '../../workflows/ticket-core.js';
+import { registerOnboardingRoutes } from './onboarding.js';
 
 export interface TicketApiDeps {
   repo: RepoDeps;
@@ -79,9 +83,12 @@ export interface ProjectApiOptions {
   env: Partial<ServerEnv>;
   masterKey?: Buffer;
   masker?: Masker;
+  /** `claude_init` 실행기(없으면 3단계는 `503`) */
+  ai?: AiAdapter;
 }
 
 export interface ProjectApi {
+  onboarding: OnboardingService;
   projects: ProjectService;
   settings: SettingsService;
   secrets: SecretService | null;
@@ -124,7 +131,22 @@ export function registerProjectApi(
         ...(o.masker ? { masker: o.masker } : {}),
       })
     : null;
+  const core = new TicketCore({ repo: d.repo, bus: d.bus, dataRoot: d.dataRoot });
+  const onboarding = new OnboardingService({
+    repo: d.repo,
+    bus: d.bus,
+    dataRoot: d.dataRoot,
+    ctx,
+    git: o.git,
+    gh: o.gh,
+    lockProbe: o.lockProbe,
+    core,
+    projects,
+    settings,
+    ai: o.ai,
+  });
   registerProjectRoutes(api, projects, { clientIpHeader: d.clientIpHeader });
+  registerOnboardingRoutes(api, onboarding, projects, { clientIpHeader: d.clientIpHeader });
   registerSettingsRoutes(api, {
     settings,
     projects,
@@ -132,5 +154,5 @@ export function registerProjectApi(
     clientIpHeader: d.clientIpHeader,
   });
   if (secrets) registerSecretRoutes(api, { secrets, projects, clientIpHeader: d.clientIpHeader });
-  return { projects, settings, secrets };
+  return { projects, settings, secrets, onboarding };
 }

@@ -200,3 +200,31 @@ export function countProjectTickets(deps: RepoDeps, projectId: string): ProjectT
     .get();
   return { open: Number(row?.open ?? 0), waiting: Number(row?.waiting ?? 0) };
 }
+
+/** 접두어는 slug와 같은 규칙으로 유일하다(`slug_released=0`인 행) */
+export function findProjectByPrefix(deps: RepoDeps, prefix: string): ProjectRow | undefined {
+  return deps.db
+    .select()
+    .from(projects)
+    .where(and(eq(projects.ticketPrefix, prefix), eq(projects.slugReleased, 0)))
+    .get();
+}
+
+export function setProjectRemote(
+  deps: RepoDeps,
+  id: string,
+  r: { originUrl: string; githubOwner: string | null; githubRepo: string | null },
+): void {
+  const prev = getProject(deps, id);
+  const now = deps.clock.now();
+  deps.db
+    .update(projects)
+    .set({
+      originUrl: r.originUrl,
+      githubOwner: r.githubOwner,
+      githubRepo: r.githubRepo,
+      updatedAt: prev && now <= prev.updatedAt ? prev.updatedAt + 1 : now,
+    })
+    .where(eq(projects.id, id))
+    .run();
+}
