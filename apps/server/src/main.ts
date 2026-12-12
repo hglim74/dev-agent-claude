@@ -81,6 +81,12 @@ import {
 export const BIND_HOST = '127.0.0.1';
 const APP_VERSION = '0.0.0';
 
+// `apps/server/{src,dist}/main.*` → `apps/web/dist`
+const DEFAULT_WEB_ROOT = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '../../web/dist',
+);
+
 export interface StartOptions {
   env: ServerEnv;
   /** 시험은 0(임의 포트). 기본은 `env.PORT` */
@@ -96,6 +102,8 @@ export interface StartOptions {
   executors?: ExecutorMap;
   processTable?: ProcessTable;
   routes?: RouteRegistrar;
+  /** 빌드된 웹 폴더(기본: 저장소의 `apps/web/dist`, `index.html`이 있을 때만 제공) */
+  webRoot?: string;
   /** 있으면 인증 계층을 켠다(운영은 `master.key`를 읽어 항상 넘긴다) */
   masterKey?: Buffer;
   onSecurityEvent?: (e: SecurityEvent) => void;
@@ -348,6 +356,7 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
       cleanup: cleanupRunner,
       notifications: { vapidPublicKey: env.VAPID_PUBLIC_KEY },
       masker,
+      webRoot: o.webRoot ?? DEFAULT_WEB_ROOT,
       ops: {
         serverLog,
         clientErrors: clientErrorLog,

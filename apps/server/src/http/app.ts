@@ -24,6 +24,7 @@ import type { ResourceStatusProvider } from '../resources/monitor.js';
 import { registerLastEventIdHeader, registerSse } from './sse/index.js';
 import type { SseTimers } from './sse/channel.js';
 import type { Masker } from '../config/secrets/index.js';
+import { resolveWebAssets, serveWeb } from './static-web.js';
 import { applySecurityHeaders } from './security/headers.js';
 import {
   assertHostAllowed,
@@ -73,6 +74,8 @@ export interface AppDeps {
     appVersion: string;
     system: Omit<SystemRouteDeps, 'repo' | 'clock' | 'clientIpHeader' | 'dataRoot' | 'resources'>;
   };
+  /** 빌드된 웹(`apps/web/dist`) 폴더. `index.html`이 있으면 `/api`·`/healthz` 밖의 GET을 정적으로 제공 */
+  webRoot?: string;
   /** SSE 출력(이벤트 데이터·로그 항목)에 적용하는 비밀값 마스커(SEC-32) */
   masker?: Masker;
   /** SSE 반복 타이머(시험용 교체). 기본은 실제 타이머 */
@@ -158,7 +161,11 @@ export function buildApp(deps: AppDeps, routes?: RouteRegistrar): FastifyInstanc
     return sendApiError(reply, api, request.id);
   });
 
-  app.setNotFoundHandler((request, reply) => sendApiError(reply, notFound(), request.id));
+  const web = resolveWebAssets(deps.webRoot);
+  app.setNotFoundHandler(async (request, reply) => {
+    if (web && (await serveWeb(web, request, reply))) return reply;
+    return sendApiError(reply, notFound(), request.id);
+  });
 
   // SEC-9: 인증 없이 응답하는 경로. 본문은 `ok`뿐이고 실패 사유는 로그에만 남긴다.
   app.get('/healthz', async (_request, reply) => {
