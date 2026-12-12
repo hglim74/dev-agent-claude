@@ -43,7 +43,7 @@
 - [x] Step 4: claude CLI 계약 시험과 bwrap 확인
 
 ### M1 MVP
-- [ ] Step 5: shared 패키지의 Zod 스키마·상태 값·상수
+- [x] Step 5: shared 패키지의 Zod 스키마·상태 값·상수
 - [ ] Step 6: DB 스키마 1부(사용자·프로젝트·티켓·설정)
 - [ ] Step 7: DB 스키마 2부(코멘트·작업·Git·알림·정리·장애)
 - [ ] Step 8: 설정 계층 병합과 server.env 로드
