@@ -7,6 +7,7 @@ import {
   WizardRunBodySchema,
   type WizardStepKey,
 } from '@devserver/shared';
+import type { ImportService } from '../../workflows/import.js';
 import type { OnboardingService } from '../../workflows/onboarding.js';
 import type { ProjectService } from '../../workflows/project-service.js';
 import { created } from './helpers.js';
@@ -19,8 +20,11 @@ export function registerOnboardingRoutes(
   api: FastifyInstance,
   svc: OnboardingService,
   projects: ProjectService,
+  imp: ImportService,
   opts: { clientIpHeader: string },
 ): void {
+  /** import로 만든 프로젝트의 마법사는 ImportService가 맡는다 */
+  const isImport = (ref: string): boolean => projects.resolve(ref).createdVia === 'import';
   const actor = (request: Parameters<typeof adminId>[0]) => ({
     userId: adminId(request),
     ip: ipOf(request, opts.clientIpHeader),
@@ -43,12 +47,16 @@ export function registerOnboardingRoutes(
   });
 
   api.get<{ Params: { project: string } }>('/projects/:project/wizard', async (request) =>
-    svc.get(request.params.project),
+    isImport(request.params.project)
+      ? imp.get(request.params.project)
+      : svc.get(request.params.project),
   );
 
   api.get<{ Params: { project: string } }>('/projects/:project/wizard/preview', async (request) => {
     const q = parseWith(WizardPreviewQuerySchema, request.query);
-    return svc.preview(request.params.project, q);
+    return isImport(request.params.project)
+      ? imp.preview(request.params.project, q)
+      : svc.preview(request.params.project, q);
   });
 
   api.post<{ Params: { project: string; stepKey: string } }>(
@@ -56,30 +64,39 @@ export function registerOnboardingRoutes(
     { config: { idempotent: true } },
     async (request, reply) => {
       const body = parseWith(WizardRunBodySchema, request.body ?? {});
-      const r = await svc.run(
-        request.params.project,
-        stepKey(request.params.stepKey),
-        body.input,
-        actor(request),
-      );
+      const key = stepKey(request.params.stepKey);
+      const r = isImport(request.params.project)
+        ? await imp.run(request.params.project, key, body.input, actor(request))
+        : await svc.run(request.params.project, key, body.input, actor(request));
       return reply.code(r.status).send(r.step);
     },
   );
 
   api.post<{ Params: { project: string; stepKey: string } }>(
     '/projects/:project/wizard/steps/:stepKey/skip',
-    async (request) => svc.skip(request.params.project, stepKey(request.params.stepKey)),
+    async (request) =>
+      isImport(request.params.project)
+        ? imp.skip(request.params.project, stepKey(request.params.stepKey))
+        : svc.skip(request.params.project, stepKey(request.params.stepKey)),
   );
 
   api.post<{ Params: { project: string } }>(
     '/projects/:project/wizard/finish',
     { config: { idempotent: true } },
-    async (request) => projects.toDto(await svc.finish(request.params.project, actor(request))),
+    async (request) =>
+      projects.toDto(
+        isImport(request.params.project)
+          ? await imp.finish(request.params.project, actor(request))
+          : await svc.finish(request.params.project, actor(request)),
+      ),
   );
 
   api.get<{ Params: { project: string } }>(
     '/projects/:project/wizard/cancel-preview',
-    async (request) => svc.cancelPreview(request.params.project),
+    async (request) =>
+      isImport(request.params.project)
+        ? imp.cancelPreview(request.params.project)
+        : svc.cancelPreview(request.params.project),
   );
 
   api.post<{ Params: { project: string } }>(
@@ -87,9 +104,10 @@ export function registerOnboardingRoutes(
     { config: { idempotent: true } },
     async (request) => {
       const b = parseWith(WizardCancelRequestSchema, request.body ?? {});
-      return svc.cancel(request.params.project, b, actor(request), {
-        assertReauth: reauthChecker(api, request, opts.clientIpHeader),
-      });
+      const assertReauth = reauthChecker(api, request, opts.clientIpHeader);
+      return isImport(request.params.project)
+        ? imp.cancel(request.params.project, b, actor(request), { assertReauth })
+        : svc.cancel(request.params.project, b, actor(request), { assertReauth });
     },
   );
 }

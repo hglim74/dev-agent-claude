@@ -27,6 +27,8 @@ import type { AiAdapter } from '../../adapters/ai/claude-adapter.js';
 import { OnboardingService } from '../../workflows/onboarding.js';
 import { TicketCore } from '../../workflows/ticket-core.js';
 import { registerOnboardingRoutes } from './onboarding.js';
+import { registerImportRoutes } from './import.js';
+import { ImportService } from '../../workflows/import.js';
 
 export interface TicketApiDeps {
   repo: RepoDeps;
@@ -89,6 +91,7 @@ export interface ProjectApiOptions {
 
 export interface ProjectApi {
   onboarding: OnboardingService;
+  importer: ImportService;
   projects: ProjectService;
   settings: SettingsService;
   secrets: SecretService | null;
@@ -145,8 +148,25 @@ export function registerProjectApi(
     settings,
     ai: o.ai,
   });
+  const importer = new ImportService({
+    repo: d.repo,
+    bus: d.bus,
+    dataRoot: d.dataRoot,
+    ctx,
+    git: o.git,
+    gh: o.gh,
+    lockProbe: o.lockProbe,
+    core,
+    projects,
+    settings,
+    onboarding,
+    installDirs: [o.releaseDir, o.systemRepoPath],
+    ai: o.ai,
+  });
   registerProjectRoutes(api, projects, { clientIpHeader: d.clientIpHeader });
-  registerOnboardingRoutes(api, onboarding, projects, { clientIpHeader: d.clientIpHeader });
+  registerOnboardingRoutes(api, onboarding, projects, importer, {
+    clientIpHeader: d.clientIpHeader,
+  });
   registerSettingsRoutes(api, {
     settings,
     projects,
@@ -154,5 +174,6 @@ export function registerProjectApi(
     clientIpHeader: d.clientIpHeader,
   });
   if (secrets) registerSecretRoutes(api, { secrets, projects, clientIpHeader: d.clientIpHeader });
-  return { projects, settings, secrets, onboarding };
+  registerImportRoutes(api, importer, projects, { clientIpHeader: d.clientIpHeader });
+  return { projects, settings, secrets, onboarding, importer };
 }

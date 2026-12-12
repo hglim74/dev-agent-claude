@@ -46,8 +46,12 @@ const STACK_LABEL: Record<ProjectStack, string> = {
   other: '기타',
 };
 
+export function gitignoreLinesFor(stack: ProjectStack): string[] {
+  return [...GITIGNORE_COMMON, ...GITIGNORE_BY_STACK[stack]];
+}
+
 export function gitignoreFor(stack: ProjectStack): string {
-  return `${[...GITIGNORE_COMMON, ...GITIGNORE_BY_STACK[stack]].join('\n')}\n`;
+  return `${gitignoreLinesFor(stack).join('\n')}\n`;
 }
 
 export function claudeMdTemplate(i: TemplateInput): string {

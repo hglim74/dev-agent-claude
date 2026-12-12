@@ -1,0 +1,2 @@
+{"type": "system", "subtype": "init", "session_id": "00000000-0000-4000-8000-000000000003", "model": "fake-model"}
+{"type": "result", "subtype": "success", "is_error": false, "result": "# Legacy App\n\n## 개요\n\n분석으로 만든 지침\n", "session_id": "00000000-0000-4000-8000-000000000003", "num_turns": 1, "total_cost_usd": 0.01, "usage": {"input_tokens": 10, "output_tokens": 5}}

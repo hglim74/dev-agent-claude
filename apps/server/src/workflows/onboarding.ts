@@ -929,6 +929,11 @@ export class OnboardingService {
     const p = this.wizardProject(ref);
     this.assertNotBusy(p);
     this.assertOrder(p, 'finish');
+    return this.completeSetup(p, actor, 'project.onboarding_finish');
+  }
+
+  /** 폴더 점검 → `active` 전환·설정 티켓 종료(온보딩·import 공용, 순서 확인은 호출자가 한다) */
+  async completeSetup(p: ProjectRow, actor: Actor, auditAction: string): Promise<ProjectRow> {
     const check = await checkProjectFolder(
       { git: this.o.git, lockProbe: this.o.lockProbe },
       p.folderPath,
@@ -966,7 +971,7 @@ export class OnboardingService {
       appendAudit(r, {
         actorType: 'admin',
         actorId: actor.userId,
-        action: 'project.onboarding_finish',
+        action: auditAction,
         targetType: 'project',
         targetId: p.id,
         projectId: p.id,
@@ -982,6 +987,47 @@ export class OnboardingService {
   }
 
   // ---- 취소 (03 4.3절) ----
+  /** 취소 때의 DB 정리: 설정 티켓 종료·작업 취소·`deleted`·slug 해제·산출물 되돌림 표시(깃허브 저장소 제외) */
+  abandonSetup(p: ProjectRow, actor: Actor, auditAction: string, after: unknown): void {
+    const outbox = new Outbox();
+    this.o.core.tx((r) => {
+      const t = findSetupTicket(r, p.id);
+      if (t) {
+        const row = getTicket(r, t.id);
+        if (row && row.status === 'open') {
+          this.o.core.applyTransition(
+            r,
+            row,
+            { type: 'wizard_cancel' },
+            this.o.core.buildContext(r, row),
+            {
+              userId: actor.userId,
+              outbox,
+            },
+          );
+        }
+      }
+      for (const j of listJobsOfProject(r, p.id)) finishJob(r, j, 'canceled');
+      updateProjectStatus(r, p.id, 'deleted');
+      releaseSlug(r, p.id);
+      for (const a of listLiveWizardArtifacts(r, p.id)) {
+        if (a.kind !== 'github_repo') markWizardArtifactReverted(r, a.id);
+      }
+      appendAudit(r, {
+        actorType: 'admin',
+        actorId: actor.userId,
+        action: auditAction,
+        targetType: 'project',
+        targetId: p.id,
+        projectId: p.id,
+        before: { status: 'setup' },
+        after,
+        result: 'success',
+        ip: actor.ip,
+      });
+    });
+    this.o.core.flush(outbox);
+  }
 
   cancelPreview(ref: string): {
     artifacts: { kind: string; ref: string; willRevert: boolean; reason: string }[];
@@ -1069,45 +1115,7 @@ export class OnboardingService {
         });
       }
     }
-    // 기록 정리
-    const outbox = new Outbox();
-    this.o.core.tx((r) => {
-      const t = findSetupTicket(r, p.id);
-      if (t) {
-        const row = getTicket(r, t.id);
-        if (row && row.status === 'open') {
-          this.o.core.applyTransition(
-            r,
-            row,
-            { type: 'wizard_cancel' },
-            this.o.core.buildContext(r, row),
-            {
-              userId: actor.userId,
-              outbox,
-            },
-          );
-        }
-      }
-      for (const j of listJobsOfProject(r, p.id)) finishJob(r, j, 'canceled');
-      updateProjectStatus(r, p.id, 'deleted');
-      releaseSlug(r, p.id);
-      for (const a of listLiveWizardArtifacts(r, p.id)) {
-        if (a.kind !== 'github_repo') markWizardArtifactReverted(r, a.id);
-      }
-      appendAudit(r, {
-        actorType: 'admin',
-        actorId: actor.userId,
-        action: 'project.onboarding_cancel',
-        targetType: 'project',
-        targetId: p.id,
-        projectId: p.id,
-        before: { status: 'setup' },
-        after: { deleteRepo: body.deleteRepo },
-        result: 'success',
-        ip: actor.ip,
-      });
-    });
-    this.o.core.flush(outbox);
+    this.abandonSetup(p, actor, 'project.onboarding_cancel', { deleteRepo: body.deleteRepo });
     results.unshift({
       target: 'registration',
       ok: true,

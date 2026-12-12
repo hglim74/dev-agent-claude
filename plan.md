@@ -66,7 +66,7 @@
 - [x] Step 25: 병렬 배정·의존성 판정·시험 포트
 - [x] Step 26: 프로젝트 CRUD·설정·삭제와 기본 프로젝트
 - [x] Step 27: 온보딩 마법사 백엔드
-- [ ] Step 28: 기존 프로젝트 import 백엔드
+- [x] Step 28: 기존 프로젝트 import 백엔드
 - [ ] Step 29: 디스크 정리 엔진과 API
 - [ ] Step 30: 알림 모듈(앱·웹 푸시·Slack 발송 전용)
 - [ ] Step 31: 이슈 처리 흐름(no_change·no_action) 연결

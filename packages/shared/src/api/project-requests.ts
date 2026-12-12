@@ -123,3 +123,39 @@ export const WizardPreviewQuerySchema = z.object({
 });
 export const WizardCancelRequestSchema = z.object({ deleteRepo: z.boolean().default(false) });
 export type WizardCancelRequest = z.infer<typeof WizardCancelRequestSchema>;
+
+// ───────── 기존 프로젝트 import (12 4.3절, 03 6절) ─────────
+
+export const ImportDetectRequestSchema = z.object({ path: z.string().min(1).max(4096) });
+export type ImportDetectRequest = z.infer<typeof ImportDetectRequestSchema>;
+
+export const DirectoriesQuerySchema = z.object({ path: z.string().min(1).max(4096).optional() });
+
+export const ImportStartRequestSchema = z.object({
+  path: z.string().min(1).max(4096),
+  name: z.string().trim().min(1).max(60),
+  slug: z.string().regex(SLUG_RE, 'slug 형식이 올바르지 않습니다(소문자·숫자·하이픈, 2~40자)'),
+  stack: z.enum(PROJECT_STACKS),
+  ticketPrefix: z.string().regex(TICKET_PREFIX_RE, '접두어는 대문자·숫자 2~10자(첫 글자 대문자)'),
+  defaultBranch: z.string().trim().min(1).max(255),
+  description: z.string().max(500).default(''),
+  set: z.record(z.string(), z.unknown()).default({}),
+});
+export type ImportStartRequest = z.infer<typeof ImportStartRequestSchema>;
+
+/** 6.4절 선택적 보완 항목 */
+export const SUPPLEMENT_ITEMS = [
+  'git_init',
+  'standard_files',
+  'gitignore',
+  'claude_md',
+  'github_repo',
+] as const;
+export type SupplementItem = (typeof SUPPLEMENT_ITEMS)[number];
+
+export const SupplementInputSchema = z.object({
+  items: z.array(z.enum(SUPPLEMENT_ITEMS)).max(SUPPLEMENT_ITEMS.length).default([]),
+  claudeMdContent: z.string().min(1).max(200_000).optional(),
+  github: GithubRepoInputSchema.optional(),
+});
+export type SupplementInput = z.infer<typeof SupplementInputSchema>;
