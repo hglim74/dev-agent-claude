@@ -44,7 +44,7 @@
 
 ### M1 MVP
 - [x] Step 5: shared 패키지의 Zod 스키마·상태 값·상수
-- [ ] Step 6: DB 스키마 1부(사용자·프로젝트·티켓·설정)
+- [x] Step 6: DB 스키마 1부(사용자·프로젝트·티켓·설정)
 - [ ] Step 7: DB 스키마 2부(코멘트·작업·Git·알림·정리·장애)
 - [ ] Step 8: 설정 계층 병합과 server.env 로드
 - [ ] Step 9: 서버 로그·마스킹·비밀값 암호화
@@ -144,6 +144,7 @@
 - 검증: 임시 SQLite에서 마이그레이션 적용·재적용 멱등 시험, 제약 위반 시험, `npm run verify` 통과.
 
 ### Step 7
+- (Step 6에서 이월) `ticket_events.run_id`·`plans.source_run_id`에 `runs(id) ON DELETE SET NULL` FK를 이 단계 마이그레이션에서 테이블 재작성(07 5절 4번)으로 추가하고 `schema/tickets.ts`에 `references`를 반영.
 - 담당 문서: 07 3.5~3.13절, 6절. (W1-1)
 - 대상: comments, attachments, questions, approvals, jobs, runs, ai sessions, branches, commits, spec revisions, releases(테이블만), notifications, push subscriptions, events, audit log(수정·삭제 금지 트리거), idempotency_keys, cleanup_runs·cleanup_items, incidents, self_updates 스키마·마이그레이션·저장소 함수.
 - 구현: `ux_jobs_running_merge` 등 07의 부분 고유 인덱스, 보존 정책(알림 90일·이벤트 24시간·incidents 90일)용 정리 함수.

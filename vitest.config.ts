@@ -1,10 +1,19 @@
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
 
 // unit: *.test.ts, int: *.int.test.ts (분리 실행). 커버리지 기준은 17 2.1절.
+// 워크스페이스 패키지는 빌드 없이 소스를 직접 쓴다(tsc는 customConditions로 같은 효과).
+const resolve = {
+  alias: {
+    '@devserver/shared': fileURLToPath(new URL('./packages/shared/src/index.ts', import.meta.url)),
+  },
+};
+
 export default defineConfig({
   test: {
     projects: [
       {
+        resolve,
         test: {
           name: 'unit',
           setupFiles: ['./apps/server/test/harness/setup.ts'],
@@ -13,6 +22,7 @@ export default defineConfig({
         },
       },
       {
+        resolve,
         test: {
           name: 'int',
           setupFiles: ['./apps/server/test/harness/setup.ts'],

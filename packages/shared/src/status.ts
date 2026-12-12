@@ -191,3 +191,67 @@ export function isConsistentWaiting(
 export function isApprovalStatus(status: TicketStatus): boolean {
   return status === 'spec_approval' || status === 'release_approval';
 }
+
+// 07 3.2절: 프로젝트·온보딩·비밀정보 열거값. DB CHECK와 같은 목록.
+export const PROJECT_STACKS = ['flutter', 'android', 'node', 'other'] as const;
+export type ProjectStack = (typeof PROJECT_STACKS)[number];
+
+export const PROJECT_STATUSES = ['setup', 'active', 'archived', 'deleted'] as const;
+export type ProjectStatus = (typeof PROJECT_STATUSES)[number];
+
+export const PROJECT_CREATED_VIA = ['onboarding', 'import', 'system'] as const;
+export type ProjectCreatedVia = (typeof PROJECT_CREATED_VIA)[number];
+
+export const WIZARD_STEP_KEYS = [
+  'basic',
+  'folder',
+  'claude_init',
+  'github',
+  'settings',
+  'select',
+  'detect',
+  'confirm',
+  'supplement',
+  'finish',
+] as const;
+export type WizardStepKey = (typeof WIZARD_STEP_KEYS)[number];
+
+export const WIZARD_STEP_STATES = ['pending', 'running', 'done', 'failed', 'skipped'] as const;
+export type WizardStepState = (typeof WIZARD_STEP_STATES)[number];
+
+export const WIZARD_ARTIFACT_KINDS = [
+  'dir',
+  'file',
+  'appended_lines',
+  'git_init',
+  'commit',
+  'github_repo',
+] as const;
+export type WizardArtifactKind = (typeof WIZARD_ARTIFACT_KINDS)[number];
+
+export const TRASH_KINDS = ['project_folder', 'worktree'] as const;
+export type TrashKind = (typeof TRASH_KINDS)[number];
+
+export const SECRET_STORAGES = ['env', 'file', 'db'] as const;
+export type SecretStorage = (typeof SECRET_STORAGES)[number];
+
+export const SETTING_SCOPES = ['global', 'project', 'ticket'] as const;
+export type SettingScope = (typeof SETTING_SCOPES)[number];
+
+export const TICKET_RELATION_KINDS = ['depends_on', 'relates'] as const;
+export type TicketRelationKind = (typeof TICKET_RELATION_KINDS)[number];
+
+export const TICKET_EVENT_KINDS = ['transition', 'waiting', 'field', 'relation', 'apply'] as const;
+export type TicketEventKind = (typeof TICKET_EVENT_KINDS)[number];
+
+export const EVENT_ACTORS = ['human', 'system', 'ai'] as const;
+export type EventActor = (typeof EVENT_ACTORS)[number];
+
+export const PLAN_KINDS = ['impl', 'spec'] as const;
+export type PlanKind = (typeof PLAN_KINDS)[number];
+
+export const PLAN_ITEM_STATES = ['pending', 'done', 'canceled'] as const;
+export type PlanItemState = (typeof PLAN_ITEM_STATES)[number];
+
+export const DOC_ACTIONS = ['create', 'modify', 'delete'] as const;
+export type DocAction = (typeof DOC_ACTIONS)[number];

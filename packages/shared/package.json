@@ -7,5 +7,12 @@
   "types": "dist/index.d.ts",
   "dependencies": {
     "zod": "^4.6.7"
+  },
+  "exports": {
+    ".": {
+      "@devserver/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
   }
 }

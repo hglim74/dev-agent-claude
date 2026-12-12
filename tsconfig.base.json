@@ -14,6 +14,7 @@
     "isolatedModules": true,
     "verbatimModuleSyntax": true,
     "declaration": true,
-    "sourceMap": true
+    "sourceMap": true,
+    "customConditions": ["@devserver/source"]
   }
 }
