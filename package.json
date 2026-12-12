@@ -1,0 +1,42 @@
+{
+  "name": "devserver",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "workspaces": [
+    "apps/server",
+    "apps/web",
+    "packages/shared"
+  ],
+  "scripts": {
+    "lint": "eslint . && prettier --check .",
+    "format": "prettier --write .",
+    "typecheck": "tsc --noEmit -p apps/server && tsc --noEmit -p apps/web && tsc --noEmit -p packages/shared",
+    "test:unit": "vitest run --project unit --passWithNoTests",
+    "test:int": "vitest run --project int --passWithNoTests",
+    "test:e2e": "echo 'test:e2e: 아직 없음 (Step 17 이후 Playwright)' && exit 0",
+    "test:sandbox": "echo 'test:sandbox: 아직 없음' && exit 0",
+    "test:contract": "echo 'test:contract: 아직 없음' && exit 0",
+    "test:load": "echo 'test:load: 아직 없음' && exit 0",
+    "build": "tsc -p apps/server && tsc -p apps/web && tsc -p packages/shared",
+    "dev": "echo 'dev: 서버·웹 구현 후 연결' && exit 0",
+    "verify": "npm run lint && npm run typecheck && npm run test:unit && npm run test:int"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.5",
+    "@types/node": "^22.20.8",
+    "@vitest/coverage-v8": "^5.1.2",
+    "eslint": "^9.39.5",
+    "eslint-config-prettier": "^10.2.0",
+    "eslint-import-resolver-typescript": "^4.4.6",
+    "eslint-plugin-import": "^2.32.0",
+    "eslint-plugin-prettier": "^5.5.7",
+    "prettier": "^3.10.2",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.75.0",
+    "vitest": "^5.1.2"
+  }
+}

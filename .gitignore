@@ -1,0 +1,7 @@
+node_modules/
+dist/
+coverage/
+.claude-plan-logs/
+.claude-spec-logs/
+.claude-loop-task-logs/
+*.log

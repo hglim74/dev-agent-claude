@@ -78,3 +78,4 @@
 - W3-6 `devserver-rootd`(권한 도우미)는 DM-8 미해결이므로 계획에 넣지 않고, 디스크 정리는 "도우미 없음" 경로(ERR-CLN-5)만 구현한다. M4 인수 문서에 "미판정: DM-8"로 남긴다.
 - 계약 시험(`test:contract`)은 시험 코드를 작성하고 실제 `claude` 호출이 가능하면 1회 실행해 고정 샘플을 저장한다. 불가하면 기존 스크립트 로그 문구로 만든 샘플을 "추정"으로 표시하고 사람 실행 항목으로 남긴다.
 - 시스템 설치(sudo·systemd·Caddy·polkit)는 실행하지 않고 `deploy/` 파일과 `docs/install.md`만 만든다. Playwright 브라우저를 설치할 수 없으면 E2E 실행을 사람 확인 항목으로 기록한다.
+- (구현 Step 1) `eslint-plugin-import`가 ESLint 10을 지원하지 않아 ESLint 9.x로 고정, TypeScript 6·Vitest 5 최신 안정판 사용. 테스트 파일이 없어도 통과하도록 `--passWithNoTests`, 미구현 `test:e2e` 등은 자리 표시 스크립트로 둠. `*.md`는 Prettier 검사 제외.

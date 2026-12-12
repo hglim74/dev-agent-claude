@@ -37,7 +37,7 @@
 ## 단계별 작업 체크리스트
 
 ### M0 선행 확인·시험 골격
-- [ ] Step 1: npm workspaces와 린트·타입·Vitest·verify 골격
+- [x] Step 1: npm workspaces와 린트·타입·Vitest·verify 골격
 - [ ] Step 2: 주입 인터페이스와 시험 공통 setup(NB-1·2·5)
 - [ ] Step 3: 가짜 claude·gh 실행 파일과 bare 저장소 도우미
 - [ ] Step 4: claude CLI 계약 시험과 bwrap 확인
