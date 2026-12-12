@@ -34,6 +34,8 @@ import { LinuxResourceProbe } from './resources/probe-linux.js';
 import type { ResourceStatusProvider } from './resources/monitor.js';
 import type { ExecutorMap } from './engine/job-runner.js';
 import { TicketCore } from './workflows/ticket-core.js';
+import { IssueFlow } from './workflows/issue-flow.js';
+import { PausedWorktrees, ProjectGitMutex } from './engine/git/index.js';
 import { createQueueBridge, createScriptLockHooks } from './workflows/queue-bridge.js';
 import {
   FlockHolder,
@@ -204,6 +206,20 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
         onError: (err, info) =>
           queueLog.warn('queue.script_lock_failed', '스크립트 락 처리 오류', { err, ...info }),
       });
+      const spawner = new SystemSpawner(procs);
+      // 05 5절: AI 실행기가 주입되면 이슈 흐름(분석→계획→하위 티켓→구현→머지)의 실행기·전이 훅을 켠다.
+      const flow = o.ai
+        ? new IssueFlow({
+            core,
+            ai: o.ai,
+            gitCtx: { git, mutex: new ProjectGitMutex(), paused: new PausedWorktrees(), repo },
+            spawner,
+            dataRoot: env.DATA_ROOT,
+            homeDir,
+            log: serverLog.module('workflows'),
+            limits: () => (supervisor as QueueSupervisor).limitCoordinator,
+          })
+        : null;
       supervisor = new QueueSupervisor({
         repo,
         onShutdown: () => scriptLocks.releaseAll(),
@@ -218,8 +234,8 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
         log: queueLog,
         procs,
         bus,
-        executors: o.executors,
-        runnerHooks: bridge.runnerHooks,
+        executors: { ...flow?.executors(), ...o.executors },
+        runnerHooks: { ...bridge.runnerHooks, ...flow?.hooks() },
         recoveryHooks: bridge.recoveryHooks,
         graceMs: o.graceMs,
       });

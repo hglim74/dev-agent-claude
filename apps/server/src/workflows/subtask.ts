@@ -1,0 +1,120 @@
+import { createHash } from 'node:crypto';
+import { and, eq, isNull } from 'drizzle-orm';
+import type { NormalizedPlanItem } from '@devserver/shared';
+import type { RepoDeps } from '../db/repos/deps.js';
+import {
+  addRelation,
+  appendTicketEvent,
+  createTicket,
+  maxPlanOrder,
+  type TicketRow,
+} from '../db/repos/index.js';
+import { planItems, plans } from '../db/schema/index.js';
+import type { TicketCore } from './ticket-core.js';
+
+// 04 3절·08 6.4절: `impl_plan` 결과를 계획 이력(`plans`·`plan_items`)과 하위 티켓으로 옮긴다.
+// 하위 티켓은 `open`으로 만들고 작업을 바로 등록한다. 상위가 `implementing`이 되기 전에는 스케줄러의
+// 착수 조건(19 3.2절 1번)이 막으므로 별도 "시작" 단계가 필요 없다.
+
+export interface CreatedSubtasks {
+  planId: string;
+  revision: number;
+  subtasks: TicketRow[];
+}
+
+/** 계획 이력 1건을 저장하고(이전 계획은 대체됨 표시) 항목마다 하위 티켓과 선행 관계, 첫 작업을 만든다. */
+export function createPlanAndSubtasks(
+  core: TicketCore,
+  r: RepoDeps,
+  parent: TicketRow,
+  input: { runId: string | null; items: readonly NormalizedPlanItem[] },
+): CreatedSubtasks {
+  const now = r.clock.now();
+  const prev = r.db
+    .select()
+    .from(plans)
+    .where(and(eq(plans.ticketId, parent.id), eq(plans.kind, 'impl')))
+    .all();
+  const revision = prev.reduce((m, p) => Math.max(m, p.revision), 0) + 1;
+  for (const p of prev) {
+    if (p.supersededAt === null) {
+      r.db.update(plans).set({ supersededAt: now }).where(eq(plans.id, p.id)).run();
+    }
+  }
+  const resultHash = createHash('sha256').update(JSON.stringify(input.items)).digest('hex');
+  const plan = r.db
+    .insert(plans)
+    .values({
+      id: r.ids.next(),
+      ticketId: parent.id,
+      kind: 'impl',
+      revision,
+      sourceRunId: input.runId,
+      resultHash,
+      createdAt: now,
+    })
+    .returning()
+    .get();
+
+  const bySeq = new Map<number, TicketRow>();
+  const base = maxPlanOrder(r, parent.id);
+  const sorted = [...input.items].sort((a, b) => a.seq - b.seq);
+  sorted.forEach((item, i) => {
+    const sub = createTicket(r, {
+      projectId: parent.projectId,
+      type: 'subtask',
+      title: item.title,
+      description: item.detail,
+      priority: parent.priority,
+      origin: 'admin',
+      parentId: parent.id,
+      planOrder: base + i + 1,
+      persona: item.persona,
+      changeFiles: item.changeFiles,
+      createdBy: null,
+    });
+    bySeq.set(item.seq, sub);
+    r.db
+      .insert(planItems)
+      .values({
+        id: r.ids.next(),
+        planId: plan.id,
+        seq: item.seq,
+        title: item.title,
+        detailJson: JSON.stringify({
+          detail: item.detail,
+          dependsOn: item.dependsOn,
+          persona: item.persona,
+          changeFiles: item.changeFiles,
+        }),
+        subtaskId: sub.id,
+      })
+      .run();
+    appendTicketEvent(r, {
+      ticketId: sub.id,
+      kind: 'transition',
+      actor: 'ai',
+      event: 'create',
+      toValue: 'open/none/-',
+    });
+  });
+  for (const item of sorted) {
+    const sub = bySeq.get(item.seq) as TicketRow;
+    for (const d of item.dependsOn) {
+      const dep = bySeq.get(d);
+      if (dep) addRelation(r, sub.id, dep.id, 'depends_on');
+    }
+  }
+  const subtasks = sorted.map((i) => bySeq.get(i.seq) as TicketRow);
+  for (const sub of subtasks) core.registerJob(r, sub);
+  return { planId: plan.id, revision, subtasks };
+}
+
+/** 하위 티켓 구현이 끝난 항목을 계획 이력에서 `done`으로 표시한다. */
+export function markPlanItemDone(r: RepoDeps, subtaskId: string, commitSha: string | null): void {
+  r.db
+    .update(planItems)
+    .set({ state: 'done', commitSha })
+    .where(and(eq(planItems.subtaskId, subtaskId), isNull(planItems.commitSha)))
+    .run();
+}
