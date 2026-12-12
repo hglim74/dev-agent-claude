@@ -66,7 +66,14 @@ import { NotificationService, notifySettingsReader } from './notify/index.js';
 import { recoverCleanup } from './cleanup/recovery.js';
 import { ProcOpenPaths, type OpenPathsProbe } from './cleanup/proc-open.js';
 import type { CleanupEnv } from './cleanup/types.js';
-import { createAccessLogger, createServerLogger, ensurePrivateDir } from './logging/index.js';
+import { SystemToolProbe, type ToolProbe } from './adapters/host/tool-probe.js';
+import { LogMaintenance } from './logs/index.js';
+import {
+  createAccessLogger,
+  createClientErrorLogger,
+  createServerLogger,
+  ensurePrivateDir,
+} from './logging/index.js';
 
 // 02 8.3절 기동 순서: 설정 → DB 마이그레이션 → 복구 → 서버 listen(127.0.0.1) → READY=1 → 배정 시작.
 // 종료(SIGTERM·SIGINT)는 lifecycle.ts의 순서를 따른다.
@@ -121,6 +128,10 @@ export interface StartOptions {
   };
   /** 알림(04 11절). 시험은 가짜 푸시·Slack 발송기를 넣고, 주기 처리는 운영(`main`)만 켠다 */
   notify?: { push?: PushSender; slack?: SlackSender; autoStart?: boolean };
+  /** 시스템 상태의 도구 점검(시험용 교체). 기본은 실제 `--version` 실행 */
+  tools?: ToolProbe;
+  /** 로그 로테이션·보존 작업. 주기 실행은 운영(`main`)만 켠다 */
+  logs?: { autoStart?: boolean };
   /** 온보딩 `claude_init` 실행기. 샌드박스 연결 전에는 운영 기본값이 없다(3단계는 503, 건너뛰기 가능) */
   ai?: AiAdapter;
 }
@@ -134,6 +145,7 @@ export interface RunningServer {
   stop(reason?: string): Promise<void>;
   cleanup: CleanupRunner;
   notifications: NotificationService;
+  logMaintenance: LogMaintenance;
 }
 
 export async function startServer(o: StartOptions): Promise<RunningServer> {
@@ -162,6 +174,7 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
   ensurePrivateDir(env.DATA_ROOT, path.dirname(env.DATA_ROOT));
   const serverLog = createServerLogger(logOpts);
   const accessLog = createAccessLogger(logOpts);
+  const clientErrorLog = createClientErrorLogger(logOpts);
   const log = serverLog.module('http');
   log.info('server.starting', '서버를 시작합니다.');
 
@@ -306,10 +319,18 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
     db.close();
     serverLog.close();
     accessLog.close();
+    clientErrorLog.close();
     lag.stop();
     throw err;
   }
 
+  const logMaintenance = new LogMaintenance({
+    repo: { db: db.db, clock, ids },
+    dataRoot: env.DATA_ROOT,
+    clock,
+    log: serverLog.module('workflows'),
+  });
+  const diskProbe = o.cleanup?.disk ?? new SystemDiskProbe();
   const health = createHealthCheck({ sqlite: db.sqlite, lag });
   const app = buildApp(
     {
@@ -327,6 +348,26 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
       cleanup: cleanupRunner,
       notifications: { vapidPublicKey: env.VAPID_PUBLIC_KEY },
       masker,
+      ops: {
+        serverLog,
+        clientErrors: clientErrorLog,
+        appVersion: APP_VERSION,
+        system: {
+          disk: diskProbe,
+          tools: o.tools ?? new SystemToolProbe(),
+          logs: logMaintenance,
+          version: { tag: APP_VERSION, commit: null },
+          slackConfigured: Boolean(
+            (env.SLACK_BOT_TOKEN && env.SLACK_CHANNEL) || env.SLACK_WEBHOOK_URL,
+          ),
+          helpers: async () => ({
+            rootd: await cleanupRunner.rootdStatus(),
+            updater: 'not_installed',
+            monitor: 'not_installed',
+          }),
+          onDispatchChanged: () => (supervisor as QueueSupervisor).scheduler?.trigger(),
+        },
+      },
       projectApi: {
         homeDir,
         git,
@@ -366,6 +407,7 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
   supervisor.startAssigning();
   if (o.cleanup?.autoStart) cleanupRunner.start();
   if (o.notify?.autoStart) notifications.start();
+  if (o.logs?.autoStart) logMaintenance.start();
   log.info('server.started', '서버가 요청을 받기 시작했습니다.', { port });
 
   const shutdown = createShutdown({
@@ -378,6 +420,7 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
       closeResources: async () => {
         wdTimer?.cancel();
         await cleanupRunner.stop();
+        await logMaintenance.stop();
         unattachNotify();
         await notifications.stop();
         await app.close();
@@ -385,6 +428,7 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
         lag.stop();
         serverLog.close();
         accessLog.close();
+        clientErrorLog.close();
       },
     },
   });
@@ -397,6 +441,7 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
     db,
     cleanup: cleanupRunner,
     notifications,
+    logMaintenance,
     stop: (r = 'stop') => shutdown(r),
   };
 }
@@ -444,6 +489,7 @@ export async function main(): Promise<void> {
         masterKey: loadMasterKey(),
         cleanup: { autoStart: true },
         notify: { autoStart: true },
+        logs: { autoStart: true },
       }),
     );
   } catch (e) {

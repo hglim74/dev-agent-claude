@@ -14,6 +14,11 @@ import { registerProjectApi, registerTicketApi, type ProjectApiOptions } from '.
 import { registerSystemResourcesRoute } from './routes/system-resources.js';
 import { registerCleanupRoutes } from './routes/cleanup.js';
 import { registerNotificationRoutes } from './routes/notifications.js';
+import { registerRunRoutes } from './routes/runs.js';
+import { registerLogRoutes } from './routes/logs.js';
+import { registerDashboardRoutes } from './routes/dashboard.js';
+import { registerSystemRoutes, type SystemRouteDeps } from './routes/system.js';
+import type { ClientErrorLogger, ServerLogger } from '../logging/index.js';
 import type { CleanupRunner } from '../cleanup/runner.js';
 import type { ResourceStatusProvider } from '../resources/monitor.js';
 import { registerLastEventIdHeader, registerSse } from './sse/index.js';
@@ -61,6 +66,13 @@ export interface AppDeps {
   notifications?: { vapidPublicKey: string | null };
   /** 있으면 `GET /system/resources`(12 11.4절)를 건다 */
   resources?: ResourceStatusProvider;
+  /** 있으면 로그·시스템 상태 API(12 11.3절)를 건다(`dataRoot` 필요) */
+  ops?: {
+    serverLog: Pick<ServerLogger, 'setLevel' | 'enableTemporaryDebug'>;
+    clientErrors: Pick<ClientErrorLogger, 'log'>;
+    appVersion: string;
+    system: Omit<SystemRouteDeps, 'repo' | 'clock' | 'clientIpHeader' | 'dataRoot' | 'resources'>;
+  };
   /** SSE 출력(이벤트 데이터·로그 항목)에 적용하는 비밀값 마스커(SEC-32) */
   masker?: Masker;
   /** SSE 반복 타이머(시험용 교체). 기본은 실제 타이머 */
@@ -189,6 +201,31 @@ export function buildApp(deps: AppDeps, routes?: RouteRegistrar): FastifyInstanc
           registerNotificationRoutes(api, {
             repo: deps.repo,
             vapidPublicKey: deps.notifications.vapidPublicKey,
+          });
+        }
+        if (deps.dataRoot) {
+          registerRunRoutes(api, { repo: deps.repo, dataRoot: deps.dataRoot, masker: deps.masker });
+          registerDashboardRoutes(api, { repo: deps.repo, resources: deps.resources ?? null });
+        }
+        if (deps.dataRoot && deps.ops) {
+          registerLogRoutes(api, {
+            repo: deps.repo,
+            dataRoot: deps.dataRoot,
+            clock: deps.clock,
+            clientIpHeader: deps.clientIpHeader,
+            masker: deps.masker,
+            serverLog: deps.ops.serverLog,
+            clientErrors: deps.ops.clientErrors,
+            appVersion: deps.ops.appVersion,
+            toolVersions: () => null,
+          });
+          registerSystemRoutes(api, {
+            ...deps.ops.system,
+            repo: deps.repo,
+            clock: deps.clock,
+            clientIpHeader: deps.clientIpHeader,
+            dataRoot: deps.dataRoot,
+            resources: deps.resources ?? null,
           });
         }
         if (deps.resources) registerSystemResourcesRoute(api, deps.resources);

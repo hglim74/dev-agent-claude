@@ -17,3 +17,4 @@ export * from './auth.js';
 export * from './project-secrets.js';
 export * from './trash.js';
 export * from './wizard.js';
+export * from './ops-queries.js';

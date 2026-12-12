@@ -68,6 +68,7 @@ export const API_ERROR_STATUS = {
   state_conflict: 409,
   stale_target: 409,
   cleanup_running: 409,
+  update_in_progress: 409,
   candidate_expired: 409,
   protected_target: 409,
   not_removable: 409,
