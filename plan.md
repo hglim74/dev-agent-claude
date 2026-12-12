@@ -47,7 +47,7 @@
 - [x] Step 6: DB 스키마 1부(사용자·프로젝트·티켓·설정)
 - [x] Step 7: DB 스키마 2부(코멘트·작업·Git·알림·정리·장애)
 - [x] Step 8: 설정 계층 병합과 server.env 로드
-- [ ] Step 9: 서버 로그·마스킹·비밀값 암호화
+- [x] Step 9: 서버 로그·마스킹·비밀값 암호화
 - [ ] Step 10: Fastify 기동·종료 골격과 API 공통 규칙
 - [ ] Step 11: 인증·TOTP·세션·CSRF·감사와 devserver admin
 - [ ] Step 12: 워크플로우 상태 머신
