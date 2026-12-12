@@ -1,4 +1,4 @@
-import type { FastifyReply, FastifyRequest } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import '@fastify/multipart';
 import type { IncomingFile } from '../../workflows/attachment-store.js';
 import { svcError } from '../../workflows/errors.js';
@@ -66,4 +66,13 @@ export function contentDisposition(kind: 'inline' | 'attachment', fileName: stri
 
 export function created<T>(reply: FastifyReply, body: T): FastifyReply {
   return reply.code(201).send(body);
+}
+
+/** `재인증` 권한: 최근 10분 안의 재인증을 요구한다(SEC-8). 인증 계층이 없으면 건너뛴다. */
+export function reauthChecker(
+  api: FastifyInstance,
+  request: FastifyRequest,
+  header: string,
+): () => void {
+  return () => api.authz?.service.assertReauth(request.authSession, request, ipOf(request, header));
 }

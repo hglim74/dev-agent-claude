@@ -177,3 +177,19 @@ export function listLiveSpecApprovals(
     )
     .all();
 }
+
+/** 프로젝트의 티켓 브랜치(worktree 경로 포함) 중 정리되지 않은 것(`active`·`preserved`) */
+export function listLiveBranchesByProject(
+  deps: RepoDeps,
+  projectId: string,
+): (TicketBranchRow & { ticketKey: string })[] {
+  return deps.db
+    .select({ b: ticketBranches, ticketKey: tickets.key })
+    .from(ticketBranches)
+    .innerJoin(tickets, eq(tickets.id, ticketBranches.ticketId))
+    .where(
+      and(eq(tickets.projectId, projectId), inArray(ticketBranches.state, ['active', 'preserved'])),
+    )
+    .all()
+    .map((r) => ({ ...r.b, ticketKey: r.ticketKey }));
+}

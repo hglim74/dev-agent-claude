@@ -697,3 +697,18 @@ export function clearResourcePauseMark(deps: RepoDeps, id: string): void {
     .where(eq(jobs.id, id))
     .run();
 }
+
+/** 프로젝트의 진행 중·대기 중 작업(`queued`·`running`·`waiting`) */
+export function listActiveJobsByProject(deps: RepoDeps, projectId: string): JobRow[] {
+  return deps.db
+    .select()
+    .from(jobs)
+    .where(
+      and(
+        eq(jobs.projectId, projectId),
+        or(eq(jobs.state, 'queued'), eq(jobs.state, 'running'), eq(jobs.state, 'waiting')),
+      ),
+    )
+    .orderBy(asc(jobs.createdAt), asc(jobs.id))
+    .all();
+}

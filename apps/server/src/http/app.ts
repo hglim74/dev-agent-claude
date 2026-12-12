@@ -10,7 +10,7 @@ import type { HealthCheck } from './health.js';
 import { registerAuth } from './auth/plugin.js';
 import { AuthService, type AuthOptions } from './auth/service.js';
 import { registerIdempotency } from './idempotency.js';
-import { registerTicketApi } from './routes/index.js';
+import { registerProjectApi, registerTicketApi, type ProjectApiOptions } from './routes/index.js';
 import { registerSystemResourcesRoute } from './routes/system-resources.js';
 import type { ResourceStatusProvider } from '../resources/monitor.js';
 import { registerLastEventIdHeader, registerSse } from './sse/index.js';
@@ -50,6 +50,8 @@ export interface AppDeps {
   dataRoot?: string;
   /** 지원하는 마일스톤(티켓 유형 게이트). 기본 `CURRENT_MILESTONE` */
   milestone?: Milestone;
+  /** 있으면 프로젝트·설정·비밀정보 API(12 4.1·4.4절)를 건다(`dataRoot` 필요) */
+  projectApi?: ProjectApiOptions;
   /** 있으면 `GET /system/resources`(12 11.4절)를 건다 */
   resources?: ResourceStatusProvider;
   /** SSE 출력(이벤트 데이터·로그 항목)에 적용하는 비밀값 마스커(SEC-32) */
@@ -161,6 +163,19 @@ export function buildApp(deps: AppDeps, routes?: RouteRegistrar): FastifyInstanc
             dataRoot: deps.dataRoot,
             clientIpHeader: deps.clientIpHeader,
             ...(deps.milestone ? { milestone: deps.milestone } : {}),
+          });
+        }
+        if (deps.dataRoot && deps.projectApi) {
+          registerProjectApi(api, {
+            repo: deps.repo,
+            bus: deps.bus,
+            dataRoot: deps.dataRoot,
+            clientIpHeader: deps.clientIpHeader,
+            options: {
+              ...deps.projectApi,
+              ...(deps.auth ? { masterKey: deps.auth.masterKey } : {}),
+              ...(deps.masker ? { masker: deps.masker } : {}),
+            },
           });
         }
         if (deps.resources) registerSystemResourcesRoute(api, deps.resources);

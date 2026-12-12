@@ -14,6 +14,15 @@ import { registerAttachmentRoutes } from './attachments.js';
 import { registerCommentRoutes } from './comments.js';
 import { registerQuestionRoutes } from './questions.js';
 import { registerTicketRoutes } from './tickets.js';
+import { registerProjectRoutes } from './projects.js';
+import { registerSecretRoutes } from './secrets.js';
+import { registerSettingsRoutes } from './settings.js';
+import type { GhCli, GitCli } from '../../adapters/git/index.js';
+import type { LockProbe } from '../../adapters/process/flock.js';
+import type { Masker, ServerEnv } from '../../config/index.js';
+import { ProjectService } from '../../workflows/project-service.js';
+import { SecretService } from '../../workflows/secret-service.js';
+import { SettingsService } from '../../workflows/settings-service.js';
 
 export interface TicketApiDeps {
   repo: RepoDeps;
@@ -55,4 +64,73 @@ export async function registerTicketApi(
   registerApprovalRoutes(api, dialog, { clientIpHeader: d.clientIpHeader });
   registerAttachmentRoutes(api, dialog);
   return { tickets, dialog };
+}
+
+/** 프로젝트·설정·비밀정보 API(12 4.1·4.4절)에 필요한 외부 의존 */
+export interface ProjectApiOptions {
+  homeDir: string;
+  git: GitCli;
+  gh: GhCli;
+  lockProbe: LockProbe;
+  /** `SYSTEM_REPO_PATH` */
+  systemRepoPath: string;
+  /** 실행본 폴더(`~/apps/devserver/`) */
+  releaseDir: string;
+  env: Partial<ServerEnv>;
+  masterKey?: Buffer;
+  masker?: Masker;
+}
+
+export interface ProjectApi {
+  projects: ProjectService;
+  settings: SettingsService;
+  secrets: SecretService | null;
+}
+
+/** 12 4.1·4.4절 엔드포인트(프로젝트·설정·비밀정보)를 `/api/v1` 아래에 등록한다. */
+export function registerProjectApi(
+  api: FastifyInstance,
+  d: {
+    repo: RepoDeps;
+    bus: EventBus;
+    dataRoot: string;
+    clientIpHeader: string;
+    options: ProjectApiOptions;
+  },
+): ProjectApi {
+  const o = d.options;
+  const ctx = { dataRoot: d.dataRoot, homeDir: o.homeDir };
+  const projects = new ProjectService({
+    repo: d.repo,
+    bus: d.bus,
+    dataRoot: d.dataRoot,
+    ctx,
+    git: o.git,
+    gh: o.gh,
+    lockProbe: o.lockProbe,
+    system: {
+      git: o.git,
+      lockProbe: o.lockProbe,
+      systemRepoPath: o.systemRepoPath,
+      releaseDir: o.releaseDir,
+    },
+  });
+  const settings = new SettingsService({ repo: d.repo, bus: d.bus, ctx, git: o.git });
+  const secrets = o.masterKey
+    ? new SecretService({
+        repo: d.repo,
+        masterKey: o.masterKey,
+        env: o.env,
+        ...(o.masker ? { masker: o.masker } : {}),
+      })
+    : null;
+  registerProjectRoutes(api, projects, { clientIpHeader: d.clientIpHeader });
+  registerSettingsRoutes(api, {
+    settings,
+    projects,
+    repo: d.repo,
+    clientIpHeader: d.clientIpHeader,
+  });
+  if (secrets) registerSecretRoutes(api, { secrets, projects, clientIpHeader: d.clientIpHeader });
+  return { projects, settings, secrets };
 }

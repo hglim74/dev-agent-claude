@@ -35,8 +35,16 @@ import type { ResourceStatusProvider } from './resources/monitor.js';
 import type { ExecutorMap } from './engine/job-runner.js';
 import { TicketCore } from './workflows/ticket-core.js';
 import { createQueueBridge, createScriptLockHooks } from './workflows/queue-bridge.js';
-import { FlockHolder, FlockProbe, ScriptLockManager } from './engine/script-lock.js';
+import {
+  FlockHolder,
+  FlockProbe,
+  ScriptLockManager,
+  type LockProbe,
+} from './engine/script-lock.js';
 import { SystemSpawner } from './adapters/process/spawn.js';
+import os from 'node:os';
+import { SystemGhCli, SystemGitCli, type GhCli, type GitCli } from './adapters/git/index.js';
+import { ensureSystemProject } from './engine/system-project.js';
 import { createAccessLogger, createServerLogger, ensurePrivateDir } from './logging/index.js';
 
 // 02 8.3절 기동 순서: 설정 → DB 마이그레이션 → 복구 → 서버 listen(127.0.0.1) → READY=1 → 배정 시작.
@@ -74,6 +82,13 @@ export interface StartOptions {
   milestone?: Milestone;
   /** SSE heartbeat·로그 폴링 타이머(시험용 교체) */
   sseTimers?: SseTimers;
+  /** 프로젝트 API의 외부 의존(시험용 교체). 기본은 실제 `git`·`gh`·`flock` */
+  git?: GitCli;
+  gh?: GhCli;
+  lockProbe?: LockProbe;
+  homeDir?: string;
+  /** 실행본 폴더(기본 `<홈>/apps/devserver`) */
+  releaseDir?: string;
 }
 
 export interface RunningServer {
@@ -91,6 +106,11 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
   const notifier = o.notifier ?? createNotifier();
   const lag = o.lag ?? createEventLoopLagProbe();
   const { env } = o;
+  const homeDir = o.homeDir ?? os.homedir();
+  const releaseDir = o.releaseDir ?? path.join(homeDir, 'apps', 'devserver');
+  const git = o.git ?? new SystemGitCli();
+  const gh = o.gh ?? new SystemGhCli();
+  const lockProbe = o.lockProbe ?? new FlockProbe();
 
   const bootId = ids.next();
   const masker = new Masker(collectServerEnvSecrets(env));
@@ -166,6 +186,14 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
       resourceProvider = (supervisor as QueueSupervisor).resourceProvider;
     }
     await supervisor.recover();
+    // 03 8.1절: 기본(시스템) 프로젝트 자동 등록. 대상 폴더에는 아무것도 쓰지 않는다.
+    await ensureSystemProject({
+      repo,
+      git,
+      lockProbe,
+      systemRepoPath: env.SYSTEM_REPO_PATH,
+      releaseDir,
+    });
   } catch (err) {
     log.fatal('server.start_failed', '기동 중 오류로 중단합니다.', { err });
     db.close();
@@ -190,6 +218,15 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
       dataRoot: env.DATA_ROOT,
       ...(resourceProvider ? { resources: resourceProvider } : {}),
       masker,
+      projectApi: {
+        homeDir,
+        git,
+        gh,
+        lockProbe,
+        systemRepoPath: env.SYSTEM_REPO_PATH,
+        releaseDir,
+        env,
+      },
       ...(o.sseTimers ? { sseTimers: o.sseTimers } : {}),
       ...(o.milestone ? { milestone: o.milestone } : {}),
       auth: o.masterKey

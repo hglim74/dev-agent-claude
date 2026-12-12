@@ -11,7 +11,7 @@ import { isInside, realPathLoose } from './server-env.js';
 // 유효 설정 계산: DB의 전역·프로젝트·티켓 행을 읽어 병합하고, run 시작 시 스냅샷으로 직렬화한다.
 
 /** 저장된 행(JSON) 한 계층을 값 맵으로 */
-function rowsToValues(rows: { key: string; valueJson: string }[]): SettingValues {
+export function rowsToValues(rows: { key: string; valueJson: string }[]): SettingValues {
   const out: SettingValues = {};
   for (const r of rows) out[r.key] = JSON.parse(r.valueJson);
   return out;
