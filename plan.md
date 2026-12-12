@@ -60,7 +60,7 @@
 - [x] Step 19: 의사결정 질문과 스크립트 락 상호 배제
 - [x] Step 20: bwrap 샌드박스 실행과 변경 범위 검사
 - [x] Step 21: Git worktree·브랜치·commit
-- [ ] Step 22: 머지·push·브랜치 삭제와 GitHub 연동
+- [x] Step 22: 머지·push·브랜치 삭제와 GitHub 연동
 - [ ] Step 23: 역할 페르소나 카탈로그와 배정
 - [ ] Step 24: 자원 측정과 일시정지·재개 판정
 - [ ] Step 25: 병렬 배정·의존성 판정·시험 포트

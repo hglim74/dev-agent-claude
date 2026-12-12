@@ -4,3 +4,8 @@ export * from './paused.js';
 export * from './commit-message.js';
 export * from './worktree.js';
 export * from './commit.js';
+export * from './util.js';
+export * from './merge.js';
+export * from './push.js';
+export * from './branch-cleanup.js';
+export * from './recovery.js';

@@ -12,6 +12,7 @@ import path from 'node:path';
 import { GitError } from '../../adapters/git/index.js';
 import { getTicketBranch, upsertTicketBranch, updateTicketBranch } from '../../db/repos/vcs.js';
 import type { GitContext } from './context.js';
+import { hasOrigin, out, refExists, revParse, worktreeHolding, type Git } from './util.js';
 
 // 09 4.1·4.2·4.3절: 티켓 브랜치 `ticket/<키>`와 worktree `<worktreeRoot>/<slug>/<티켓키>/`의 생성·재생성.
 
@@ -73,35 +74,6 @@ export interface CreateWorktreeInput {
   runSetup?(worktreePath: string): Promise<SetupResult>;
 }
 
-type Git = GitContext['git'];
-
-async function out(git: Git, cwd: string, args: string[]): Promise<string> {
-  return (await git.run(cwd, args)).stdout.trim();
-}
-
-async function refExists(git: Git, cwd: string, ref: string): Promise<boolean> {
-  const r = await git.run(cwd, ['show-ref', '--verify', '--quiet', ref], { allowFailure: true });
-  return r.code === 0;
-}
-
-async function revParse(git: Git, cwd: string, rev: string): Promise<string | null> {
-  const r = await git.run(cwd, ['rev-parse', '--verify', '--quiet', `${rev}^{commit}`], {
-    allowFailure: true,
-  });
-  return r.code === 0 ? r.stdout.trim() : null;
-}
-
-async function hasOrigin(git: Git, cwd: string): Promise<boolean> {
-  const r = await git.run(cwd, ['remote'], { allowFailure: true });
-  return (
-    r.code === 0 &&
-    r.stdout
-      .split('\n')
-      .map((s) => s.trim())
-      .includes('origin')
-  );
-}
-
 /** 공용 Git 폴더(`--git-common-dir`)의 절대 경로 */
 export async function commonGitDir(git: Git, cwd: string): Promise<string> {
   const p = await out(git, cwd, ['rev-parse', '--git-common-dir']);
@@ -123,17 +95,6 @@ export async function ensureDecisionsUnionAttribute(git: Git, cwd: string): Prom
     `${text === '' || text.endsWith('\n') ? '' : '\n'}${DECISIONS_UNION_LINE}\n`,
   );
   return true;
-}
-
-/** `<기본>`이 checkout된 worktree 경로(없으면 null) */
-async function worktreeHolding(git: Git, cwd: string, branch: string): Promise<string | null> {
-  const txt = await out(git, cwd, ['worktree', 'list', '--porcelain']);
-  let cur: string | null = null;
-  for (const line of txt.split('\n')) {
-    if (line.startsWith('worktree ')) cur = line.slice('worktree '.length);
-    else if (line === `branch refs/heads/${branch}`) return cur;
-  }
-  return null;
 }
 
 /**

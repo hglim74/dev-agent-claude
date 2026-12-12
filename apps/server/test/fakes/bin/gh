@@ -69,6 +69,24 @@ if (cmd === 'auth' && sub === 'status') {
   const bare = barePath(name);
   if (!fs.existsSync(bare)) die('GraphQL: Could not resolve to a Repository');
   fs.rmSync(bare, { recursive: true, force: true });
+} else if (cmd === 'repo' && sub === 'view') {
+  const name = positional(2)[0] ?? die('fake gh: 저장소 이름이 필요합니다');
+  if (!fs.existsSync(barePath(name))) die('GraphQL: Could not resolve to a Repository');
+  process.stdout.write(
+    `${JSON.stringify({
+      defaultBranchRef: { name: 'main' },
+      viewerPermission: process.env.GH_FAKE_PERMISSION ?? 'WRITE',
+      mergeCommitAllowed: process.env.GH_FAKE_MERGE_COMMIT !== '0',
+    })}\n`,
+  );
+} else if (cmd === 'api') {
+  process.stdout.write(`${process.env.GH_FAKE_PROTECTED === '1' ? 'true' : 'false'}\n`);
+} else if (cmd === 'pr' && sub === 'close') {
+  const prs = loadPrs();
+  const pr =
+    prs.find((p) => String(p.number) === positional(2)[0]) ?? die('no pull requests found');
+  pr.state = 'CLOSED';
+  savePrs(prs);
 } else if (cmd === 'pr' && sub === 'create') {
   const prs = loadPrs();
   const head =
