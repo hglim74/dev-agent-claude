@@ -54,6 +54,13 @@ import {
   type RootdClient,
 } from './adapters/host/rootd-client.js';
 import { CleanupRunner } from './cleanup/runner.js';
+import {
+  HttpSlackSender,
+  WebPushSender,
+  type PushSender,
+  type SlackSender,
+} from './adapters/notify/index.js';
+import { NotificationService, notifySettingsReader } from './notify/index.js';
 import { recoverCleanup } from './cleanup/recovery.js';
 import { ProcOpenPaths, type OpenPathsProbe } from './cleanup/proc-open.js';
 import type { CleanupEnv } from './cleanup/types.js';
@@ -110,6 +117,8 @@ export interface StartOptions {
     rootd?: RootdClient;
     openPaths?: OpenPathsProbe;
   };
+  /** 알림(04 11절). 시험은 가짜 푸시·Slack 발송기를 넣고, 주기 처리는 운영(`main`)만 켠다 */
+  notify?: { push?: PushSender; slack?: SlackSender; autoStart?: boolean };
   /** 온보딩 `claude_init` 실행기. 샌드박스 연결 전에는 운영 기본값이 없다(3단계는 503, 건너뛰기 가능) */
   ai?: AiAdapter;
 }
@@ -122,6 +131,7 @@ export interface RunningServer {
   db: DbHandle;
   stop(reason?: string): Promise<void>;
   cleanup: CleanupRunner;
+  notifications: NotificationService;
 }
 
 export async function startServer(o: StartOptions): Promise<RunningServer> {
@@ -159,6 +169,8 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
   let supervisor: ProcessSupervisor;
   let resourceProvider: ResourceStatusProvider | null = null;
   let cleanupRunner: CleanupRunner;
+  let notifications: NotificationService;
+  let unattachNotify: () => void = () => undefined;
   try {
     await runMigrations(db, {
       beforeApply: ({ pending }) => backupBeforeMigrate(db, env.DATA_ROOT, clock, pending),
@@ -239,6 +251,32 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
       lockProbe,
       openPaths: o.cleanup?.openPaths ?? new ProcOpenPaths(cleanupEnv.procRoot),
     });
+    const push =
+      o.notify?.push ??
+      new WebPushSender({
+        publicKey: env.VAPID_PUBLIC_KEY,
+        privateKey: env.VAPID_PRIVATE_KEY,
+        subject: env.VAPID_SUBJECT,
+      });
+    const slack =
+      o.notify?.slack ??
+      new HttpSlackSender({
+        ...(env.SLACK_BOT_TOKEN ? { botToken: env.SLACK_BOT_TOKEN } : {}),
+        ...(env.SLACK_CHANNEL ? { channel: env.SLACK_CHANNEL } : {}),
+        ...(env.SLACK_WEBHOOK_URL ? { webhookUrl: env.SLACK_WEBHOOK_URL } : {}),
+      });
+    notifications = new NotificationService({
+      repo,
+      bus,
+      clock,
+      log: serverLog.module('workflows'),
+      publicOrigin: env.PUBLIC_ORIGIN,
+      push,
+      slack,
+      masker,
+      settings: notifySettingsReader(repo, { dataRoot: env.DATA_ROOT, homeDir }),
+    });
+    unattachNotify = notifications.attach();
     // 03 8.1절: 기본(시스템) 프로젝트 자동 등록. 대상 폴더에는 아무것도 쓰지 않는다.
     await ensureSystemProject({
       repo,
@@ -271,6 +309,7 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
       dataRoot: env.DATA_ROOT,
       ...(resourceProvider ? { resources: resourceProvider } : {}),
       cleanup: cleanupRunner,
+      notifications: { vapidPublicKey: env.VAPID_PUBLIC_KEY },
       masker,
       projectApi: {
         homeDir,
@@ -310,6 +349,7 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
   await notifier.notify('READY=1', `STATUS=listening on ${BIND_HOST}:${port}`);
   supervisor.startAssigning();
   if (o.cleanup?.autoStart) cleanupRunner.start();
+  if (o.notify?.autoStart) notifications.start();
   log.info('server.started', '서버가 요청을 받기 시작했습니다.', { port });
 
   const shutdown = createShutdown({
@@ -322,6 +362,8 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
       closeResources: async () => {
         wdTimer?.cancel();
         await cleanupRunner.stop();
+        unattachNotify();
+        await notifications.stop();
         await app.close();
         db.close();
         lag.stop();
@@ -338,6 +380,7 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
     bus,
     db,
     cleanup: cleanupRunner,
+    notifications,
     stop: (r = 'stop') => shutdown(r),
   };
 }
@@ -380,7 +423,12 @@ export async function main(): Promise<void> {
   }
   try {
     wireSignals(
-      await startServer({ env, masterKey: loadMasterKey(), cleanup: { autoStart: true } }),
+      await startServer({
+        env,
+        masterKey: loadMasterKey(),
+        cleanup: { autoStart: true },
+        notify: { autoStart: true },
+      }),
     );
   } catch (e) {
     process.stderr.write(`기동 실패: ${(e as Error).message}\n`);

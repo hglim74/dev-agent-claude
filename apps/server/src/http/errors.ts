@@ -10,6 +10,7 @@ export const API_ERROR_STATUS = {
   invalid_cursor: 400,
   immutable_field: 400,
   key_not_allowed: 400,
+  push_endpoint_denied: 400,
   branch_not_found: 400,
   github_required: 400,
   command_denied: 400,

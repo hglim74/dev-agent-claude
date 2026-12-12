@@ -13,6 +13,7 @@ import { registerIdempotency } from './idempotency.js';
 import { registerProjectApi, registerTicketApi, type ProjectApiOptions } from './routes/index.js';
 import { registerSystemResourcesRoute } from './routes/system-resources.js';
 import { registerCleanupRoutes } from './routes/cleanup.js';
+import { registerNotificationRoutes } from './routes/notifications.js';
 import type { CleanupRunner } from '../cleanup/runner.js';
 import type { ResourceStatusProvider } from '../resources/monitor.js';
 import { registerLastEventIdHeader, registerSse } from './sse/index.js';
@@ -56,6 +57,8 @@ export interface AppDeps {
   projectApi?: ProjectApiOptions;
   /** 있으면 디스크 정리 API(12 11.5절)를 건다 */
   cleanup?: CleanupRunner;
+  /** 있으면 알림·푸시 구독 API(12 11.2절)를 건다. 값은 VAPID 공개키(없으면 `/push/public-key`는 503) */
+  notifications?: { vapidPublicKey: string | null };
   /** 있으면 `GET /system/resources`(12 11.4절)를 건다 */
   resources?: ResourceStatusProvider;
   /** SSE 출력(이벤트 데이터·로그 항목)에 적용하는 비밀값 마스커(SEC-32) */
@@ -180,6 +183,12 @@ export function buildApp(deps: AppDeps, routes?: RouteRegistrar): FastifyInstanc
               ...(deps.auth ? { masterKey: deps.auth.masterKey } : {}),
               ...(deps.masker ? { masker: deps.masker } : {}),
             },
+          });
+        }
+        if (deps.notifications) {
+          registerNotificationRoutes(api, {
+            repo: deps.repo,
+            vapidPublicKey: deps.notifications.vapidPublicKey,
           });
         }
         if (deps.resources) registerSystemResourcesRoute(api, deps.resources);

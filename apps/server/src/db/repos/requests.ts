@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, lt, sql } from 'drizzle-orm';
 import { approvalDocuments, approvals, decisionRequests } from '../schema/index.js';
 import type { RepoDeps } from './deps.js';
 
@@ -321,4 +321,32 @@ export function getLatestDecisionRequest(
     .orderBy(desc(decisionRequests.createdAt), desc(decisionRequests.id))
     .limit(1)
     .get();
+}
+
+/** `before` 이전에 생겨 아직 열려 있는 질문·승인 요청(24시간 재알림, 04 11.2절) */
+export function listUnresolvedRequestsBefore(
+  deps: RepoDeps,
+  before: number,
+): { kind: 'question' | 'approval'; id: string; ticketId: string; createdAt: number }[] {
+  const q = deps.db
+    .select({
+      id: decisionRequests.id,
+      ticketId: decisionRequests.ticketId,
+      createdAt: decisionRequests.createdAt,
+    })
+    .from(decisionRequests)
+    .where(and(eq(decisionRequests.state, 'open'), lt(decisionRequests.createdAt, before)))
+    .all()
+    .map((r) => ({ kind: 'question' as const, ...r }));
+  const a = deps.db
+    .select({
+      id: approvals.id,
+      ticketId: approvals.ticketId,
+      createdAt: approvals.createdAt,
+    })
+    .from(approvals)
+    .where(and(eq(approvals.state, 'pending'), lt(approvals.createdAt, before)))
+    .all()
+    .map((r) => ({ kind: 'approval' as const, ...r }));
+  return [...q, ...a];
 }

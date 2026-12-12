@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, isNull, lte, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNull, lt, lte, or, sql } from 'drizzle-orm';
 import {
   auditLogs,
   events,
@@ -70,6 +70,77 @@ export function listNotifications(
     .all();
 }
 
+export function getNotification(deps: RepoDeps, id: string): NotificationRow | undefined {
+  return deps.db.select().from(notifications).where(eq(notifications.id, id)).get();
+}
+
+/** 앱 내 알림 목록(최신순). `before`는 직전 쪽의 마지막 항목(시각·ID)이다. */
+export function listNotificationsPage(
+  deps: RepoDeps,
+  opts: { unreadOnly?: boolean; before?: { createdAt: number; id: string }; limit: number },
+): NotificationRow[] {
+  const conds = [eq(notifications.inApp, 1)];
+  if (opts.unreadOnly) conds.push(isNull(notifications.readAt));
+  if (opts.before) {
+    conds.push(
+      or(
+        lt(notifications.createdAt, opts.before.createdAt),
+        and(
+          eq(notifications.createdAt, opts.before.createdAt),
+          lt(notifications.id, opts.before.id),
+        ),
+      )!,
+    );
+  }
+  return deps.db
+    .select()
+    .from(notifications)
+    .where(and(...conds))
+    .orderBy(desc(notifications.createdAt), desc(notifications.id))
+    .limit(opts.limit)
+    .all();
+}
+
+/** `upToId`와 같거나 그 이전(시각·ID 순)인 읽지 않은 앱 내 알림을 모두 읽음으로 바꾼다. */
+export function markNotificationsReadUpTo(deps: RepoDeps, upToId: string): number {
+  const ref = getNotification(deps, upToId);
+  if (!ref) return 0;
+  return deps.db
+    .update(notifications)
+    .set({ readAt: deps.clock.now() })
+    .where(
+      and(
+        eq(notifications.inApp, 1),
+        isNull(notifications.readAt),
+        or(
+          lt(notifications.createdAt, ref.createdAt),
+          and(eq(notifications.createdAt, ref.createdAt), lte(notifications.id, ref.id)),
+        ),
+      ),
+    )
+    .run().changes;
+}
+
+/** 발송 기록이 아직 하나도 없는 최근 알림(다른 모듈이 `createNotification`만 호출한 경우를 거둔다). */
+export function listNotificationsWithoutDeliveries(
+  deps: RepoDeps,
+  sinceMs: number,
+  limit = 100,
+): NotificationRow[] {
+  return deps.db
+    .select()
+    .from(notifications)
+    .where(
+      and(
+        gt(notifications.createdAt, sinceMs),
+        sql`NOT EXISTS (SELECT 1 FROM ${notificationDeliveries} d WHERE d.notification_id = ${notifications.id})`,
+      ),
+    )
+    .orderBy(asc(notifications.createdAt), asc(notifications.id))
+    .limit(limit)
+    .all();
+}
+
 export function markNotificationRead(deps: RepoDeps, id: string): boolean {
   return (
     deps.db
@@ -126,6 +197,18 @@ export function upsertPushSubscription(
 
 export function listPushSubscriptions(deps: RepoDeps) {
   return deps.db.select().from(pushSubscriptions).orderBy(asc(pushSubscriptions.createdAt)).all();
+}
+
+export function getPushSubscription(deps: RepoDeps, id: string) {
+  return deps.db.select().from(pushSubscriptions).where(eq(pushSubscriptions.id, id)).get();
+}
+
+export function touchPushSubscriptionSuccess(deps: RepoDeps, id: string): void {
+  deps.db
+    .update(pushSubscriptions)
+    .set({ lastSuccessAt: deps.clock.now() })
+    .where(eq(pushSubscriptions.id, id))
+    .run();
 }
 
 export function deletePushSubscription(deps: RepoDeps, id: string): boolean {
@@ -216,6 +299,82 @@ export function markDeliveryAttemptFailed(
       .run();
     return state;
   });
+}
+
+export function getDelivery(deps: RepoDeps, id: string): DeliveryRow | undefined {
+  return deps.db
+    .select()
+    .from(notificationDeliveries)
+    .where(eq(notificationDeliveries.id, id))
+    .get();
+}
+
+export function listDeliveriesOf(deps: RepoDeps, notificationId: string): DeliveryRow[] {
+  return deps.db
+    .select()
+    .from(notificationDeliveries)
+    .where(eq(notificationDeliveries.notificationId, notificationId))
+    .orderBy(asc(notificationDeliveries.id))
+    .all();
+}
+
+/** 발송 로그(S-20). 알림 시각 최신순, 같은 시각이면 기록 ID 내림차순. */
+export function listDeliveriesPage(
+  deps: RepoDeps,
+  opts: {
+    states?: DeliveryRow['state'][];
+    before?: { createdAt: number; id: string };
+    limit: number;
+  },
+): (DeliveryRow & { createdAt: number })[] {
+  const conds = [];
+  if (opts.states?.length) conds.push(inArray(notificationDeliveries.state, opts.states));
+  if (opts.before) {
+    conds.push(
+      or(
+        lt(notifications.createdAt, opts.before.createdAt),
+        and(
+          eq(notifications.createdAt, opts.before.createdAt),
+          lt(notificationDeliveries.id, opts.before.id),
+        ),
+      )!,
+    );
+  }
+  return deps.db
+    .select({
+      id: notificationDeliveries.id,
+      notificationId: notificationDeliveries.notificationId,
+      channel: notificationDeliveries.channel,
+      subscriptionId: notificationDeliveries.subscriptionId,
+      state: notificationDeliveries.state,
+      attemptCount: notificationDeliveries.attemptCount,
+      nextAttemptAt: notificationDeliveries.nextAttemptAt,
+      lastError: notificationDeliveries.lastError,
+      sentAt: notificationDeliveries.sentAt,
+      createdAt: notifications.createdAt,
+    })
+    .from(notificationDeliveries)
+    .innerJoin(notifications, eq(notifications.id, notificationDeliveries.notificationId))
+    .where(conds.length ? and(...conds) : undefined)
+    .orderBy(desc(notifications.createdAt), desc(notificationDeliveries.id))
+    .limit(opts.limit)
+    .all();
+}
+
+/** 되살릴 수 없는 실패(구독 만료 등): 남은 재시도 없이 `failed`로 닫는다. */
+export function markDeliveryFailed(deps: RepoDeps, id: string, error: string): boolean {
+  return (
+    deps.db
+      .update(notificationDeliveries)
+      .set({
+        state: 'failed',
+        attemptCount: sql`${notificationDeliveries.attemptCount} + 1`,
+        nextAttemptAt: null,
+        lastError: error,
+      })
+      .where(and(eq(notificationDeliveries.id, id), eq(notificationDeliveries.state, 'pending')))
+      .run().changes === 1
+  );
 }
 
 // ---- SSE 재전송 버퍼 ----
