@@ -11,6 +11,9 @@ import { registerAuth } from './auth/plugin.js';
 import { AuthService, type AuthOptions } from './auth/service.js';
 import { registerIdempotency } from './idempotency.js';
 import { registerTicketApi } from './routes/index.js';
+import { registerLastEventIdHeader, registerSse } from './sse/index.js';
+import type { SseTimers } from './sse/channel.js';
+import type { Masker } from '../config/secrets/index.js';
 import { applySecurityHeaders } from './security/headers.js';
 import {
   assertHostAllowed,
@@ -45,6 +48,10 @@ export interface AppDeps {
   dataRoot?: string;
   /** 지원하는 마일스톤(티켓 유형 게이트). 기본 `CURRENT_MILESTONE` */
   milestone?: Milestone;
+  /** SSE 출력(이벤트 데이터·로그 항목)에 적용하는 비밀값 마스커(SEC-32) */
+  masker?: Masker;
+  /** SSE 반복 타이머(시험용 교체). 기본은 실제 타이머 */
+  sseTimers?: SseTimers;
 }
 
 export type RouteRegistrar = (api: FastifyInstance, deps: AppDeps) => void | Promise<void>;
@@ -141,6 +148,7 @@ export function buildApp(deps: AppDeps, routes?: RouteRegistrar): FastifyInstanc
   if (routes || authService || deps.dataRoot) {
     void app.register(
       async (api) => {
+        registerLastEventIdHeader(api, deps.bus);
         if (authService) registerAuth(api, authService, { clientIpHeader: deps.clientIpHeader });
         if (deps.dataRoot) {
           await registerTicketApi(api, {
@@ -149,6 +157,15 @@ export function buildApp(deps: AppDeps, routes?: RouteRegistrar): FastifyInstanc
             dataRoot: deps.dataRoot,
             clientIpHeader: deps.clientIpHeader,
             ...(deps.milestone ? { milestone: deps.milestone } : {}),
+          });
+        }
+        if (deps.dataRoot) {
+          registerSse(api, {
+            repo: deps.repo,
+            bus: deps.bus,
+            dataRoot: deps.dataRoot,
+            ...(deps.masker ? { masker: deps.masker } : {}),
+            ...(deps.sseTimers ? { timers: deps.sseTimers } : {}),
           });
         }
         if (routes) await routes(api, deps);

@@ -20,7 +20,9 @@ import {
 } from './config/index.js';
 import { openDb, type DbHandle } from './db/client.js';
 import { runMigrations } from './db/migrate.js';
+import type { SseTimers } from './http/sse/channel.js';
 import { EventBus } from './events/bus.js';
+import { DbEventStore } from './events/store.js';
 import type { SecurityEvent } from './http/auth/service.js';
 import { buildApp, type RouteRegistrar } from './http/app.js';
 import { createEventLoopLagProbe, createHealthCheck, type LagProbe } from './http/health.js';
@@ -54,6 +56,8 @@ export interface StartOptions {
   watchdogMs?: number | null;
   /** 티켓 유형 게이트에 쓰는 마일스톤(기본 `CURRENT_MILESTONE`) */
   milestone?: Milestone;
+  /** SSE heartbeat·로그 폴링 타이머(시험용 교체) */
+  sseTimers?: SseTimers;
 }
 
 export interface RunningServer {
@@ -74,11 +78,12 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
   const { env } = o;
 
   const bootId = ids.next();
+  const masker = new Masker(collectServerEnvSecrets(env));
   const logOpts = {
     dataRoot: env.DATA_ROOT,
     level: env.LOG_LEVEL,
     clock,
-    masker: new Masker(collectServerEnvSecrets(env)),
+    masker,
     appVersion: APP_VERSION,
     bootId,
     stdout: process.stdout,
@@ -107,6 +112,7 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
 
   const bus = new EventBus({
     now: () => clock.now(),
+    store: new DbEventStore({ db: db.db }),
     onListenerError: (err, event) =>
       log.error('events.listener_failed', '이벤트 리스너 오류', { err, type: event.type }),
   });
@@ -123,6 +129,8 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
       publicOrigin: env.PUBLIC_ORIGIN,
       clientIpHeader: env.CLIENT_IP_HEADER,
       dataRoot: env.DATA_ROOT,
+      masker,
+      ...(o.sseTimers ? { sseTimers: o.sseTimers } : {}),
       ...(o.milestone ? { milestone: o.milestone } : {}),
       auth: o.masterKey
         ? {
