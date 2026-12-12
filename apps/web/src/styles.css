@@ -630,3 +630,397 @@ input[type='checkbox'] {
     border-top: 1px solid var(--border);
   }
 }
+
+/* 티켓 화면(13 5.4~5.7절) */
+.page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+.page-head h1 {
+  margin: 0;
+}
+.view-switch {
+  display: inline-flex;
+  gap: 0.25rem;
+}
+.filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0.75rem 0;
+}
+.filter-search {
+  display: flex;
+  gap: 0.25rem;
+  flex: 1 1 14rem;
+}
+.filter-search input {
+  flex: 1;
+  min-width: 0;
+}
+.filter-quick {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.filter-quick .btn[aria-pressed='true'] {
+  background: var(--primary);
+  color: var(--primary-text);
+}
+.filter-group {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  margin: 0 0 0.5rem;
+}
+.field > span:first-child,
+.field > label:first-child {
+  display: block;
+  font-weight: 600;
+}
+.field input[type='text'],
+.field select,
+.field textarea {
+  width: 100%;
+  font-size: 1rem;
+  min-height: 44px;
+  box-sizing: border-box;
+}
+.form-narrow {
+  max-width: 720px;
+}
+.form-actions {
+  display: flex;
+  gap: 0.5rem;
+  justify-content: flex-end;
+}
+.tabs-inline {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+.preview {
+  white-space: pre-wrap;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.5rem;
+  min-height: 6rem;
+}
+.file-list {
+  list-style: none;
+  padding: 0;
+  margin: 0.25rem 0;
+}
+
+/* 리스트: 한 DOM을 767px 이하에서 카드로 바꾼다 */
+.ticket-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.ticket-table th,
+.ticket-table td {
+  text-align: left;
+  padding: 0.5rem;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+.blocked-line {
+  display: block;
+  font-size: 0.85rem;
+}
+@media (max-width: 767px) {
+  .ticket-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
+  .ticket-table,
+  .ticket-table tbody,
+  .ticket-table tr,
+  .ticket-table td {
+    display: block;
+  }
+  .ticket-table tr {
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    margin-bottom: 0.5rem;
+    padding: 0.5rem;
+    background: var(--surface);
+  }
+  .ticket-table td {
+    border: 0;
+    padding: 0.15rem 0;
+  }
+  .ticket-table td:empty {
+    display: none;
+  }
+  .ticket-table .col-opt {
+    display: none;
+  }
+}
+@media (max-width: 1199px) {
+  .ticket-table .col-opt {
+    display: none;
+  }
+}
+
+/* 칸반 */
+.kanban-tabs {
+  display: none;
+}
+.kanban-board {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(180px, 1fr);
+  gap: 0.5rem;
+  overflow-x: auto;
+}
+@media (min-width: 768px) and (max-width: 1199px) {
+  .kanban-board {
+    grid-auto-columns: 260px;
+  }
+}
+.kanban-col {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.5rem;
+  min-height: 8rem;
+}
+.kanban-col.over {
+  outline: 2px dashed var(--danger);
+}
+.col-title {
+  font-size: 1rem;
+  margin: 0 0 0.5rem;
+}
+.col-cards {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.5rem;
+}
+.kanban-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.5rem;
+  touch-action: manipulation;
+}
+.kanban-card.dragging {
+  opacity: 0.7;
+  z-index: 5;
+  position: relative;
+}
+.card-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem;
+}
+.card-menu {
+  margin-left: auto;
+  position: relative;
+}
+.card-title {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  margin: 0.25rem 0;
+}
+.card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  align-items: center;
+}
+.dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-left: 0.25rem;
+  border-radius: 50%;
+  background: var(--danger);
+}
+@media (max-width: 767px) {
+  .kanban-tabs {
+    display: flex;
+    gap: 0.25rem;
+    overflow-x: auto;
+    margin-bottom: 0.5rem;
+  }
+  .kanban-tab {
+    flex: 0 0 auto;
+    min-height: 44px;
+    padding: 0 0.75rem;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--surface);
+    color: var(--text);
+  }
+  .kanban-tab[aria-selected='true'] {
+    background: var(--primary);
+    color: var(--primary-text);
+  }
+  .kanban-board {
+    grid-auto-columns: 100%;
+    scroll-snap-type: x mandatory;
+  }
+  .kanban-col {
+    scroll-snap-align: start;
+  }
+}
+
+/* 티켓 상세 */
+.detail-head h1 {
+  margin: 0.25rem 0;
+}
+.detail-status,
+.action-bar,
+.hold-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  margin: 0.5rem 0;
+}
+.stepper {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.75rem;
+  list-style: none;
+  padding: 0;
+  margin: 0.75rem 0;
+}
+.step-todo {
+  color: var(--muted);
+}
+.step-current {
+  font-weight: 700;
+}
+.detail-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 1rem;
+}
+@media (min-width: 1200px) {
+  .detail-grid {
+    grid-template-columns: minmax(0, 1fr) 320px;
+  }
+}
+@media (max-width: 1199px) {
+  .detail-side {
+    order: -1;
+  }
+}
+.props-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.25rem 0;
+  border-bottom: 1px solid var(--border);
+}
+.props dt {
+  color: var(--muted);
+}
+.props dd {
+  margin: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.description {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  border-bottom: 1px solid var(--border);
+  margin: 1rem 0 0.5rem;
+}
+.tab {
+  min-height: 44px;
+  padding: 0 0.75rem;
+  background: none;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  color: var(--text);
+}
+.tab[aria-selected='true'] {
+  border-bottom-color: var(--primary);
+  font-weight: 700;
+}
+.comment-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.comment {
+  border-left: 3px solid var(--border);
+  padding: 0.5rem 0.75rem;
+  margin: 0.5rem 0;
+}
+.comment-ai {
+  border-left-color: var(--primary);
+}
+.comment-question {
+  border-left-color: #b45309;
+}
+.comment-error {
+  border-left-color: var(--danger);
+}
+.comment-body {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 0.25rem 0;
+}
+.comment-tools {
+  margin-left: auto;
+}
+.decision-options {
+  display: grid;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+.composer {
+  position: sticky;
+  bottom: 0;
+  background: var(--bg);
+  padding: 0.5rem 0 calc(0.5rem + env(safe-area-inset-bottom));
+}
+.composer textarea {
+  width: 100%;
+  font-size: 1rem;
+  box-sizing: border-box;
+}
+.composer-actions {
+  display: flex;
+  gap: 0.5rem;
+  justify-content: flex-end;
+  margin-top: 0.5rem;
+}
+.new-comments {
+  position: sticky;
+  bottom: 5rem;
+}
+.plain-list {
+  list-style: none;
+  padding: 0;
+}
+.plain-list li {
+  padding: 0.35rem 0;
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.incident-card {
+  border: 1px solid var(--border);
+  margin: 0.5rem 0;
+}

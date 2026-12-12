@@ -5,6 +5,8 @@ import { vi } from 'vitest';
 export interface Call {
   method: string;
   path: string;
+  /** `?a=1&b=2` 형태(없으면 빈 문자열) */
+  search: string;
   headers: Record<string, string>;
   body: unknown;
 }
@@ -35,6 +37,7 @@ export function makeFakeFetch(handlers: Record<string, Handler>): {
     const call: Call = {
       method,
       path: url.pathname.replace(/^\/api\/v1/, ''),
+      search: url.search,
       headers,
       body: typeof init?.body === 'string' ? (JSON.parse(init.body) as unknown) : undefined,
     };

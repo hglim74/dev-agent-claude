@@ -7,9 +7,13 @@ import { NotFoundPage, PlaceholderPage, Skeleton, ErrorState } from '../componen
 import { ko } from '../messages/ko';
 import { AppShell } from './AppShell';
 import { ConnectionProvider } from './connection';
+import { KanbanPage } from '../pages/KanbanPage';
+import { TicketCreatePage } from '../pages/TicketCreatePage';
+import { TicketDetailPage } from '../pages/TicketDetailPage';
+import { TicketListPage } from '../pages/TicketListPage';
 import type { EventSourceFactory } from '../api/sse';
 
-// 13 2.2절 라우트. 화면 본문은 Step 34~ 에서 채우고, 이 단계는 골격과 자리 표시 화면만 둔다.
+// 13 2.2절 라우트. 티켓 화면(S-04~S-07)은 pages/에 있고, 나머지 화면은 이후 단계 전까지 자리 표시 화면이다.
 
 interface PlaceholderRoute {
   path: string;
@@ -20,13 +24,6 @@ export const PLACEHOLDER_ROUTES: PlaceholderRoute[] = [
   { path: '/', title: ko.nav.dashboard },
   { path: '/p/:p', title: ko.nav.dashboard },
   { path: '/inbox', title: ko.nav.inbox },
-  { path: '/tickets/board', title: '칸반' },
-  { path: '/p/:p/board', title: '칸반' },
-  { path: '/tickets', title: '리스트' },
-  { path: '/p/:p/tickets', title: '리스트' },
-  { path: '/tickets/new', title: ko.nav.newTicket },
-  { path: '/p/:p/tickets/new', title: ko.nav.newTicket },
-  { path: '/t/:t', title: '티켓 상세' },
   { path: '/runs/:id', title: '실행 로그' },
   { path: '/command-runs/:id', title: '실행 로그' },
   { path: '/t/:t/approvals/:id', title: '승인' },
@@ -90,6 +87,13 @@ export function AppRoutes(props: { createEventSource?: EventSourceFactory }): Re
     <Routes>
       <Route path="/login" element={<LoginPage />} />
       <Route element={<RequireAuth createEventSource={props.createEventSource} />}>
+        <Route path="/tickets" element={<TicketListPage />} />
+        <Route path="/p/:p/tickets" element={<TicketListPage />} />
+        <Route path="/tickets/board" element={<KanbanPage />} />
+        <Route path="/p/:p/board" element={<KanbanPage />} />
+        <Route path="/tickets/new" element={<TicketCreatePage />} />
+        <Route path="/p/:p/tickets/new" element={<TicketCreatePage />} />
+        <Route path="/t/:t" element={<TicketDetailPage />} />
         {PLACEHOLDER_ROUTES.map((r) => (
           <Route key={r.path} path={r.path} element={<PlaceholderPage title={r.title} />} />
         ))}

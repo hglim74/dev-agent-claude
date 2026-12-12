@@ -6,6 +6,37 @@ import { describe, expect, it } from 'vitest';
 import { errorBody } from '../test/fake-api';
 import { BASE_HANDLERS, FakeEventSource, renderApp } from '../test/render';
 
+const STUB_TICKET = {
+  id: 't1',
+  projectId: 'p1',
+  number: 12,
+  key: 'SHOP-12',
+  type: 'issue',
+  title: '스텁 티켓',
+  status: 'open',
+  waitingFor: 'none',
+  holdReason: null,
+  priority: 'medium',
+  labels: [],
+  running: false,
+  progress: null,
+  origin: 'admin',
+  createdAt: 1,
+  updatedAt: 1,
+  description: '',
+  dependsOn: [],
+  relates: [],
+  attachments: [],
+  openDecision: null,
+  allowedActions: [],
+};
+const TICKET_HANDLERS = {
+  'GET /tickets/SHOP-12': () => ({ body: STUB_TICKET }),
+  'GET /tickets/SHOP-1': () => ({ body: { ...STUB_TICKET, key: 'SHOP-1' } }),
+  'GET /tickets/SHOP-12/comments': () => ({ body: { items: [], nextCursor: null } }),
+  'GET /tickets/SHOP-1/comments': () => ({ body: { items: [], nextCursor: null } }),
+};
+
 describe('앱 골격', () => {
   it('주 메뉴·하단 탭·건너뛰기 링크·응답 대기/알림 배지를 보여 준다', async () => {
     renderApp('/');
@@ -40,9 +71,9 @@ describe('앱 골격', () => {
 
   it('검색창이 티켓키면 상세로 이동한다', async () => {
     const user = userEvent.setup();
-    renderApp('/');
+    renderApp('/', TICKET_HANDLERS);
     await user.type(await screen.findByLabelText('티켓키 또는 검색어'), 'shop-12{enter}');
-    expect(await screen.findByRole('heading', { name: '티켓 상세' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: /스텁 티켓/ })).toBeInTheDocument();
   });
 
   it('단축키 g i 는 내 대기로, 입력 중에는 동작하지 않는다', async () => {
@@ -57,8 +88,8 @@ describe('앱 골격', () => {
   });
 
   it('티켓 상세에서는 모바일 (+)를 숨긴다', async () => {
-    renderApp('/t/SHOP-1');
-    await screen.findByRole('heading', { name: '티켓 상세' });
+    renderApp('/t/SHOP-1', TICKET_HANDLERS);
+    await screen.findByRole('heading', { name: /스텁 티켓/ });
     expect(screen.queryByRole('link', { name: '티켓 만들기' })).toBeNull();
   });
 
@@ -101,6 +132,7 @@ describe('앱 골격', () => {
           : BASE_HANDLERS['GET /session']!({
               method: 'GET',
               path: '/session',
+              search: '',
               headers: {},
               body: undefined,
             }),

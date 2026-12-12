@@ -4,5 +4,11 @@ export const qk = {
   projects: ['projects'] as const,
   inbox: ['inbox'] as const,
   notifications: ['notifications', 'unread'] as const,
+  tickets: ['tickets'] as const,
+  ticketList: (q: string) => ['tickets', 'list', q] as const,
+  ticketBoard: (q: string) => ['tickets', 'board', q] as const,
+  ticket: (key: string) => ['tickets', 'detail', key] as const,
+  ticketExtra: (key: string, what: string) => ['tickets', 'detail', key, what] as const,
+  comments: (key: string) => ['comment', 'list', key] as const,
   systemStatus: ['system', 'status'] as const,
 };

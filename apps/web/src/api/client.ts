@@ -8,11 +8,13 @@ import { ApiRequestError, NETWORK_ERROR_CODE, parseErrorBody } from './errors';
 
 export const API_PREFIX = '/api/v1';
 
-export type QueryValue = string | number | boolean | null | undefined;
+export type QueryValue = string | number | boolean | null | undefined | readonly string[];
 
 export interface RequestOptions {
   query?: Record<string, QueryValue>;
   body?: unknown;
+  /** multipart 본문(파일 첨부). `Content-Type`은 브라우저가 경계와 함께 정한다. */
+  form?: FormData;
   /** 수정 요청의 `If-Match`(현재 etag 그대로, 따옴표 포함) */
   ifMatch?: string;
   /** true면 새 키를 만들고, 문자열이면 그 키를 쓴다(네트워크 오류 뒤 "다시 보내기"만 같은 키). */
@@ -39,6 +41,10 @@ function buildQuery(query: Record<string, QueryValue> | undefined): string {
   const p = new URLSearchParams();
   for (const [k, v] of Object.entries(query)) {
     if (v === undefined || v === null || v === '') continue;
+    if (Array.isArray(v)) {
+      for (const x of v as readonly string[]) p.append(k, x);
+      continue;
+    }
     p.set(k, String(v));
   }
   const s = p.toString();
@@ -93,8 +99,10 @@ export class ApiClient {
           ? o.idempotency
           : (this.opts.newKey ?? newIdempotencyKey)();
     }
-    let body: string | undefined;
-    if (o.body !== undefined) {
+    let body: string | FormData | undefined;
+    if (o.form !== undefined) {
+      body = o.form;
+    } else if (o.body !== undefined) {
       headers['Content-Type'] = 'application/json';
       body = JSON.stringify(o.body);
     }
@@ -153,6 +161,14 @@ export class ApiClient {
 
   post<T>(path: string, body?: unknown, o: Omit<RequestOptions, 'body'> = {}): Promise<T> {
     return this.request<T>('POST', path, { ...o, body });
+  }
+
+  postForm<T>(
+    path: string,
+    form: FormData,
+    o: Omit<RequestOptions, 'form' | 'body'> = {},
+  ): Promise<T> {
+    return this.request<T>('POST', path, { ...o, form });
   }
 
   put<T>(path: string, body?: unknown, o: Omit<RequestOptions, 'body'> = {}): Promise<T> {
