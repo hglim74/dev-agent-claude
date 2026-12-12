@@ -50,7 +50,7 @@
 - [x] Step 9: 서버 로그·마스킹·비밀값 암호화
 - [x] Step 10: Fastify 기동·종료 골격과 API 공통 규칙
 - [x] Step 11: 인증·TOTP·세션·CSRF·감사와 devserver admin
-- [ ] Step 12: 워크플로우 상태 머신
+- [x] Step 12: 워크플로우 상태 머신
 - [ ] Step 13: 티켓·코멘트·질문·승인 API
 - [ ] Step 14: SSE 상태 이벤트와 실행 로그 스트림
 - [ ] Step 15: 작업 큐·스케줄러와 기동 복구
