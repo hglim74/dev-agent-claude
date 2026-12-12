@@ -1,3 +1,4 @@
+import { assignPersona, isAiJobKind } from '../engine/persona/index.js';
 import {
   CURRENT_MILESTONE,
   isTerminalStatus,
@@ -69,20 +70,6 @@ export interface ApplyOptions {
 }
 
 const ACTIVE_WAITING = ['answer', 'approval', 'action', 'limit', 'resource'] as const;
-
-const AI_DEFAULT_PERSONA = {
-  analyze: 'requirements_analyst',
-  spec_plan: 'spec_writer',
-  spec_doc: 'spec_writer',
-  spec_cross_check: 'spec_writer',
-  spec_optimize: 'spec_writer',
-  impl_plan: 'architect',
-  implement: 'impl_general',
-  guide: 'tech_writer',
-  claude_init: 'impl_general',
-  import_claude_md: 'impl_general',
-  failure_analysis: 'impl_general',
-} as const;
 
 type JobKind = JobRow['kind'];
 
@@ -405,10 +392,8 @@ export class TicketCore {
     const kind = jobKindFor(row);
     const resource = RESOURCE_BY_KIND[kind] ?? 'ai';
     const persona =
-      resource === 'ai'
-        ? (row.persona ??
-          (AI_DEFAULT_PERSONA as Record<string, TicketRow['persona']>)[kind] ??
-          'impl_general')
+      resource === 'ai' && isAiJobKind(kind)
+        ? assignPersona(kind, { ticketPersona: row.persona })
         : null;
     return enqueueJob(r, { projectId: row.projectId, ticketId: row.id, kind, resource, persona });
   }
