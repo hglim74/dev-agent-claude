@@ -282,15 +282,7 @@
 |---|---|---|
 | `items[].role` | 문자열 1개 | `impl_backend`, `impl_frontend`, `impl_database`, `impl_system`, `impl_network`, `impl_general`, `reviewer_tester`, `tech_writer` |
 
-`impl_plan` 작업 본문에 아래를 덧붙인다.
-
-```text
-항목마다 role을 허용 값 중 하나로 지정한다.
-impl_backend(서버 로직·API), impl_frontend(화면), impl_database(스키마·마이그레이션·쿼리),
-impl_system(스크립트·서비스·빌드 설정), impl_network(프록시·TLS·통신·외부 연동),
-reviewer_tester(시험만 작성), tech_writer(문서만 작성), impl_general(그 밖).
-항목 하나가 두 영역 이상이면 영역별 항목으로 나누고 선행 순번을 지정한다.
-```
+`impl_plan` 작업 본문에 덧붙이는 지시문(역할 값 설명, 영역별 분할, `dependsOn`·`changeFiles` 규칙)의 전문은 08 5절 "계획 추가 지시"가 단일 출처이며 여기에 다시 적지 않는다.
 
 예:
 
