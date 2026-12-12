@@ -6,6 +6,7 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "dependencies": {
+    "@fastify/multipart": "^9.4.0",
     "@node-rs/argon2": "^2.2.2",
     "better-sqlite3": "^13.2.0",
     "drizzle-orm": "^0.45.4",

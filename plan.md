@@ -51,7 +51,7 @@
 - [x] Step 10: Fastify 기동·종료 골격과 API 공통 규칙
 - [x] Step 11: 인증·TOTP·세션·CSRF·감사와 devserver admin
 - [x] Step 12: 워크플로우 상태 머신
-- [ ] Step 13: 티켓·코멘트·질문·승인 API
+- [x] Step 13: 티켓·코멘트·질문·승인 API
 - [ ] Step 14: SSE 상태 이벤트와 실행 로그 스트림
 - [ ] Step 15: 작업 큐·스케줄러와 기동 복구
 - [ ] Step 16: claude 어댑터와 인자 조립·프로세스 관리

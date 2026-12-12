@@ -3,6 +3,7 @@ export * from './users.js';
 export * from './server-state.js';
 export * from './projects.js';
 export * from './tickets.js';
+export * from './ticket-ops.js';
 export * from './settings.js';
 export * from './comments.js';
 export * from './requests.js';

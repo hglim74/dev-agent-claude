@@ -266,3 +266,59 @@ export function hasApproved(deps: RepoDeps, ticketId: string, kind: ApprovalRow[
       .get() !== undefined
   );
 }
+
+export function getDecisionRequest(deps: RepoDeps, id: string): DecisionRequestRow | undefined {
+  return deps.db.select().from(decisionRequests).where(eq(decisionRequests.id, id)).get();
+}
+
+export function getApproval(deps: RepoDeps, id: string): ApprovalRow | undefined {
+  return deps.db.select().from(approvals).where(eq(approvals.id, id)).get();
+}
+
+/** 이 코멘트가 질문·답변인 요청 */
+export function findDecisionByComment(deps: RepoDeps, commentIds: string[]): DecisionRequestRow[] {
+  if (commentIds.length === 0) return [];
+  return deps.db
+    .select()
+    .from(decisionRequests)
+    .where(
+      sql`${decisionRequests.questionCommentId} IN (${sql.join(
+        commentIds.map((c) => sql`${c}`),
+        sql`, `,
+      )}) OR ${decisionRequests.answerCommentId} IN (${sql.join(
+        commentIds.map((c) => sql`${c}`),
+        sql`, `,
+      )})`,
+    )
+    .all();
+}
+
+export function findApprovalByComment(deps: RepoDeps, commentIds: string[]): ApprovalRow[] {
+  if (commentIds.length === 0) return [];
+  return deps.db
+    .select()
+    .from(approvals)
+    .where(
+      sql`${approvals.requestCommentId} IN (${sql.join(
+        commentIds.map((c) => sql`${c}`),
+        sql`, `,
+      )}) OR ${approvals.decisionCommentId} IN (${sql.join(
+        commentIds.map((c) => sql`${c}`),
+        sql`, `,
+      )})`,
+    )
+    .all();
+}
+
+export function getLatestDecisionRequest(
+  deps: RepoDeps,
+  ticketId: string,
+): DecisionRequestRow | undefined {
+  return deps.db
+    .select()
+    .from(decisionRequests)
+    .where(eq(decisionRequests.ticketId, ticketId))
+    .orderBy(desc(decisionRequests.createdAt), desc(decisionRequests.id))
+    .limit(1)
+    .get();
+}

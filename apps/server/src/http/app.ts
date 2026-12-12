@@ -1,4 +1,5 @@
 import Fastify, { type FastifyInstance } from 'fastify';
+import type { Milestone } from '@devserver/shared';
 import type { Clock } from '../adapters/host/clock.js';
 import type { IdGen } from '../adapters/host/id-gen.js';
 import type { RepoDeps } from '../db/repos/deps.js';
@@ -9,6 +10,7 @@ import type { HealthCheck } from './health.js';
 import { registerAuth } from './auth/plugin.js';
 import { AuthService, type AuthOptions } from './auth/service.js';
 import { registerIdempotency } from './idempotency.js';
+import { registerTicketApi } from './routes/index.js';
 import { applySecurityHeaders } from './security/headers.js';
 import {
   assertHostAllowed,
@@ -39,6 +41,10 @@ export interface AppDeps {
   extraOrigins?: string[];
   /** 있으면 `/api/v1`에 인증·CSRF·요청 제한과 `/auth/*`를 건다(11 3절). 없으면 인증 없는 골격 시험용 */
   auth?: AuthOptions;
+  /** 있으면 티켓·코멘트·질문·승인·첨부 API(12 5~7절)를 건다. 첨부는 `<dataRoot>/attachments/`에 저장 */
+  dataRoot?: string;
+  /** 지원하는 마일스톤(티켓 유형 게이트). 기본 `CURRENT_MILESTONE` */
+  milestone?: Milestone;
 }
 
 export type RouteRegistrar = (api: FastifyInstance, deps: AppDeps) => void | Promise<void>;
@@ -132,10 +138,19 @@ export function buildApp(deps: AppDeps, routes?: RouteRegistrar): FastifyInstanc
     return 'unavailable';
   });
 
-  if (routes || authService) {
+  if (routes || authService || deps.dataRoot) {
     void app.register(
       async (api) => {
         if (authService) registerAuth(api, authService, { clientIpHeader: deps.clientIpHeader });
+        if (deps.dataRoot) {
+          await registerTicketApi(api, {
+            repo: deps.repo,
+            bus: deps.bus,
+            dataRoot: deps.dataRoot,
+            clientIpHeader: deps.clientIpHeader,
+            ...(deps.milestone ? { milestone: deps.milestone } : {}),
+          });
+        }
         if (routes) await routes(api, deps);
         // `/api/v1` 아래 미등록 경로도 같은 오류 형식(404)이다.
       },

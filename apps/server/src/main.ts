@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { FastifyInstance } from 'fastify';
+import type { Milestone } from '@devserver/shared';
 import { SystemClock, type Clock } from './adapters/host/clock.js';
 import { UlidGen, type IdGen } from './adapters/host/id-gen.js';
 import {
@@ -51,6 +52,8 @@ export interface StartOptions {
   graceMs?: number;
   /** 시험용 watchdog 간격 강제 지정(ms) */
   watchdogMs?: number | null;
+  /** 티켓 유형 게이트에 쓰는 마일스톤(기본 `CURRENT_MILESTONE`) */
+  milestone?: Milestone;
 }
 
 export interface RunningServer {
@@ -119,6 +122,8 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
       health,
       publicOrigin: env.PUBLIC_ORIGIN,
       clientIpHeader: env.CLIENT_IP_HEADER,
+      dataRoot: env.DATA_ROOT,
+      ...(o.milestone ? { milestone: o.milestone } : {}),
       auth: o.masterKey
         ? {
             masterKey: o.masterKey,

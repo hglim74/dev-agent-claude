@@ -1,5 +1,6 @@
 import type { FastifyError, FastifyReply, FastifyRequest } from 'fastify';
 import type { ZodError } from 'zod';
+import { ServiceError } from '../workflows/errors.js';
 
 // 12 1.3절: 모든 오류는 `{ error: { code, message, details, current, requestId } }`.
 // 내부 예외 문구·스택은 담지 않는다.
@@ -7,6 +8,8 @@ import type { ZodError } from 'zod';
 export const API_ERROR_STATUS = {
   validation_failed: 400,
   invalid_cursor: 400,
+  immutable_field: 400,
+  path_denied: 400,
   weak_password: 400,
   invalid_code: 400,
   login_failed: 401,
@@ -15,7 +18,29 @@ export const API_ERROR_STATUS = {
   csrf_failed: 403,
   reauth_required: 403,
   reauth_failed: 403,
+  not_editable: 403,
   not_found: 404,
+  file_missing: 404,
+  project_not_active: 409,
+  ticket_closed: 409,
+  locked_after_merge: 409,
+  invalid_ticket_type: 409,
+  subtask_started: 409,
+  action_not_allowed: 409,
+  deploy_uploading: 409,
+  answer_required: 409,
+  job_running: 409,
+  merge_applied: 409,
+  remote_state_unknown: 409,
+  use_wizard_cancel: 409,
+  ticket_paused: 409,
+  decision_expired: 409,
+  already_answered: 409,
+  approval_expired: 409,
+  unresolved_comments: 409,
+  updater_not_installed: 409,
+  protected_files_unconfirmed: 409,
+  not_anchor_comment: 409,
   totp_already_enrolled: 409,
   project_read_only: 409,
   state_conflict: 409,
@@ -24,6 +49,14 @@ export const API_ERROR_STATUS = {
   idempotency_in_progress: 409,
   version_conflict: 412,
   payload_too_large: 413,
+  attachment_type: 415,
+  unsupported_ticket_type: 422,
+  dependency_invalid: 422,
+  dependency_cycle: 422,
+  dependency_limit: 422,
+  subtask_limit: 422,
+  attachment_limit: 422,
+  invalid_option: 422,
   host_not_allowed: 421,
   idempotency_mismatch: 422,
   precondition_required: 428,
@@ -117,6 +150,24 @@ export function notFound(message = '대상을 찾을 수 없습니다.'): ApiErr
 /** Fastify가 던지는 오류(JSON 문법·본문 크기·미디어 형식 등)를 12 1.3절 코드로 바꾼다. */
 export function toApiError(error: unknown): { api: ApiError; internal: boolean } {
   if (error instanceof ApiError) return { api: error, internal: false };
+  if (error instanceof ServiceError) {
+    if (error.code in API_ERROR_STATUS) {
+      return {
+        api: new ApiError(error.code as ApiErrorCode, error.message, {
+          details: error.details,
+          current: error.current,
+        }),
+        internal: false,
+      };
+    }
+    return {
+      api: new ApiError(
+        'internal_error',
+        '서버 내부 오류가 발생했습니다. 요청 ID로 로그를 확인하세요.',
+      ),
+      internal: true,
+    };
+  }
   const fe = error as Partial<FastifyError> | null;
   const status = typeof fe?.statusCode === 'number' ? fe.statusCode : 500;
   const fcode = typeof fe?.code === 'string' ? fe.code : '';

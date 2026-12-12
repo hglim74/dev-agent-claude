@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, isNull, lte, or } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, lte, or } from 'drizzle-orm';
 import { aiSessions, commandRuns, jobs, limitEvents, runs } from '../schema/index.js';
 import type { RepoDeps } from './deps.js';
 
@@ -419,6 +419,58 @@ export function clearLimitEvent(deps: RepoDeps, id: string): boolean {
       .update(limitEvents)
       .set({ clearedAt: deps.clock.now() })
       .where(and(eq(limitEvents.id, id), isNull(limitEvents.clearedAt)))
+      .run().changes === 1
+  );
+}
+
+// ---- 12 5절 티켓 API 보조 ----
+
+/** 실행 중(`running`)인 작업을 티켓별로 */
+export function getJobsRunningFor(deps: RepoDeps, ticketIds: string[]): Map<string, JobRow> {
+  const out = new Map<string, JobRow>();
+  if (ticketIds.length === 0) return out;
+  const rows = deps.db
+    .select()
+    .from(jobs)
+    .where(and(inArray(jobs.ticketId, ticketIds), eq(jobs.state, 'running')))
+    .all();
+  for (const r of rows) out.set(r.ticketId, r);
+  return out;
+}
+
+/** "재시도"·"계속"처럼 횟수를 0으로 되돌리는 동작(05 3절 `reset_*`). */
+export function resetJobCounters(
+  deps: RepoDeps,
+  ticketId: string,
+  opts: { retry?: boolean; limitWait?: boolean },
+): void {
+  const set: { retryCount?: number; limitWaitCount?: number } = {};
+  if (opts.retry) set.retryCount = 0;
+  if (opts.limitWait) set.limitWaitCount = 0;
+  if (Object.keys(set).length === 0) return;
+  deps.db
+    .update(jobs)
+    .set(set)
+    .where(
+      and(
+        eq(jobs.ticketId, ticketId),
+        or(eq(jobs.state, 'queued'), eq(jobs.state, 'running'), eq(jobs.state, 'waiting')),
+      ),
+    )
+    .run();
+}
+
+/** 대기 중(`waiting`) 작업의 대기 사유만 바꾼다(예: 질문 보류 `answer` → `action`). */
+export function setJobWaitReason(
+  deps: RepoDeps,
+  id: string,
+  reason: Exclude<JobRow['waitReason'], null>,
+): boolean {
+  return (
+    deps.db
+      .update(jobs)
+      .set({ waitReason: reason })
+      .where(and(eq(jobs.id, id), eq(jobs.state, 'waiting')))
       .run().changes === 1
   );
 }

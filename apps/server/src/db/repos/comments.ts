@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNotNull, isNull, lt } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, sql } from 'drizzle-orm';
 import { RETENTION_MS } from '@devserver/shared';
 import { attachments, commentAnchors, commentRevisions, comments } from '../schema/index.js';
 import type { RepoDeps } from './deps.js';
@@ -88,9 +88,12 @@ export function editComment(deps: RepoDeps, id: string, body: string): CommentRo
     const cur = tx.select().from(comments).where(eq(comments.id, id)).get();
     if (!cur || cur.deletedAt !== null) return undefined;
     saveRevision(deps, tx, cur);
+    // ETag(`editedAt ?? createdAt`)가 항상 직전 값보다 커야 한다(12 1.5절).
+    const prev = cur.editedAt ?? cur.createdAt;
+    const now = deps.clock.now();
     return tx
       .update(comments)
-      .set({ body, editedAt: deps.clock.now() })
+      .set({ body, editedAt: now <= prev ? prev + 1 : now })
       .where(eq(comments.id, id))
       .returning()
       .get();
@@ -216,4 +219,127 @@ export function listExpiredAttachments(deps: RepoDeps): AttachmentRow[] {
 export function deleteAttachmentRows(deps: RepoDeps, ids: string[]): number {
   if (ids.length === 0) return 0;
   return deps.db.delete(attachments).where(inArray(attachments.id, ids)).run().changes;
+}
+
+// ---- 12 6절 조회 ----
+
+export function getCommentAnchor(deps: RepoDeps, commentId: string) {
+  return deps.db.select().from(commentAnchors).where(eq(commentAnchors.commentId, commentId)).get();
+}
+
+export function listAnchorsFor(deps: RepoDeps, commentIds: string[]) {
+  if (commentIds.length === 0) return [];
+  return deps.db
+    .select()
+    .from(commentAnchors)
+    .where(inArray(commentAnchors.commentId, commentIds))
+    .all();
+}
+
+export function unresolveCommentAnchor(deps: RepoDeps, commentId: string): boolean {
+  return (
+    deps.db
+      .update(commentAnchors)
+      .set({ resolvedAt: null })
+      .where(and(eq(commentAnchors.commentId, commentId), isNotNull(commentAnchors.resolvedAt)))
+      .run().changes === 1
+  );
+}
+
+/** 티켓의 해결되지 않은 앵커 코멘트(문서 경로 목록 한정, 삭제된 코멘트 제외) 수 */
+export function countUnresolvedAnchors(deps: RepoDeps, ticketId: string, paths: string[]): number {
+  if (paths.length === 0) return 0;
+  return deps.db
+    .select({ id: comments.id })
+    .from(comments)
+    .innerJoin(commentAnchors, eq(commentAnchors.commentId, comments.id))
+    .where(
+      and(
+        eq(comments.ticketId, ticketId),
+        isNull(comments.deletedAt),
+        isNull(commentAnchors.resolvedAt),
+        inArray(commentAnchors.path, paths),
+      ),
+    )
+    .all().length;
+}
+
+export interface CommentPageOptions {
+  order: 'asc' | 'desc';
+  kinds?: string[];
+  limit: number;
+  cursor?: { sort: number; id: string };
+}
+
+/** 삭제된 코멘트도 자리 표시로 포함한다(04 4.4절). `limit + 1`건을 읽는다. */
+export function listCommentsPage(
+  deps: RepoDeps,
+  ticketId: string,
+  o: CommentPageOptions,
+): CommentRow[] {
+  const conds = [eq(comments.ticketId, ticketId)];
+  if (o.kinds && o.kinds.length > 0) conds.push(inArray(comments.kind, o.kinds as never[]));
+  if (o.cursor) {
+    conds.push(
+      o.order === 'asc'
+        ? sql`(${comments.createdAt}, ${comments.id}) > (${o.cursor.sort}, ${o.cursor.id})`
+        : sql`(${comments.createdAt}, ${comments.id}) < (${o.cursor.sort}, ${o.cursor.id})`,
+    );
+  }
+  const dir = o.order === 'asc' ? asc : desc;
+  return deps.db
+    .select()
+    .from(comments)
+    .where(and(...conds))
+    .orderBy(dir(comments.createdAt), dir(comments.id))
+    .limit(o.limit + 1)
+    .all();
+}
+
+export function getAttachment(deps: RepoDeps, id: string): AttachmentRow | undefined {
+  return deps.db.select().from(attachments).where(eq(attachments.id, id)).get();
+}
+
+export function listAttachmentsOfComments(deps: RepoDeps, commentIds: string[]): AttachmentRow[] {
+  if (commentIds.length === 0) return [];
+  return deps.db
+    .select()
+    .from(attachments)
+    .where(and(inArray(attachments.commentId, commentIds), isNull(attachments.deletedAt)))
+    .orderBy(asc(attachments.createdAt), asc(attachments.id))
+    .all();
+}
+
+/** 설명에 붙은 첨부(코멘트에 속하지 않음) */
+export function listDescriptionAttachments(deps: RepoDeps, ticketId: string): AttachmentRow[] {
+  return deps.db
+    .select()
+    .from(attachments)
+    .where(
+      and(
+        eq(attachments.ticketId, ticketId),
+        isNull(attachments.commentId),
+        isNull(attachments.deletedAt),
+      ),
+    )
+    .orderBy(asc(attachments.createdAt), asc(attachments.id))
+    .all();
+}
+
+export function countAttachmentsOf(
+  deps: RepoDeps,
+  ticketId: string,
+  commentId: string | null,
+): number {
+  return deps.db
+    .select({ id: attachments.id })
+    .from(attachments)
+    .where(
+      and(
+        eq(attachments.ticketId, ticketId),
+        commentId === null ? isNull(attachments.commentId) : eq(attachments.commentId, commentId),
+        isNull(attachments.deletedAt),
+      ),
+    )
+    .all().length;
 }

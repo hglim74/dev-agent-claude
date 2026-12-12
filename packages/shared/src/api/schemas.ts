@@ -78,6 +78,11 @@ export const CreateTicketRequestSchema = z.object({
     .max(TICKET_LIMITS.labelsMax)
     .default([]),
   dependsOn: z.array(z.string().min(1)).max(TICKET_LIMITS.dependsOnMax).default([]),
+  relates: z.array(z.string().min(1)).max(TICKET_LIMITS.dependsOnMax).default([]),
+  stopAfterPlan: z.boolean().default(false),
+  alwaysApproveSpec: z.boolean().default(false),
+  /** 티켓 계층 설정 재정의(03 7.2절). 키·값 검증은 설정 계층(Step 8)이 한다. */
+  settings: z.record(z.string(), z.unknown()).optional(),
 });
 export type CreateTicketRequest = z.infer<typeof CreateTicketRequestSchema>;
 

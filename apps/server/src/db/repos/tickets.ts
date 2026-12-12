@@ -147,3 +147,20 @@ export function countTickets(deps: RepoDeps, projectId: string): number {
     .get();
   return row?.n ?? 0;
 }
+
+/** 프로젝트와 무관하게 티켓키(대소문자 무시)로 찾는다. 접두어는 반환·삭제되지 않은 프로젝트 사이에서 유일하다. */
+export function findTicketByKeyAnywhere(deps: RepoDeps, key: string): TicketRow | undefined {
+  const row = deps.db
+    .select({ t: tickets })
+    .from(tickets)
+    .innerJoin(projects, eq(projects.id, tickets.projectId))
+    .where(
+      and(
+        eq(tickets.key, key.toUpperCase()),
+        eq(projects.slugReleased, 0),
+        sql`${projects.status} <> 'deleted'`,
+      ),
+    )
+    .get();
+  return row?.t;
+}
