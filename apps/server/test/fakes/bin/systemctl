@@ -1,0 +1,13 @@
+#!/usr/bin/env node
+// 가짜 systemctl (NB-8): 호출만 기록한다. 기록 파일: SYSTEMCTL_FAKE_LOG(없으면 기록 생략).
+import fs from 'node:fs';
+const args = process.argv.slice(2);
+if (process.env.SYSTEMCTL_FAKE_LOG) {
+  fs.appendFileSync(
+    process.env.SYSTEMCTL_FAKE_LOG,
+    `${JSON.stringify({ at: Date.now(), args })}\n`,
+  );
+}
+const verb = args.find((a) => !a.startsWith('-'));
+if (verb === 'is-active') process.stdout.write('active\n');
+process.exit(0);

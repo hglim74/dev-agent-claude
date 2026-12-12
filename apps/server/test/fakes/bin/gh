@@ -1,0 +1,135 @@
+#!/usr/bin/env node
+// 가짜 gh (17 3.1절): auth status, repo create/delete, pr create/view/merge.
+// 상태 폴더: GH_FAKE_ROOT(필수). bare 저장소는 <root>/repos/<이름>.git, PR은 <root>/prs.json.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+
+const argv = process.argv.slice(2);
+const root = process.env.GH_FAKE_ROOT;
+const die = (msg, code = 1) => {
+  process.stderr.write(`${msg}\n`);
+  process.exit(code);
+};
+if (root) {
+  fs.mkdirSync(root, { recursive: true });
+  fs.appendFileSync(
+    path.join(root, 'calls.jsonl'),
+    `${JSON.stringify({ at: Date.now(), cwd: process.cwd(), args: argv })}\n`,
+  );
+}
+const git = (cwd, ...a) =>
+  execFileSync('git', a, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+const flag = (name, short) => {
+  const i = argv.findIndex((a) => a === name || a === short);
+  if (i >= 0) return argv[i + 1];
+  const eq = argv.find((a) => a.startsWith(`${name}=`));
+  return eq ? eq.slice(name.length + 1) : undefined;
+};
+const has = (...names) => argv.some((a) => names.includes(a));
+const positional = (from) =>
+  argv
+    .slice(from)
+    .filter(
+      (a, i, arr) =>
+        !a.startsWith('-') &&
+        !(
+          i > 0 &&
+          /^(--?(title|body|base|head|json|remote|source|t|b|B|H|R|repo|jq))$/.test(arr[i - 1])
+        ),
+    );
+const needRoot = () => root ?? die('fake gh: GH_FAKE_ROOT 미지정', 2);
+const barePath = (name) => path.join(needRoot(), 'repos', `${name.replace(/^.*\//, '')}.git`);
+const prsFile = () => path.join(needRoot(), 'prs.json');
+const loadPrs = () =>
+  fs.existsSync(prsFile()) ? JSON.parse(fs.readFileSync(prsFile(), 'utf8')) : [];
+const savePrs = (p) => fs.writeFileSync(prsFile(), JSON.stringify(p, null, 2));
+const originOf = (cwd) => git(cwd, 'remote', 'get-url', 'origin').trim();
+
+const [cmd, sub] = argv;
+if (cmd === 'auth' && sub === 'status') {
+  if (process.env.GH_FAKE_LOGGED_OUT === '1') die('You are not logged into any GitHub hosts.');
+  process.stdout.write('github.com\n  ✓ Logged in to github.com account fake-user (fake)\n');
+} else if (cmd === 'repo' && sub === 'create') {
+  const name = positional(2)[0] ?? die('fake gh: 저장소 이름이 필요합니다');
+  const bare = barePath(name);
+  if (fs.existsSync(bare)) die(`GraphQL: Name already exists on this account (createRepository)`);
+  fs.mkdirSync(path.dirname(bare), { recursive: true });
+  git(path.dirname(bare), 'init', '--bare', '-q', '-b', 'main', bare);
+  const source = flag('--source');
+  if (source) {
+    const remote = flag('--remote') ?? 'origin';
+    git(path.resolve(source), 'remote', 'add', remote, bare);
+    if (has('--push')) git(path.resolve(source), 'push', '-u', remote, 'HEAD');
+  }
+  process.stdout.write(`${bare}\n`);
+} else if (cmd === 'repo' && sub === 'delete') {
+  const name = positional(2)[0] ?? die('fake gh: 저장소 이름이 필요합니다');
+  const bare = barePath(name);
+  if (!fs.existsSync(bare)) die('GraphQL: Could not resolve to a Repository');
+  fs.rmSync(bare, { recursive: true, force: true });
+} else if (cmd === 'pr' && sub === 'create') {
+  const prs = loadPrs();
+  const head =
+    flag('--head', '-H') ?? git(process.cwd(), 'rev-parse', '--abbrev-ref', 'HEAD').trim();
+  const pr = {
+    number: prs.length + 1,
+    title: flag('--title', '-t') ?? head,
+    body: flag('--body', '-b') ?? '',
+    base: flag('--base', '-B') ?? 'main',
+    head,
+    state: 'OPEN',
+    origin: originOf(process.cwd()),
+  };
+  prs.push(pr);
+  savePrs(prs);
+  process.stdout.write(
+    `https://github.com/fake/${path.basename(pr.origin, '.git')}/pull/${pr.number}\n`,
+  );
+} else if (cmd === 'pr' && (sub === 'view' || sub === 'merge')) {
+  const prs = loadPrs();
+  const ref = positional(2)[0];
+  const pr = ref
+    ? prs.find((p) => String(p.number) === ref || p.head === ref)
+    : prs.find((p) => p.origin === originOf(process.cwd()) && p.state === 'OPEN');
+  if (!pr) die('no pull requests found');
+  if (sub === 'view') {
+    const json = flag('--json');
+    if (json) {
+      const out = {};
+      for (const k of json.split(',')) out[k] = pr[k] ?? null;
+      process.stdout.write(`${JSON.stringify(out)}\n`);
+    } else {
+      process.stdout.write(
+        `title:\t${pr.title}\nstate:\t${pr.state}\nnumber:\t${pr.number}\n--\n${pr.body}\n`,
+      );
+    }
+  } else {
+    if (pr.state !== 'OPEN') die(`Pull request #${pr.number} is already ${pr.state}`);
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gh-fake-merge-'));
+    try {
+      git(tmp, 'clone', '-q', pr.origin, 'w');
+      const w = path.join(tmp, 'w');
+      const id = ['-c', 'user.name=fake-gh', '-c', 'user.email=fake-gh@example.invalid'];
+      git(w, 'checkout', '-q', pr.base);
+      const mode = has('--squash')
+        ? ['--squash']
+        : has('--rebase')
+          ? ['--ff-only']
+          : ['--no-ff', '-m', `Merge pull request #${pr.number} from ${pr.head}`];
+      git(w, ...id, 'merge', ...mode, `origin/${pr.head}`);
+      if (has('--squash')) git(w, ...id, 'commit', '-q', '-m', `${pr.title} (#${pr.number})`);
+      git(w, 'push', '-q', 'origin', pr.base);
+      if (has('--delete-branch')) git(w, 'push', '-q', 'origin', '--delete', pr.head);
+    } catch (e) {
+      die(`fake gh: 머지 실패: ${e.stderr ?? e.message}`);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+    pr.state = 'MERGED';
+    savePrs(prs);
+  }
+} else {
+  die(`unknown command "${argv.join(' ')}" for "gh"`);
+}

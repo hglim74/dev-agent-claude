@@ -6,9 +6,10 @@ import { installNetGuard } from './net-guard.js';
 import { createTestHome, sanitizeEnv } from './env-guard.js';
 import { installFsGuard } from './fs-guard.js';
 import { createTempSystemRepo } from './system-repo.js';
+import { assertFakeBinaries, prependFakeBin } from './fakes-guard.js';
 import { disposeTestRoot, getTestRoot } from './test-root.js';
 
-// Vitest 공통 setup (17 3.3·3.4절 NB-1·2·5·7). 운영 main.ts에는 모의 전환 환경 변수를 두지 않는다(TP-2).
+// Vitest 공통 setup (17 3.3·3.4절 NB-1·2·3·5·7). 운영 main.ts에는 모의 전환 환경 변수를 두지 않는다(TP-2).
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
 
@@ -30,3 +31,5 @@ process.env.DATA_ROOT = path.join(root, 'data'); // TP-4
 process.env.PORT = '0';
 process.env.SYSTEM_REPO_PATH = createTempSystemRepo(root, forbidden); // NB-7
 installFsGuard(root); // NB-5
+prependFakeBin(process.env); // NB-3
+assertFakeBinaries(process.env);

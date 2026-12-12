@@ -1,0 +1,171 @@
+#!/usr/bin/env node
+// 가짜 claude (17 3.2절). 실제 CLI처럼 --version/--help/auth status/-p에 응답한다.
+// 시나리오: CLAUDE_FAKE_SCENARIO(JSON 경로). 호출 기록: CLAUDE_FAKE_LOG(기본 <시나리오>.calls.jsonl).
+// 프롬프트의 "작업 유형: <jobKind>" 줄로 jobKind를 판별한다. 일치 항목이 없으면 종료 코드 99.
+import fs from 'node:fs';
+import path from 'node:path';
+
+const VERSION = '2.1.341';
+const FLAGS = new Set([
+  '-p',
+  '--print',
+  '--verbose',
+  '--dangerously-skip-permissions',
+  '--strict-mcp-config',
+  '--version',
+  '-v',
+  '--help',
+  '-h',
+]);
+const VALUED = new Set([
+  '--output-format',
+  '--input-format',
+  '--json-schema',
+  '--session-id',
+  '-r',
+  '--resume',
+  '--model',
+  '--fallback-model',
+  '--max-budget-usd',
+  '--permission-mode',
+  '--permission-prompts',
+  '--allowedTools',
+  '--disallowedTools',
+  '--add-dir',
+  '--setting-sources',
+  '--max-turns',
+]);
+const HELP = `Usage: claude [options] [command] [prompt]
+
+Options:
+  -v, --version                        Output the version number
+  -p, --print                          Print response and exit
+  --input-format <format>              Input format (text)
+  --output-format <format>             Output format (text, json, stream-json)
+  --verbose                            Override verbose mode
+  --json-schema <schema>               JSON Schema for structured output validation
+  --session-id <uuid>                  Use a specific session ID
+  -r, --resume [value]                 Resume a conversation by session ID
+  --model <model>                      Model for the current session
+  --fallback-model <model>             Fallback model when the default is overloaded
+  --max-budget-usd <amount>            Maximum dollar amount to spend on API calls
+  --dangerously-skip-permissions       Bypass all permission checks
+  --permission-mode <mode>             Permission mode
+  --permission-prompts <mode>          Handling of permission prompts (none)
+  --allowedTools <tools...>            Allowed tools
+  --disallowedTools <tools...>         Disallowed tools
+  --add-dir <directories...>           Additional directories to allow tool access to
+  --setting-sources <sources>          Setting sources to load (user, project, local)
+  --strict-mcp-config                  Only use MCP servers from --mcp-config
+  -h, --help                           Display help for command
+
+Commands:
+  auth                                 Manage authentication
+`;
+
+function fail(msg, code = 1) {
+  process.stderr.write(`${msg}\n`);
+  process.exit(code);
+}
+
+const argv = process.argv.slice(2);
+const opts = {};
+const positional = [];
+let sub = null;
+for (let i = 0; i < argv.length; i++) {
+  const a = argv[i];
+  const [name, inline] =
+    a.startsWith('--') && a.includes('=')
+      ? [a.slice(0, a.indexOf('=')), a.slice(a.indexOf('=') + 1)]
+      : [a, undefined];
+  if (name === '--max-turns' && process.env.CLAUDE_FAKE_REJECT_MAX_TURNS === '1') {
+    fail(`error: unknown option '--max-turns'`);
+  }
+  if (FLAGS.has(name)) {
+    opts[name] = true;
+  } else if (VALUED.has(name)) {
+    const v = inline ?? argv[++i];
+    if (v === undefined) fail(`error: option '${name} <value>' argument missing`);
+    opts[name] = v;
+  } else if (a.startsWith('-')) {
+    fail(`error: unknown option '${a}'`);
+  } else {
+    positional.push(a);
+  }
+}
+if (positional[0] === 'auth') sub = 'auth';
+
+if (opts['--version'] || opts['-v']) {
+  process.stdout.write(`${VERSION} (Claude Code)\n`);
+  process.exit(0);
+}
+if (opts['--help'] || opts['-h']) {
+  process.stdout.write(HELP);
+  process.exit(0);
+}
+if (sub === 'auth') {
+  if (positional[1] !== 'status') fail(`error: unknown command '${positional.slice(1).join(' ')}'`);
+  if (process.env.CLAUDE_FAKE_LOGGED_OUT === '1') fail('Not logged in', 1);
+  process.stdout.write(`${JSON.stringify({ loggedIn: true, authMethod: 'fake' })}\n`);
+  process.exit(0);
+}
+if (!opts['-p'] && !opts['--print'])
+  fail('error: 대화형 모드는 지원하지 않습니다 (가짜 claude는 -p만 처리)');
+
+const scenarioPath = process.env.CLAUDE_FAKE_SCENARIO;
+const logPath =
+  process.env.CLAUDE_FAKE_LOG ?? (scenarioPath ? `${scenarioPath}.calls.jsonl` : undefined);
+
+const stdinText = process.stdin.isTTY ? '' : fs.readFileSync(0, 'utf8');
+const prompt = [stdinText, ...positional].filter(Boolean).join('\n');
+const kindMatch = /^\s*작업 유형\s*[:：]\s*([A-Za-z0-9_]+)\s*$/m.exec(prompt);
+const jobKind = kindMatch ? kindMatch[1] : null;
+
+function appendLog(entry) {
+  if (!logPath) return;
+  fs.appendFileSync(
+    logPath,
+    `${JSON.stringify({ at: Date.now(), cwd: process.cwd(), args: argv, stdin: stdinText, jobKind, ...entry })}\n`,
+  );
+}
+
+if (!scenarioPath) {
+  appendLog({ matched: null, error: 'no scenario' });
+  fail('fake claude: CLAUDE_FAKE_SCENARIO 미지정', 99);
+}
+const scenario = JSON.parse(fs.readFileSync(scenarioPath, 'utf8'));
+const used = new Set();
+if (logPath && fs.existsSync(logPath)) {
+  for (const line of fs.readFileSync(logPath, 'utf8').split('\n')) {
+    if (!line) continue;
+    const e = JSON.parse(line);
+    if (typeof e.callIndex === 'number') used.add(e.callIndex);
+  }
+}
+const calls = scenario.calls ?? [];
+const idx = calls.findIndex(
+  (c, i) => !used.has(i) && (!c.match?.jobKind || c.match.jobKind === jobKind),
+);
+if (idx < 0) {
+  appendLog({ callIndex: null, error: 'no matching scenario call' });
+  fail(`fake claude: 일치하는 시나리오 항목이 없습니다 (jobKind=${jobKind})`, 99);
+}
+const call = calls[idx];
+appendLog({ callIndex: idx });
+
+const dir = path.dirname(path.resolve(scenarioPath));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+if (call.delayMs) await sleep(call.delayMs);
+if (call.noResponse) {
+  // 무응답: 신호로 종료될 때까지 아무것도 출력하지 않는다.
+  setInterval(() => {}, 1 << 30);
+  await new Promise(() => {});
+}
+for (const [rel, content] of Object.entries(call.writeFiles ?? {})) {
+  const target = path.resolve(process.cwd(), rel);
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.writeFileSync(target, content);
+}
+if (call.result) process.stdout.write(fs.readFileSync(path.resolve(dir, call.result), 'utf8'));
+if (call.stderr) process.stderr.write(call.stderr);
+process.exitCode = call.exitCode ?? 0;

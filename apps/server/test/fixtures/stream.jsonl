@@ -1,0 +1,3 @@
+{"type":"system","subtype":"init","session_id":"00000000-0000-4000-8000-000000000001","model":"fake-model","cwd":"/tmp/fake"}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"요청한 작업을 완료했습니다."}]},"session_id":"00000000-0000-4000-8000-000000000001"}
+{"type":"result","subtype":"success","is_error":false,"result":"요청한 작업을 완료했습니다.","session_id":"00000000-0000-4000-8000-000000000001","num_turns":1,"total_cost_usd":0.01,"usage":{"input_tokens":100,"output_tokens":20}}

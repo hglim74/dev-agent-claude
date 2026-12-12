@@ -1,0 +1,17 @@
+{
+  "calls": [
+    { "match": { "jobKind": "impl_plan" }, "result": "../fixtures/stream.jsonl" },
+    {
+      "match": { "jobKind": "implement" },
+      "writeFiles": { "src/lock.ts": "export const MAX = 3;\n" },
+      "result": "../fixtures/stream.jsonl",
+      "delayMs": 10
+    },
+    {
+      "match": { "jobKind": "implement" },
+      "result": "../fixtures/limit-3pm.jsonl",
+      "exitCode": 1,
+      "stderr": "limit\n"
+    }
+  ]
+}

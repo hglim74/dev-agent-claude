@@ -80,3 +80,4 @@
 - 시스템 설치(sudo·systemd·Caddy·polkit)는 실행하지 않고 `deploy/` 파일과 `docs/install.md`만 만든다. Playwright 브라우저를 설치할 수 없으면 E2E 실행을 사람 확인 항목으로 기록한다.
 - (구현 Step 1) `eslint-plugin-import`가 ESLint 10을 지원하지 않아 ESLint 9.x로 고정, TypeScript 6·Vitest 5 최신 안정판 사용. 테스트 파일이 없어도 통과하도록 `--passWithNoTests`, 미구현 `test:e2e` 등은 자리 표시 스크립트로 둠. `*.md`는 Prettier 검사 제외.
 - (구현 Step 2) 시험 파일도 타입 검사하도록 `apps/server/tsconfig.json`은 `src`+`test`(noEmit), 빌드는 `tsconfig.build.json`(test 제외, NB-4)로 분리. 가드 모듈은 `test/harness/`의 net·env·fs·system-repo로 나눠 `setup.ts`가 설치하고, 시험 루트는 워커당 `/tmp/devserver-test-<난수>/` 1개(종료 시 삭제). `DiskFsRoot.create(parent)`는 가드 때문에 시험 루트 아래에서만 해제 가능.
+- (구현 Step 3) 가짜 `claude`는 프롬프트의 `작업 유형: <jobKind>` 줄로 판별, 시나리오 `result`는 시나리오 파일 기준 상대 경로(또는 절대), `delayMs`·`noResponse` 필드, 소비한 항목은 호출 기록(`CLAUDE_FAKE_LOG`)의 `callIndex`로 추적. 가짜 `gh`는 `GH_FAKE_ROOT`(bare는 `repos/<이름>.git`, PR은 `prs.json`). NB-3 가드는 setup이 `test/fakes/bin`을 PATH 맨 앞에 둔 뒤 claude·gh·systemctl을 검사.
