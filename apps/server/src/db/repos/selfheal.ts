@@ -189,3 +189,52 @@ export function listIncidentTicketsByIds(deps: RepoDeps, ids: string[]): TicketR
   if (ids.length === 0) return [];
   return deps.db.select().from(tickets).where(inArray(tickets.id, ids)).all();
 }
+
+// ---- 운영 반영(21 7절) ----
+
+/** `done`(완료)인데 아직 반영 판정을 시작하지 않은 자가 장애 티켓(오래된 순) */
+export function listAwaitingApplyEvaluation(deps: RepoDeps, limit = 5): TicketRow[] {
+  return deps.db
+    .select()
+    .from(tickets)
+    .where(
+      and(
+        isIncidentTicket,
+        eq(tickets.status, 'done'),
+        eq(tickets.resolution, 'completed'),
+        isNull(tickets.applyState),
+      ),
+    )
+    .orderBy(tickets.updatedAt, tickets.id)
+    .limit(limit)
+    .all();
+}
+
+export function listByApplyState(
+  deps: RepoDeps,
+  states: NonNullable<TicketRow['applyState']>[],
+): TicketRow[] {
+  return deps.db
+    .select()
+    .from(tickets)
+    .where(and(isIncidentTicket, inArray(tickets.applyState, states)))
+    .orderBy(tickets.updatedAt, tickets.id)
+    .all();
+}
+
+/** 같은 지문에 자동 반영 금지 표시(롤백 이력)가 있는가 */
+export function isFingerprintAutoApplyBlocked(deps: RepoDeps, fingerprint: string): boolean {
+  const n =
+    deps.db
+      .select({ n: sql<number>`count(*)` })
+      .from(tickets)
+      .where(
+        and(
+          isIncidentTicket,
+          eq(tickets.fingerprint, fingerprint),
+          eq(tickets.autoApplyBlocked, 1),
+        ),
+      )
+      .get()?.n ?? 0;
+  return n > 0;
+}

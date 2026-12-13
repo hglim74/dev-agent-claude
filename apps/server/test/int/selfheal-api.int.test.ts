@@ -11,7 +11,14 @@ import { FakeLockProbe } from '../../src/adapters/process/flock.js';
 import type { ServerEnv } from '../../src/config/index.js';
 import { createAdminAccount } from '../../src/http/auth/account.js';
 import { totpCode } from '../../src/http/auth/totp.js';
-import { createTicket, getSystemProject, updateProjectStatus } from '../../src/db/repos/index.js';
+import {
+  createApproval,
+  createComment,
+  createTicket,
+  getSystemProject,
+  updateProjectStatus,
+  updateTicket,
+} from '../../src/db/repos/index.js';
 import { startServer, type RunningServer } from '../../src/main.js';
 import { getTestRoot } from '../harness/test-root.js';
 
@@ -208,6 +215,118 @@ describe('자가 장애 API(12 11.6절)', () => {
       expect(notInc.statusCode).toBe(409);
       expect(notInc.json<any>().error.code).toBe('not_incident_ticket');
       expect((await c.post(`/tickets/${plain.key}/incident/ack`)).statusCode).toBe(409);
+    } finally {
+      await s.stop();
+    }
+  });
+
+  it('운영 반영 승인(21 7.3절): updater 미설치 409, 보호 영역 확인, 재인증, 대상 불일치 409', async () => {
+    const root = path.join(getTestRoot().root, `selfheal-apply-${++n}`);
+    const home = path.join(root, 'home');
+    const dataRoot = path.join(root, 'data');
+    const sysRepo = path.join(home, 'project', 'dev-agent-claude');
+    const updDir = path.join(root, 'updater');
+    fs.mkdirSync(sysRepo, { recursive: true });
+    execFileSync('git', ['-C', sysRepo, 'init', '-q', '-b', 'main']);
+    const env: ServerEnv = {
+      PORT: 8722,
+      DATA_ROOT: dataRoot,
+      PUBLIC_ORIGIN: ORIGIN,
+      CLIENT_IP_HEADER: 'x-forwarded-for',
+      LOG_LEVEL: 'info',
+      SESSION_SECRET: Buffer.alloc(32, 7).toString('base64'),
+      VAPID_PUBLIC_KEY: 'pub',
+      VAPID_PRIVATE_KEY: 'priv',
+      VAPID_SUBJECT: 'mailto:a@b.test',
+      SYSTEM_REPO_PATH: sysRepo,
+    };
+    const clock = new FakeClock(Date.now());
+    const ids = new SequentialIdGen();
+    const s = await startServer({
+      env,
+      port: 0,
+      clock,
+      ids,
+      notifier: new FakeNotifier(),
+      dbFile: ':memory:',
+      watchdogMs: null,
+      masterKey: Buffer.alloc(32, 9),
+      milestone: 'M4',
+      lockProbe: new FakeLockProbe(),
+      homeDir: home,
+      releaseDir: path.join(home, 'apps', 'devserver'),
+      apply: { installDir: updDir, commit: 'c'.repeat(40) },
+    });
+    try {
+      const repo = { db: s.db.db, clock, ids };
+      await createAdminAccount(repo, { username: 'admin', password: PASSWORD });
+      const c = new Client(s);
+      await c.login(clock);
+      const sys = getSystemProject(repo)!;
+      if (sys.status !== 'active') updateProjectStatus(repo, sys.id, 'active');
+      const r = s.selfHeal.service.handle({
+        detector: 'DET-1',
+        errorClass: 'TypeError',
+        message: '통계 실패',
+        route: '/api/v1/dashboard',
+        source: 'api',
+      }) as any;
+      const M = 'd'.repeat(40);
+      updateTicket(repo, r.ticketId, {
+        status: 'done',
+        resolution: 'completed',
+        applyState: 'approval_waiting',
+      } as any);
+      const cm = createComment(repo, {
+        ticketId: r.ticketId,
+        author: 'system',
+        kind: 'approval_request',
+        body: '반영 승인 요청',
+        source: 'server',
+        meta: {
+          event: 'apply_judgement',
+          protectedFiles: [{ path: 'apps/server/src/http/auth/x.ts', area: '인증·권한' }],
+        },
+      }).comment;
+      const ap = createApproval(repo, {
+        ticketId: r.ticketId,
+        kind: 'apply',
+        requestCommentId: cm.id,
+        commitSha: M,
+        baseCommitSha: 'c'.repeat(40),
+        criteria: ['AA-4'],
+      });
+      const approve = (body: unknown) => c.post(`/approvals/${ap.id}/approve`, body);
+
+      // 업데이트 프로세스가 없으면 승인 버튼을 받지 않는다
+      const noUpd = await approve({ commitSha: M, baseCommitSha: 'c'.repeat(40) });
+      expect(noUpd.statusCode).toBe(409);
+      expect(noUpd.json<any>().error.code).toBe('updater_not_installed');
+
+      fs.mkdirSync(updDir, { recursive: true });
+      expect((await c.call('GET', '/self-heal/status')).json<any>().updater).toBe('ok');
+      const noRe = await approve({ commitSha: M, baseCommitSha: 'c'.repeat(40) });
+      expect(noRe.json<any>().error.code).toBe('reauth_required');
+      await c.call('POST', '/auth/reauth', {
+        password: PASSWORD,
+        code: totpCode(c.secret, clock.now() + 30_000),
+      });
+      const unconfirmed = await approve({ commitSha: M, baseCommitSha: 'c'.repeat(40) });
+      expect(unconfirmed.statusCode).toBe(409);
+      expect(unconfirmed.json<any>().error.code).toBe('protected_files_unconfirmed');
+      const stale = await approve({
+        commitSha: M,
+        baseCommitSha: 'e'.repeat(40),
+        acknowledgeProtected: true,
+      });
+      expect(stale.json<any>().error.code).toBe('stale_target');
+      const ok = await approve({
+        commitSha: M,
+        baseCommitSha: 'c'.repeat(40),
+        acknowledgeProtected: true,
+      });
+      expect(ok.statusCode, ok.body).toBe(200);
+      expect(ok.json<any>().ticket.applyState).toBe('queued');
     } finally {
       await s.stop();
     }

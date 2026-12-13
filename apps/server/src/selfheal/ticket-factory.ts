@@ -86,6 +86,8 @@ export interface SelfHealDeps {
   log: ModuleLogger;
   notify: { notify(input: NotifyInput): unknown };
   version: () => { tag: string; commit: string | null };
+  /** 처리 결과를 받는다(관찰 중 재발·긴급 장애를 updater에 알리는 데 쓴다) */
+  onHandled?: (res: HandleResult) => void;
 }
 
 export interface SelfHealSettings {
@@ -217,7 +219,13 @@ export class SelfHealService {
    */
   report(det: Detection, err?: unknown): HandleResult {
     try {
-      return this.handle(det, err);
+      const res = this.handle(det, err);
+      try {
+        this.d.onHandled?.(res);
+      } catch {
+        /* 관찰 알림 실패가 감지를 막지 않는다 */
+      }
+      return res;
     } catch (e) {
       this.d.log.error('selfheal.handle_failed', '장애 처리 중 오류', { err: e });
       return { outcome: 'excluded', reason: '처리 오류' };

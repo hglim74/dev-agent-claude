@@ -11,6 +11,7 @@ import {
   createAttachment,
   createComment,
   decideApproval,
+  appendAudit,
   editComment,
   getActiveJobForTicket,
   getApproval,
@@ -494,6 +495,25 @@ export class DialogService {
         });
       }
     }
+    if (a0.kind === 'apply' && input.acknowledgeProtected !== true) {
+      // 21 7.3절·SD-3: 보호 영역을 바꾼 반영은 파일 목록을 따로 확인해야 한다.
+      const meta = getComment(this.repo, a0.requestCommentId)?.metaJson;
+      let files: { path: string }[] = [];
+      try {
+        files = meta
+          ? ((JSON.parse(meta) as { protectedFiles?: { path: string }[] }).protectedFiles ?? [])
+          : [];
+      } catch {
+        files = [];
+      }
+      if (files.length > 0) {
+        throw svcError(
+          'protected_files_unconfirmed',
+          `보호 영역 파일 ${files.length}개를 바꾼 수정입니다. 목록을 확인했다고 표시해야 승인할 수 있습니다.`,
+          { details: files.slice(0, 20).map((f) => ({ path: f.path, message: '보호 영역' })) },
+        );
+      }
+    }
     if (a0.kind === 'spec') {
       const paths = listApprovalDocuments(this.repo, a0.id).map((d) => d.path);
       const n = countUnresolvedAnchors(this.repo, ticket.id, paths);
@@ -605,6 +625,26 @@ export class DialogService {
           ...(res.guard ? { guard: res.guard } : {}),
         });
       updateTicket(r, t.id, { applyState: res.next });
+      // 21 8.4절 감사 `selfheal.apply_approve`·`selfheal.apply_reject`, 거부 사유는 코멘트로도 남긴다.
+      appendAudit(r, {
+        actorType: 'admin',
+        actorId: userId,
+        action: decision === 'approve' ? 'selfheal.apply_approve' : 'selfheal.apply_reject',
+        targetType: 'ticket',
+        targetId: t.id,
+        projectId: t.projectId,
+        after: decision === 'reject' ? { reason } : { commitSha: a.commitSha },
+        result: 'success',
+      });
+      if (decision === 'reject') {
+        this.core.systemComment(
+          r,
+          t.id,
+          `운영 반영을 거부했습니다.${reason ? ` 사유: ${reason}` : ''} 머지는 남아 있으며 "되돌리기 티켓 만들기"를 쓸 수 있습니다.`,
+          'note',
+          { event: 'apply_rejected' },
+        );
+      }
       appendTicketEvent(r, {
         ticketId: t.id,
         kind: 'apply',

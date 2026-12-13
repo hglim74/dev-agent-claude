@@ -75,6 +75,8 @@ import { SystemToolProbe, type ToolProbe } from './adapters/host/tool-probe.js';
 import { LogMaintenance } from './logs/index.js';
 import { SelfHealRuntime } from './selfheal/runtime.js';
 import { SelfHealService } from './selfheal/ticket-factory.js';
+import { ApplyService, type ApplyChecks, type UpdaterState } from './selfheal/apply-service.js';
+import { makeChecksRunner } from './selfheal/apply-checks.js';
 import {
   createAccessLogger,
   createClientErrorLogger,
@@ -145,6 +147,14 @@ export interface StartOptions {
   notify?: { push?: PushSender; slack?: SlackSender; autoStart?: boolean };
   /** 자가 장애 주기 작업(상태 점검·재알림) 자동 시작 */
   selfHeal?: { autoStart?: boolean };
+  /** 운영 반영(21 7·8절): AA-8 시험 실행기·실행 중 commit·업데이트 프로세스 설치 위치(시험용 교체) */
+  apply?: {
+    checks?: ApplyChecks;
+    commit?: string | null;
+    installDir?: string;
+    /** 5초 주기 처리 자동 시작(운영만) */
+    autoStart?: boolean;
+  };
   /** 시스템 상태의 도구 점검(시험용 교체). 기본은 실제 `--version` 실행 */
   tools?: ToolProbe;
   /** 로그 로테이션·보존 작업. 주기 실행은 운영(`main`)만 켠다 */
@@ -166,7 +176,7 @@ export interface RunningServer {
   notifications: NotificationService;
   logMaintenance: LogMaintenance;
   backup: BackupService;
-  selfHeal: { service: SelfHealService; runtime: SelfHealRuntime };
+  selfHeal: { service: SelfHealService; runtime: SelfHealRuntime; apply: ApplyService };
 }
 
 export async function startServer(o: StartOptions): Promise<RunningServer> {
@@ -396,6 +406,11 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
   });
   const health = createHealthCheck({ sqlite: db.sqlite, lag });
   // 21절: 자가 장애 감지·티켓 생성. `claude`를 호출하지 않는다.
+  let applyRef: ApplyService | null = null;
+  const runningVersion = (): { tag: string; commit: string | null } => ({
+    tag: APP_VERSION,
+    commit: o.apply?.commit !== undefined ? o.apply.commit : (process.env.DEVSERVER_COMMIT ?? null),
+  });
   const selfHealService = new SelfHealService({
     repo: repoDeps,
     bus,
@@ -403,7 +418,8 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
     masker,
     log: serverLog.module('workflows'),
     notify: notifications,
-    version: () => ({ tag: APP_VERSION, commit: null }),
+    version: runningVersion,
+    onHandled: (res) => applyRef?.observeIncident(res),
   });
   const selfHealRuntime = new SelfHealRuntime({
     repo: repoDeps,
@@ -411,6 +427,28 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
     bootId,
     health: () => health(),
   });
+  const updaterDir = o.apply?.installDir ?? '/usr/local/lib/devserver-updater';
+  const applyService = new ApplyService({
+    repo: repoDeps,
+    bus,
+    core: new TicketCore({ repo: repoDeps, bus, dataRoot: env.DATA_ROOT }),
+    masker,
+    log: serverLog.module('workflows'),
+    notify: notifications,
+    service: selfHealService,
+    dataRoot: env.DATA_ROOT,
+    git,
+    checks:
+      o.apply?.checks ??
+      makeChecksRunner({
+        git,
+        spawner: new SystemSpawner(o.processTable ?? new SystemProcessTable()),
+        dataRoot: env.DATA_ROOT,
+      }),
+    version: runningVersion,
+    updater: (): UpdaterState => applyRef?.updaterState(updaterDir) ?? 'not_installed',
+  });
+  applyRef = applyService;
   const app = buildApp(
     {
       repo: { db: db.db, clock, ids },
@@ -428,7 +466,10 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
       selfHeal: {
         service: selfHealService,
         runtime: selfHealRuntime,
-        version: () => ({ tag: APP_VERSION, commit: null }),
+        version: runningVersion,
+        updater: () => applyService.updaterState(updaterDir),
+        currentUpdate: () => applyService.current(),
+        assertApplyReady: () => applyService.assertReady(),
       },
       notifications: { vapidPublicKey: env.VAPID_PUBLIC_KEY },
       masker,
@@ -513,7 +554,13 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
   if (o.backup?.autoStart) backup.start();
   // 직전 실행의 크래시(DET-2)·재시작 반복(DET-3)은 기동 시각을 감지 시각으로 본다(21 4.1절).
   selfHealRuntime.onBoot();
+  applyService.recoverOnBoot();
   if (o.selfHeal?.autoStart) selfHealRuntime.start();
+  let applyTimer: NodeJS.Timeout | null = null;
+  if (o.apply?.autoStart) {
+    applyTimer = setInterval(() => void applyService.tick(), 5_000);
+    applyTimer.unref();
+  }
   log.info('server.started', '서버가 요청을 받기 시작했습니다.', { port });
 
   const shutdown = createShutdown({
@@ -526,6 +573,7 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
       closeResources: async () => {
         wdTimer?.cancel();
         selfHealRuntime.stop();
+        if (applyTimer) clearInterval(applyTimer);
         await cleanupRunner.stop();
         await logMaintenance.stop();
         await backup.stop();
@@ -551,7 +599,7 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
     notifications,
     logMaintenance,
     backup,
-    selfHeal: { service: selfHealService, runtime: selfHealRuntime },
+    selfHeal: { service: selfHealService, runtime: selfHealRuntime, apply: applyService },
     stop: (r = 'stop') => shutdown(r),
   };
 }
@@ -600,6 +648,7 @@ export async function main(): Promise<void> {
         cleanup: { autoStart: true },
         notify: { autoStart: true },
         selfHeal: { autoStart: true },
+        apply: { autoStart: true },
         logs: { autoStart: true },
         backup: { autoStart: true },
       }),

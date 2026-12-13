@@ -10,7 +10,7 @@ import { adminId, ipOf, readBody } from './helpers.js';
 export function registerApprovalRoutes(
   api: FastifyInstance,
   dialog: DialogService,
-  opts: { clientIpHeader: string },
+  opts: { clientIpHeader: string; applyReady?: (() => void) | undefined },
 ): void {
   api.get<{ Params: { ticket: string } }>('/tickets/:ticket/approvals', async (request) => ({
     items: dialog.approvalsOf(request.params.ticket),
@@ -27,6 +27,8 @@ export function registerApprovalRoutes(
       const b = parseWith(ApproveRequestSchema, request.body);
       const target = dialog.requireApproval(request.params.id);
       const ip = ipOf(request, opts.clientIpHeader);
+      // 21 8.1절: 업데이트 프로세스가 없으면 "반영 승인"을 받지 않는다.
+      if (target.kind === 'apply') opts.applyReady?.();
       if (target.kind !== 'spec') api.authz?.service.assertReauth(request.authSession, request, ip);
       const res = dialog.approve(request.params.id, b, adminId(request));
       api.authz?.service.audit('approval.approve', 'success', {

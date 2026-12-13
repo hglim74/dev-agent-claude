@@ -131,6 +131,8 @@ async function boot(): Promise<Env> {
     watchdogMs: null,
     masterKey: Buffer.alloc(32, 9),
     milestone: 'M4',
+    // 운영 반영 승인은 업데이트 프로세스가 설치된 것으로 본다(21 8.1절)
+    apply: { installDir: env.DATA_ROOT },
   });
   const repo = { db: s.db.db, clock, ids };
   await createAdminAccount(repo, { username: 'admin', password: PASSWORD });

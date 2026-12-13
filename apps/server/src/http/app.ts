@@ -73,6 +73,8 @@ export interface AppDeps {
     updater?: IncidentRouteDeps['updater'];
     version?: IncidentRouteDeps['version'];
     currentUpdate?: IncidentRouteDeps['currentUpdate'];
+    /** 업데이트 프로세스가 없으면 던진다(운영 반영 승인 전 확인) */
+    assertApplyReady?: () => void;
   };
   /** 있으면 알림·푸시 구독 API(12 11.2절)를 건다. 값은 VAPID 공개키(없으면 `/push/public-key`는 503) */
   notifications?: { vapidPublicKey: string | null };
@@ -230,6 +232,9 @@ export function buildApp(deps: AppDeps, routes?: RouteRegistrar): FastifyInstanc
             clientIpHeader: deps.clientIpHeader,
             ...(deps.projectApi ? { git: deps.projectApi.git } : {}),
             ...(deps.milestone ? { milestone: deps.milestone } : {}),
+            ...(deps.selfHeal?.assertApplyReady
+              ? { applyReady: deps.selfHeal.assertApplyReady }
+              : {}),
           });
           if (deps.selfHeal) {
             registerIncidentRoutes(api, {

@@ -277,7 +277,14 @@ export function updateSelfUpdateStep(
   patch: Partial<
     Pick<
       SelfUpdateRow,
-      'step' | 'waitRetryCount' | 'backupPath' | 'previousReleasePath' | 'switchedAt'
+      | 'step'
+      | 'waitRetryCount'
+      | 'backupPath'
+      | 'previousReleasePath'
+      | 'switchedAt'
+      | 'dispatchWasPaused'
+      | 'hasMigration'
+      | 'tagName'
     >
   >,
 ): boolean {

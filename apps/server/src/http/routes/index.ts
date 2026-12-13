@@ -41,6 +41,8 @@ export interface TicketApiDeps {
   milestone?: Milestone;
   /** 되돌리기 티켓의 변경 파일 목록 조회용 */
   git?: GitCli;
+  /** 운영 반영 승인 전 업데이트 프로세스 설치 확인(없으면 예외) */
+  applyReady?: () => void;
 }
 
 export interface TicketApi {
@@ -73,7 +75,10 @@ export async function registerTicketApi(
   registerTicketRoutes(api, tickets);
   registerCommentRoutes(api, dialog);
   registerQuestionRoutes(api, dialog);
-  registerApprovalRoutes(api, dialog, { clientIpHeader: d.clientIpHeader });
+  registerApprovalRoutes(api, dialog, {
+    clientIpHeader: d.clientIpHeader,
+    applyReady: d.applyReady,
+  });
   registerAttachmentRoutes(api, dialog);
   return { tickets, dialog };
 }
