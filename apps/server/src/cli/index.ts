@@ -50,7 +50,7 @@ const io: AdminIo = {
 
 export async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
   if (argv[0] === 'init') return runInit(io, parseInitArgs(argv.slice(1)));
-  if (argv[0] === 'check') return runCheck(io);
+  if (argv[0] === 'check') return runCheck(io, { local: argv.includes('--local') });
   if (argv[0] !== 'admin') {
     io.err(`사용법: devserver init | check | admin <명령>\n${ADMIN_USAGE}`);
     return 2;

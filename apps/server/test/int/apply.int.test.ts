@@ -575,3 +575,112 @@ describe('관찰(9단계)·중단 복구(9절)', () => {
     expect(crit[0]!.title).toContain('ServerOutage');
   });
 });
+
+describe('재시도 대기·화면용 조회(Step 52)', () => {
+  it('updater가 단계를 3으로 되돌리면 대기 기록을 지우고 배정을 돌려준다', async () => {
+    const t = doneTicket(GOOD);
+    await apply.evaluate(t.id);
+    await apply.tick();
+    const proj = kit.project('other');
+    kit.running(kit.job(kit.ticket(proj.id)));
+    writeStatus({ step: 4 });
+    await apply.tick();
+    expect(getServerState<any>(kit.repo, 'dispatch_paused')?.value.on).toBe(true);
+    expect(getServerState<any>(kit.repo, 'selfupdate.wait')).toBeTruthy();
+    writeStatus({ step: 3, waitRetryCount: 1 });
+    await apply.tick();
+    expect(getServerState<any>(kit.repo, 'dispatch_paused')?.value.on).toBe(false);
+    expect(getServerState<any>(kit.repo, 'selfupdate.wait')).toBeFalsy();
+    // 단계 3에서 여러 번 돌아도 부작용이 없다
+    await apply.tick();
+    expect(getServerState<any>(kit.repo, 'dispatch_paused')?.value.on).toBe(false);
+  });
+
+  it('view: 승인 대기 티켓의 조건·commit·보호 파일·updater 상태를 돌려준다', async () => {
+    const t = doneTicket({ ...GOOD, 'apps/server/src/http/auth/x.ts': 'export {};\n' });
+    await apply.evaluate(t.id);
+    const v = await apply.view(t.id);
+    expect(v).toMatchObject({
+      applyState: 'approval_waiting',
+      fromCommitSha: C,
+      toCommitSha: t.m,
+      updater: 'ok',
+      hasMigration: false,
+    });
+    expect(v.approval).toMatchObject({ kind: 'apply', state: 'pending' });
+    expect(v.conditions.map((c) => c.id)).toEqual([
+      'AA-1',
+      'AA-2',
+      'AA-3',
+      'AA-4',
+      'AA-5',
+      'AA-6',
+      'AA-7',
+      'AA-8',
+    ]);
+    expect(v.conditions.find((c) => c.id === 'AA-4')).toMatchObject({ passed: false });
+    expect(v.conditions.find((c) => c.id === 'AA-4')!.detail).not.toBe('');
+    expect(v.conditions.filter((c) => !c.passed).map((c) => c.id)).toEqual(['AA-4']);
+    expect(v.protectedFiles).toEqual(['apps/server/src/http/auth/x.ts']);
+    expect(v.commits).toHaveLength(1);
+    expect(v.commits[0]).toMatchObject({ sha: t.m, isMerge: false, origin: 'server' });
+    expect(v.updates).toEqual([]);
+  });
+
+  it('view: 자동 반영 진행 중에는 이력(updates)과 판정 근거를 보여 준다', async () => {
+    const t = doneTicket(GOOD);
+    await apply.evaluate(t.id);
+    await apply.tick();
+    const v = await apply.view(t.id);
+    expect(v.applyState).toBe('queued');
+    expect(v.approval).toBeNull();
+    expect(v.conditions.every((c) => c.passed)).toBe(true);
+    expect(v.conditions[0]!.detail).not.toBe('');
+    expect(v.updates).toHaveLength(1);
+    expect(v.updates[0]).toMatchObject({
+      mode: 'auto',
+      tagName: 'devserver-v1.4.3',
+      result: null,
+      ticketKey: expect.any(String),
+    });
+  });
+
+  it('view·diff: 반영 대상이 아닌 티켓은 not_found', async () => {
+    const proj = kit.project('other2');
+    const tk = kit.ticket(proj.id);
+    await expect(apply.view(tk.id)).rejects.toMatchObject({ code: 'not_found' });
+    await expect(apply.diff(tk.id)).rejects.toMatchObject({ code: 'not_found' });
+  });
+
+  it('diff: C..M 전체 diff를 파일별로, 보호 영역 표시와 함께 돌려준다', async () => {
+    const t = doneTicket({ ...GOOD, 'apps/server/src/http/auth/x.ts': 'export {};\n' });
+    await apply.evaluate(t.id);
+    const d = await apply.diff(t.id);
+    expect(d.truncated).toBe(false);
+    const paths = d.files.map((f) => f.path).sort();
+    expect(paths).toEqual([
+      'apps/server/src/http/auth/x.ts',
+      'apps/server/src/workflows/fixed.test.ts',
+      'apps/server/src/workflows/fixed.ts',
+    ]);
+    const prot = d.files.find((f) => f.path.endsWith('auth/x.ts'))!;
+    expect(prot.protectedArea).not.toBeNull();
+    expect(prot.patch).toContain('+export {};');
+    expect(prot.linesAdded).toBe(1);
+    expect(d.files.find((f) => f.path.endsWith('fixed.ts'))!.protectedArea).toBeNull();
+  });
+
+  it('updateDto: 실패 요약의 비밀값을 가린다', async () => {
+    const t = doneTicket(GOOD);
+    await apply.evaluate(t.id);
+    await apply.tick();
+    const row = getRunningSelfUpdate(kit.repo)!;
+    const dto = apply.updateDto({ ...row, failureSummary: '빌드 실패' }, 'DEV-1');
+    expect(dto).toMatchObject({
+      failureSummary: '빌드 실패',
+      ticketKey: 'DEV-1',
+      hasMigration: false,
+    });
+    expect(apply.updateDto({ ...row, failureSummary: null }, null).failureSummary).toBeNull();
+  });
+});

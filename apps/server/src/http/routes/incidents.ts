@@ -8,6 +8,7 @@ import {
   getSystemProject,
   getTicket,
   listIncidentTicketsByIds,
+  listSelfUpdates,
   queryIncidents,
   type RepoDeps,
 } from '../../db/repos/index.js';
@@ -34,6 +35,12 @@ export interface IncidentRouteDeps {
   version?: () => { tag: string; commit: string | null };
   /** 진행 중인 반영(없으면 null) */
   currentUpdate?: () => SelfUpdateRow | null;
+  /** 반영 화면(S-28) 조회. 업데이트 흐름(Step 51)이 연결되지 않은 시험 구성에서는 없다. */
+  apply?: {
+    view(ticketId: string): Promise<unknown>;
+    diff(ticketId: string): Promise<unknown>;
+    updateDto(u: SelfUpdateRow, ticketKey: string | null): unknown;
+  };
 }
 
 export function incidentDto(row: IncidentRow, ticketKey: string | null): Record<string, unknown> {
@@ -121,6 +128,45 @@ export function registerIncidentRoutes(api: FastifyInstance, d: IncidentRouteDep
             requestedAt: cur.requestedAt,
           }
         : null,
+    };
+  });
+
+  // 12 11.6절: 운영 반영 조회(관리자). 쓰기는 `/approvals/{id}/approve|reject`와 `/tickets/{t}/revert`뿐이다.
+  api.get<{ Params: { ticket: string } }>('/tickets/:ticket/apply', async (request) => {
+    if (!d.apply) throw svcError('not_found', '운영 반영 기능이 연결되어 있지 않습니다.');
+    return d.apply.view(d.tickets.detail(request.params.ticket).id);
+  });
+
+  api.get<{ Params: { ticket: string } }>('/tickets/:ticket/apply/diff', async (request) => {
+    if (!d.apply) throw svcError('not_found', '운영 반영 기능이 연결되어 있지 않습니다.');
+    return d.apply.diff(d.tickets.detail(request.params.ticket).id);
+  });
+
+  api.get('/self-updates', async (request) => {
+    const page = parsePageQuery(request.query);
+    const fp = cursorFingerprint({ list: 'self-updates' });
+    let rows = listSelfUpdates(repo);
+    if (page.cursor) {
+      const pos = decodeCursor(page.cursor, fp);
+      rows = rows.filter(
+        (r) =>
+          r.requestedAt < Number(pos.sort) || (r.requestedAt === Number(pos.sort) && r.id < pos.id),
+      );
+    }
+    const p = buildPage(rows.slice(0, page.limit + 1), page.limit, fp, (r) => ({
+      sort: r.requestedAt,
+      id: r.id,
+    }));
+    const keys = new Map(
+      listIncidentTicketsByIds(repo, [
+        ...new Set(p.items.map((r) => r.ticketId).filter((x): x is string => x !== null)),
+      ]).map((t) => [t.id, t.key]),
+    );
+    return {
+      items: p.items.map((r) =>
+        d.apply?.updateDto(r, r.ticketId ? (keys.get(r.ticketId) ?? null) : null),
+      ),
+      nextCursor: p.nextCursor,
     };
   });
 

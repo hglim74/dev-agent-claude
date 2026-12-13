@@ -1,0 +1,16 @@
+[Unit]
+Description=devserver 업데이트 프로세스(빌드·시험 기동·전환·점검·롤백, 21 8절)
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=hennylim
+Group=hennylim
+Environment=HOME=/home/hennylim
+Environment=DEVSERVER_CONFIG_DIR=/home/hennylim/.config/devserver
+Environment=PATH=/home/hennylim/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/node /usr/local/lib/devserver-updater/updater.js
+NoNewPrivileges=yes
+UMask=0077
+PrivateTmp=yes
+TimeoutStartSec=infinity

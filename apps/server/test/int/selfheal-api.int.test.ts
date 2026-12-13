@@ -15,7 +15,9 @@ import {
   createApproval,
   createComment,
   createTicket,
+  finishSelfUpdate,
   getSystemProject,
+  startSelfUpdate,
   updateProjectStatus,
   updateTicket,
 } from '../../src/db/repos/index.js';
@@ -327,6 +329,143 @@ describe('자가 장애 API(12 11.6절)', () => {
       });
       expect(ok.statusCode, ok.body).toBe(200);
       expect(ok.json<any>().ticket.applyState).toBe('queued');
+    } finally {
+      await s.stop();
+    }
+  });
+  it('운영 반영 조회(12 11.6절): GET …/apply·…/apply/diff·/self-updates', async () => {
+    const root = path.join(getTestRoot().root, `selfheal-view-${++n}`);
+    const home = path.join(root, 'home');
+    const sysRepo = path.join(home, 'project', 'dev-agent-claude');
+    fs.mkdirSync(sysRepo, { recursive: true });
+    const g = (...a: string[]): string =>
+      execFileSync('git', ['-C', sysRepo, ...a], { encoding: 'utf8' }).trim();
+    g('init', '-q', '-b', 'main');
+    g('config', 'user.name', 't');
+    g('config', 'user.email', 't@example.test');
+    fs.writeFileSync(path.join(sysRepo, 'a.txt'), 'one\n');
+    g('add', '-A');
+    g('commit', '-q', '-m', 'base');
+    const C = g('rev-parse', 'HEAD');
+    fs.mkdirSync(path.join(sysRepo, 'apps/server/src/http/auth'), { recursive: true });
+    fs.writeFileSync(path.join(sysRepo, 'apps/server/src/http/auth/x.ts'), 'export {};\n');
+    fs.writeFileSync(path.join(sysRepo, 'a.txt'), 'one\ntwo\n');
+    g('add', '-A');
+    g('commit', '-q', '-m', 'fix: 수정 [DEV-1]');
+    const M = g('rev-parse', 'HEAD');
+    const env: ServerEnv = {
+      PORT: 8723,
+      DATA_ROOT: path.join(root, 'data'),
+      PUBLIC_ORIGIN: ORIGIN,
+      CLIENT_IP_HEADER: 'x-forwarded-for',
+      LOG_LEVEL: 'info',
+      SESSION_SECRET: Buffer.alloc(32, 7).toString('base64'),
+      VAPID_PUBLIC_KEY: 'pub',
+      VAPID_PRIVATE_KEY: 'priv',
+      VAPID_SUBJECT: 'mailto:a@b.test',
+      SYSTEM_REPO_PATH: sysRepo,
+    };
+    const clock = new FakeClock(Date.now());
+    const ids = new SequentialIdGen();
+    const s = await startServer({
+      env,
+      port: 0,
+      clock,
+      ids,
+      notifier: new FakeNotifier(),
+      dbFile: ':memory:',
+      watchdogMs: null,
+      masterKey: Buffer.alloc(32, 9),
+      milestone: 'M4',
+      lockProbe: new FakeLockProbe(),
+      homeDir: home,
+      releaseDir: path.join(home, 'apps', 'devserver'),
+      apply: { installDir: path.join(root, 'updater'), commit: C },
+    });
+    try {
+      const repo = { db: s.db.db, clock, ids };
+      await createAdminAccount(repo, { username: 'admin', password: PASSWORD });
+      expect((await new Client(s).call('GET', '/self-updates')).statusCode).toBe(401);
+      const c = new Client(s);
+      await c.login(clock);
+      const sys = getSystemProject(repo)!;
+      if (sys.status !== 'active') updateProjectStatus(repo, sys.id, 'active');
+      const r = s.selfHeal.service.handle({
+        detector: 'DET-1',
+        errorClass: 'TypeError',
+        message: '통계 실패',
+        route: '/api/v1/dashboard',
+        source: 'api',
+      }) as any;
+      // applyState가 없으면 404
+      expect((await c.call('GET', `/tickets/${r.ticketKey}/apply`)).statusCode).toBe(404);
+      updateTicket(repo, r.ticketId, {
+        status: 'done',
+        resolution: 'completed',
+        applyState: 'approval_waiting',
+      } as any);
+      const cm = createComment(repo, {
+        ticketId: r.ticketId,
+        author: 'system',
+        kind: 'approval_request',
+        body: '- ❌ AA-4: 보호 영역 변경 1개\n- ✅ AA-1: 낮음',
+        source: 'server',
+        meta: { event: 'apply_judgement' },
+      }).comment;
+      createApproval(repo, {
+        ticketId: r.ticketId,
+        kind: 'apply',
+        requestCommentId: cm.id,
+        commitSha: M,
+        baseCommitSha: C,
+        criteria: ['AA-4'],
+      });
+
+      const v = await c.call('GET', `/tickets/${r.ticketKey}/apply`);
+      expect(v.statusCode, v.body).toBe(200);
+      const body = v.json<any>();
+      expect(body).toMatchObject({
+        applyState: 'approval_waiting',
+        fromCommitSha: C,
+        toCommitSha: M,
+        updater: 'not_installed',
+        protectedFiles: ['apps/server/src/http/auth/x.ts'],
+      });
+      expect(body.commits.map((x: any) => x.sha)).toEqual([M]);
+      expect(body.commits[0].ticketKey).toBe('DEV-1');
+      expect(body.conditions.find((x: any) => x.id === 'AA-4')).toMatchObject({
+        passed: false,
+        detail: '보호 영역 변경 1개',
+      });
+
+      const d = await c.call('GET', `/tickets/${r.ticketKey}/apply/diff`);
+      expect(d.statusCode, d.body).toBe(200);
+      expect(
+        d
+          .json<any>()
+          .files.map((f: any) => f.path)
+          .sort(),
+      ).toEqual(['a.txt', 'apps/server/src/http/auth/x.ts']);
+
+      // 이력: 최신순 페이지
+      for (let i = 0; i < 3; i++) {
+        clock.advance(1000);
+        const u = startSelfUpdate(repo, {
+          id: `su-${i}`,
+          ticketId: r.ticketId,
+          fromCommitSha: C,
+          toCommitSha: M,
+          mode: 'auto',
+          tagName: `devserver-v1.0.${i}`,
+        } as any);
+        finishSelfUpdate(repo, u.id, { result: 'applied' });
+      }
+      const l1 = (await c.call('GET', '/self-updates?limit=2')).json<any>();
+      expect(l1.items.map((x: any) => x.tagName)).toEqual(['devserver-v1.0.2', 'devserver-v1.0.1']);
+      expect(l1.items[0].ticketKey).toBe(r.ticketKey);
+      const l2 = (await c.call('GET', `/self-updates?limit=2&cursor=${l1.nextCursor}`)).json<any>();
+      expect(l2.items.map((x: any) => x.tagName)).toEqual(['devserver-v1.0.0']);
+      expect(l2.nextCursor).toBeNull();
     } finally {
       await s.stop();
     }

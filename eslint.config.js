@@ -85,6 +85,23 @@ export default tseslint.config(
     },
   },
   {
+    // 업데이트·감시 프로세스: 의존성 없는 CommonJS(15 5.12절)
+    files: ['deploy/updater/**/*.js'],
+    languageOptions: {
+      sourceType: 'commonjs',
+      globals: {
+        require: 'readonly',
+        module: 'writable',
+        process: 'readonly',
+        Buffer: 'readonly',
+        setTimeout: 'readonly',
+        clearTimeout: 'readonly',
+        URL: 'readonly',
+      },
+    },
+    rules: { '@typescript-eslint/no-require-imports': 'off' },
+  },
+  {
     // E2E·시험 서버: JSON 응답을 느슨하게 다룬다
     files: ['apps/web/e2e/**/*.ts', 'apps/server/test/harness/e2e-server.ts'],
     rules: { '@typescript-eslint/no-explicit-any': 'off' },

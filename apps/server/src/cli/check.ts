@@ -19,6 +19,18 @@ export interface CheckDeps {
   sandbox?: (env: ServerEnv) => Promise<SelfCheckResult>;
   /** 명령이 성공(종료 0)하면 true. SEC-16: `sudo -n true`·`docker ps`는 실패해야 통과 */
   runs?: (command: string, args: string[]) => Promise<boolean>;
+  /** `--local`(21 8.2절 7단계): 파일 권한·샌드박스·디스크만 본다. `claude`·`gh`를 부르지 않는다. */
+  local?: boolean;
+  /** 디스크 여유(바이트) 읽기(시험용 교체) */
+  freeBytes?: (dir: string) => number;
+}
+
+/** `--local` 점검의 디스크 최소 여유(십진 1 GB). 20절의 기준보다 느슨한 "쓸 수 있는가" 확인이다. */
+export const LOCAL_MIN_FREE_BYTES = 1_000_000_000;
+
+function defaultFreeBytes(dir: string): number {
+  const s = fs.statfsSync(dir);
+  return Number(s.bavail) * Number(s.bsize);
 }
 
 async function defaultRuns(command: string, args: string[]): Promise<boolean> {
@@ -80,8 +92,17 @@ export async function runCheck(io: AdminIo, d: CheckDeps = {}): Promise<number> 
       report(false, 'DATA_ROOT 쓰기 가능', (e as Error).message);
     }
   }
-  for (const t of await (d.tools ?? new SystemToolProbe()).check()) {
-    report(t.ok, `도구 ${t.name}`, t.version ?? t.message ?? '');
+  if (!d.local) {
+    for (const t of await (d.tools ?? new SystemToolProbe()).check()) {
+      report(t.ok, `도구 ${t.name}`, t.version ?? t.message ?? '');
+    }
+  } else if (env) {
+    try {
+      const free = (d.freeBytes ?? defaultFreeBytes)(env.DATA_ROOT);
+      report(free >= LOCAL_MIN_FREE_BYTES, 'DATA_ROOT 디스크 여유', `${free} 바이트`);
+    } catch (e) {
+      report(false, 'DATA_ROOT 디스크 여유', (e as Error).message);
+    }
   }
   if (env) {
     const sb = await (d.sandbox ?? ((e) => defaultSandbox(e, home)))(env);

@@ -7,6 +7,7 @@ import {
   countSelfUpdates,
   finishSelfUpdate,
   getRunningSelfUpdate,
+  deleteServerState,
   getServerState,
   getSetting,
   getSystemProject,
@@ -21,6 +22,8 @@ import {
   createComment,
   getComment,
   listApprovals,
+  listComments,
+  listSelfUpdates,
   setServerState,
   setSetting,
   startSelfUpdate,
@@ -36,6 +39,7 @@ import type { ModuleLogger } from '../logging/index.js';
 import type { Masker } from '../config/secrets/index.js';
 import type { NotifyInput } from '../notify/service.js';
 import { gradeLabel, higherGrade } from './grade.js';
+import { AA_IDS, protectedAreaOf } from './apply-judge.js';
 import {
   AUTO_ROLLBACK_MAX_PER_DAY,
   collectApplyFacts,
@@ -47,6 +51,7 @@ import {
 } from './apply-judge.js';
 import type { SelfHealService } from './ticket-factory.js';
 import type { HandleResult } from './types.js';
+import { approvalDto } from '../workflows/dto.js';
 import { svcError } from '../workflows/errors.js';
 import { Outbox, type TicketCore } from '../workflows/ticket-core.js';
 import { transitionApply, type ApplyEvent } from '../workflows/transitions/apply.js';
@@ -119,6 +124,62 @@ interface WaitState {
 }
 interface RetryState {
   [ticketId: string]: { count: number; notBefore: number };
+}
+
+const DIFF_MAX_FILES = 200;
+const DIFF_MAX_PATCH = 200_000;
+
+export interface ApplyDiffFile {
+  path: string;
+  oldPath: string | null;
+  patch: string;
+  linesAdded: number;
+  linesDeleted: number;
+  /** 보호 영역(21 7.2절)이면 영역 이름 */
+  protectedArea: string | null;
+}
+
+export interface SelfUpdateDto {
+  id: string;
+  ticketId: string | null;
+  ticketKey: string | null;
+  fromCommitSha: string;
+  toCommitSha: string;
+  tagName: string | null;
+  mode: string;
+  step: number;
+  result: string | null;
+  failureSummary: string | null;
+  hasMigration: boolean;
+  waitRetryCount: number;
+  requestedAt: number;
+  switchedAt: number | null;
+  endedAt: number | null;
+}
+
+export interface ApplyView {
+  applyState: string;
+  approval: ReturnType<typeof approvalDto> | null;
+  fromCommitSha: string;
+  toCommitSha: string;
+  conditions: { id: string; passed: boolean; detail: string }[];
+  commits: {
+    sha: string;
+    ticketKey: string | null;
+    runId: string | null;
+    linkSource: string | null;
+    origin: 'server' | 'ai' | 'external';
+    isMerge: boolean;
+    onDefaultBranch: boolean;
+    subject: string;
+    committedAt: number;
+    pushedAt: number | null;
+    url: string | null;
+  }[];
+  hasMigration: boolean;
+  protectedFiles: string[];
+  updater: UpdaterState;
+  updates: SelfUpdateDto[];
 }
 
 export class ApplyService {
@@ -587,6 +648,14 @@ export class ApplyService {
   /** 8.2절 4·8단계: 배정 일시정지, 실행 중 작업이 0이 되면 `idle.json`, 30분이 지나면 포기, 복귀. */
   private coordinateDispatch(cur: SelfUpdateRow, st: UpdateStatus): void {
     const paused = this.dispatchPaused();
+    // 4단계 대기에 실패해 1시간 뒤 다시 시도하는 동안(updater가 단계를 3으로 되돌림)에는 배정을 돌려 주고 대기 기록을 지운다.
+    if (st.step < WAIT_IDLE_STEP) {
+      if (getServerState<WaitState>(this.d.repo, KEY_WAIT)?.value) {
+        deleteServerState(this.d.repo, KEY_WAIT);
+        this.resumeDispatchIfOurs(cur);
+      }
+      return;
+    }
     if (st.step === WAIT_IDLE_STEP) {
       const wait = getServerState<WaitState>(this.d.repo, KEY_WAIT)?.value;
       if (!wait || wait.id !== cur.id) {
@@ -868,6 +937,173 @@ export class ApplyService {
       occurredAt: o.endedAt,
       detail: { startedAt: o.startedAt, endedAt: o.endedAt, runningVersion: o.runningVersion },
     });
+  }
+
+  // ---------------- 화면용 조회 (12 11.6절) ----------------
+
+  /** `GET /tickets/{ticket}/apply`: 판정 근거·commit 목록·반영 이력 */
+  async view(ticketId: string): Promise<ApplyView> {
+    const t = getTicket(this.d.repo, ticketId);
+    if (!t || !t.applyState) throw svcError('not_found', '운영 반영 대상 티켓이 아닙니다.');
+    const approval = this.latestApplyApproval(t.id);
+    const branch = getTicketBranch(this.d.repo, t.id);
+    const to = approval?.commitSha ?? branch?.mergeCommitSha ?? '';
+    const updates = listSelfUpdates(this.d.repo, { ticketId: t.id });
+    const latest = updates[0];
+    const from = approval?.baseCommitSha ?? latest?.fromCommitSha ?? '';
+    const project = getSystemProject(this.d.repo);
+    let commits: ApplyView['commits'] = [];
+    let files: { path: string; status: string }[] = [];
+    if (project && from && to) {
+      commits = await this.commitsBetween(project.folderPath, from, to);
+      files = await this.filesBetween(project.folderPath, from, to);
+    }
+    const judged = this.judgementOf(t.id);
+    const failed = new Set<string>(
+      approval?.criteriaJson ? (JSON.parse(approval.criteriaJson) as string[]) : [],
+    );
+    const conditions = AA_IDS.map((id) => {
+      const parsed = judged.get(id);
+      const pass = parsed ? parsed.pass : !failed.has(id);
+      return { id, passed: pass, detail: parsed?.detail ?? '' };
+    });
+    const protectedFiles = files.filter((f) => protectedAreaOf(f.path) !== null).map((f) => f.path);
+    return {
+      applyState: t.applyState,
+      approval: approval ? approvalDto(this.d.repo, approval) : null,
+      fromCommitSha: from,
+      toCommitSha: to,
+      conditions,
+      commits,
+      hasMigration: latest ? latest.hasMigration === 1 : this.migrationOf(t),
+      protectedFiles,
+      updater: this.d.updater(),
+      updates: updates.map((u) => this.updateDto(u, t.key)),
+    };
+  }
+
+  /** `GET /tickets/{ticket}/apply/diff`: `C..M` 전체 diff */
+  async diff(ticketId: string): Promise<{ files: ApplyDiffFile[]; truncated: boolean }> {
+    const v = await this.view(ticketId);
+    const project = getSystemProject(this.d.repo);
+    if (!project || !v.fromCommitSha || !v.toCommitSha) {
+      throw svcError('not_found', '비교할 commit이 없습니다.');
+    }
+    const cwd = project.folderPath;
+    const list = await this.filesBetween(cwd, v.fromCommitSha, v.toCommitSha);
+    const out: ApplyDiffFile[] = [];
+    for (const f of list.slice(0, DIFF_MAX_FILES)) {
+      const r = await this.d.git.run(
+        cwd,
+        ['diff', '--no-color', '--no-ext-diff', '-M', v.fromCommitSha, v.toCommitSha, '--', f.path],
+        { allowFailure: true },
+      );
+      const patch = this.d.masker.maskSafe(r.stdout.slice(0, DIFF_MAX_PATCH));
+      let added = 0;
+      let deleted = 0;
+      for (const l of patch.split('\n')) {
+        if (l.startsWith('+') && !l.startsWith('+++')) added += 1;
+        else if (l.startsWith('-') && !l.startsWith('---')) deleted += 1;
+      }
+      out.push({
+        path: f.path,
+        oldPath: null,
+        patch,
+        linesAdded: added,
+        linesDeleted: deleted,
+        protectedArea: protectedAreaOf(f.path),
+      });
+    }
+    return { files: out, truncated: list.length > DIFF_MAX_FILES };
+  }
+
+  updateDto(u: SelfUpdateRow, ticketKey: string | null): SelfUpdateDto {
+    return {
+      id: u.id,
+      ticketId: u.ticketId,
+      ticketKey,
+      fromCommitSha: u.fromCommitSha,
+      toCommitSha: u.toCommitSha,
+      tagName: u.tagName,
+      mode: u.mode,
+      step: u.step,
+      result: u.result,
+      failureSummary: u.failureSummary ? this.d.masker.maskSafe(u.failureSummary) : null,
+      hasMigration: u.hasMigration === 1,
+      waitRetryCount: u.waitRetryCount,
+      requestedAt: u.requestedAt,
+      switchedAt: u.switchedAt,
+      endedAt: u.endedAt,
+    };
+  }
+
+  /** 판정 코멘트(`- ✅ AA-1: 근거`)를 읽어 조건별 근거를 복원한다. 판정 값 자체는 저장되지 않는다. */
+  private judgementOf(ticketId: string): Map<string, { pass: boolean; detail: string }> {
+    const out = new Map<string, { pass: boolean; detail: string }>();
+    const rows = listComments(this.d.repo, ticketId).filter((c) => {
+      try {
+        return (
+          (JSON.parse(c.metaJson ?? 'null') as { event?: string } | null)?.event ===
+          'apply_judgement'
+        );
+      } catch {
+        return false;
+      }
+    });
+    const last = rows.at(-1);
+    if (!last) return out;
+    for (const m of last.body.matchAll(/^- (✅|❌) (AA-[1-8]): (.*)$/gm)) {
+      out.set(m[2] as string, { pass: m[1] === '✅', detail: m[3] as string });
+    }
+    return out;
+  }
+
+  private async commitsBetween(cwd: string, c: string, m: string): Promise<ApplyView['commits']> {
+    const r = await this.d.git.run(
+      cwd,
+      ['log', '--no-color', '--format=%H%x1f%P%x1f%ct%x1f%s', `${c}..${m}`, `-n`, '200'],
+      { allowFailure: true },
+    );
+    return r.stdout
+      .split('\n')
+      .filter((l) => l.includes('\x1f'))
+      .map((l) => {
+        const [sha = '', parents = '', ct = '0', ...subject] = l.split('\x1f');
+        const subj = this.d.masker.maskSafe(subject.join('\x1f'));
+        return {
+          sha,
+          ticketKey: /\[([A-Z][A-Z0-9]*-\d+)\]\s*$/.exec(subj)?.[1] ?? null,
+          runId: null,
+          linkSource: null,
+          origin: 'server' as const,
+          isMerge: parents.trim().split(/\s+/).filter(Boolean).length > 1,
+          onDefaultBranch: true,
+          subject: subj,
+          committedAt: Number(ct) * 1000,
+          pushedAt: null,
+          url: null,
+        };
+      });
+  }
+
+  private async filesBetween(
+    cwd: string,
+    c: string,
+    m: string,
+  ): Promise<{ path: string; status: string }[]> {
+    const r = await this.d.git.run(cwd, ['diff', '--name-status', '-M', '--no-color', '-z', c, m], {
+      allowFailure: true,
+    });
+    const parts = r.stdout.split('\0').filter((x) => x !== '');
+    const out: { path: string; status: string }[] = [];
+    for (let i = 0; i < parts.length;) {
+      const status = parts[i] as string;
+      const renamed = status.startsWith('R') || status.startsWith('C');
+      const file = parts[i + (renamed ? 2 : 1)];
+      if (file) out.push({ path: file, status });
+      i += renamed ? 3 : 2;
+    }
+    return out;
   }
 
   // ---------------- 상태 ----------------

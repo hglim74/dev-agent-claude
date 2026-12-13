@@ -675,3 +675,93 @@ export interface CleanupPreview {
     skipReason: string | null;
   }[];
 }
+
+// ── 자가 장애·운영 반영(12 11.6절) ───────────────────────────
+
+export type UpdaterState = 'ok' | 'not_installed' | 'error';
+
+export interface SelfHealStatus {
+  enabled: boolean;
+  autoApply: boolean;
+  updater: UpdaterState;
+  version: { tag: string; commit: string | null };
+  systemProjectStatus: string | null;
+  openByGrade: Record<string, number>;
+  approvalWaiting: number;
+  suppressed24h: number;
+  currentUpdate: {
+    id: string;
+    ticketId: string | null;
+    fromCommitSha: string;
+    toCommitSha: string;
+    tagName: string | null;
+    mode: 'auto' | 'approved';
+    step: number;
+    requestedAt: number;
+  } | null;
+}
+
+export interface IncidentRecord {
+  id: string;
+  fingerprint: string;
+  detector: string;
+  errorClass: string;
+  message: string;
+  severity: string;
+  importance: string;
+  disposition: string;
+  ticketId: string | null;
+  ticketKey: string | null;
+  occurredAt: number;
+}
+
+export interface SelfUpdateRecord {
+  id: string;
+  ticketId: string | null;
+  ticketKey: string | null;
+  fromCommitSha: string;
+  toCommitSha: string;
+  tagName: string | null;
+  mode: 'auto' | 'approved';
+  step: number;
+  result: 'applied' | 'rolled_back' | 'failed' | 'returned' | null;
+  failureSummary: string | null;
+  hasMigration: boolean;
+  waitRetryCount: number;
+  requestedAt: number;
+  switchedAt: number | null;
+  endedAt: number | null;
+}
+
+export interface ApplyCommit {
+  sha: string;
+  ticketKey: string | null;
+  isMerge: boolean;
+  subject: string;
+  committedAt: number;
+}
+
+export interface ApplyView {
+  applyState: string;
+  approval: (Approval & { baseCommitSha?: string | null; criteria?: string[] | null }) | null;
+  fromCommitSha: string;
+  toCommitSha: string;
+  conditions: { id: string; passed: boolean; detail: string }[];
+  commits: ApplyCommit[];
+  hasMigration: boolean;
+  protectedFiles: string[];
+  updater: UpdaterState;
+  updates: SelfUpdateRecord[];
+}
+
+export interface ApplyDiff {
+  files: {
+    path: string;
+    oldPath: string | null;
+    patch: string;
+    linesAdded: number;
+    linesDeleted: number;
+    protectedArea: string | null;
+  }[];
+  truncated: boolean;
+}

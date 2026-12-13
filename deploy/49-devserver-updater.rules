@@ -1,0 +1,12 @@
+// SEC-41·15 5.12절: 서버 실행 계정이 devserver.service의 start·stop·restart만 sudo 없이 할 수 있게 한다.
+// `subject.user`가 서버 실행 계정과 같은지 설치 전에 확인한다.
+polkit.addRule(function (action, subject) {
+  if (
+    action.id == 'org.freedesktop.systemd1.manage-units' &&
+    subject.user == 'hennylim' &&
+    action.lookup('unit') == 'devserver.service' &&
+    ['start', 'stop', 'restart'].indexOf(action.lookup('verb')) >= 0
+  ) {
+    return polkit.Result.YES;
+  }
+});

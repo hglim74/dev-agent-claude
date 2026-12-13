@@ -1,0 +1,9 @@
+[Unit]
+Description=devserver 업데이트 요청 감시(15 5.12절)
+
+[Path]
+PathExists=/home/hennylim/.local/share/devserver/update/request.json
+Unit=devserver-updater.service
+
+[Install]
+WantedBy=paths.target

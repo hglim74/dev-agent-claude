@@ -319,6 +319,21 @@ export function getRunningSelfUpdate(deps: RepoDeps): SelfUpdateRow | undefined 
   return deps.db.select().from(selfUpdates).where(isNull(selfUpdates.endedAt)).get();
 }
 
+/** 반영·롤백 이력(최신순). `ticketId`가 있으면 그 티켓의 것만. */
+export function listSelfUpdates(
+  deps: RepoDeps,
+  filter: { ticketId?: string } = {},
+  max = 5000,
+): SelfUpdateRow[] {
+  return deps.db
+    .select()
+    .from(selfUpdates)
+    .where(filter.ticketId ? eq(selfUpdates.ticketId, filter.ticketId) : undefined)
+    .orderBy(desc(selfUpdates.requestedAt), desc(selfUpdates.id))
+    .limit(max)
+    .all();
+}
+
 /** 자동 반영·롤백 횟수 상한(21 6.2절) 계산용: `since` 이후의 반영 시도를 모드·결과별로 센다. */
 export function countSelfUpdates(
   deps: RepoDeps,

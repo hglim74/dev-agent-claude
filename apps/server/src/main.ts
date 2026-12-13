@@ -470,6 +470,7 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
         updater: () => applyService.updaterState(updaterDir),
         currentUpdate: () => applyService.current(),
         assertApplyReady: () => applyService.assertReady(),
+        apply: applyService,
       },
       notifications: { vapidPublicKey: env.VAPID_PUBLIC_KEY },
       masker,
@@ -504,9 +505,10 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
           ),
           helpers: async () => ({
             rootd: await cleanupRunner.rootdStatus(),
-            updater: 'not_installed',
-            monitor: 'not_installed',
+            updater: applyService.updaterState(updaterDir),
+            monitor: fs.existsSync(path.join(updaterDir, 'monitor.js')) ? 'ok' : 'not_installed',
           }),
+          applying: () => applyService.current() !== null,
           onDispatchChanged: () => (supervisor as QueueSupervisor).scheduler?.trigger(),
         },
       },
@@ -633,6 +635,10 @@ export function wireSignals(server: RunningServer, proc: NodeJS.Process = proces
 
 /** 실행 진입점: `server.env`를 읽어 서버를 띄운다. 설정 오류는 코드 1로 끝난다. */
 export async function main(): Promise<void> {
+  if (process.argv.includes('--smoke')) {
+    const { runSmoke } = await import('./smoke.js');
+    process.exit(await runSmoke(process.env, (l) => process.stdout.write(`${l}\n`)));
+  }
   let env: ServerEnv;
   try {
     env = loadServerEnv();

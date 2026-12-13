@@ -40,6 +40,8 @@ export interface SystemRouteDeps {
     | (() => Promise<{ rootd: HelperStatus; updater: HelperStatus; monitor: HelperStatus }>)
     | undefined;
   slackConfigured: boolean;
+  /** 운영 반영(21절)이 진행 중이면 true. 전역 배너(13 3절)에 쓴다 */
+  applying?: (() => boolean) | undefined;
   /** 배정 일시정지 변경 뒤 스케줄러를 깨운다 */
   onDispatchChanged?: (() => void) | undefined;
   /** 백업(14 7.1절). 없으면 `lastBackup`만 쓴다 */
@@ -124,6 +126,7 @@ export function registerSystemRoutes(api: FastifyInstance, d: SystemRouteDeps): 
     };
     return {
       dispatchPaused: flagOn(getServerState(repo, 'dispatch_paused')?.value),
+      applying: d.applying?.() ?? false,
       aiBlocked,
       limit: lev ? { resumeAt: lev.resumeAt, detectedAt: lev.detectedAt } : null,
       running: {

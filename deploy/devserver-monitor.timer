@@ -1,0 +1,9 @@
+[Unit]
+Description=devserver 서버 중단 감시 주기(1분)
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=1min
+
+[Install]
+WantedBy=timers.target

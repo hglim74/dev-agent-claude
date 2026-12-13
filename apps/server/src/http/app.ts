@@ -75,6 +75,7 @@ export interface AppDeps {
     currentUpdate?: IncidentRouteDeps['currentUpdate'];
     /** 업데이트 프로세스가 없으면 던진다(운영 반영 승인 전 확인) */
     assertApplyReady?: () => void;
+    apply?: IncidentRouteDeps['apply'];
   };
   /** 있으면 알림·푸시 구독 API(12 11.2절)를 건다. 값은 VAPID 공개키(없으면 `/push/public-key`는 503) */
   notifications?: { vapidPublicKey: string | null };
@@ -247,6 +248,7 @@ export function buildApp(deps: AppDeps, routes?: RouteRegistrar): FastifyInstanc
               ...(deps.selfHeal.currentUpdate
                 ? { currentUpdate: deps.selfHeal.currentUpdate }
                 : {}),
+              ...(deps.selfHeal.apply ? { apply: deps.selfHeal.apply } : {}),
             });
           }
         }

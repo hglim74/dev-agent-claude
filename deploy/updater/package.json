@@ -1,0 +1,6 @@
+{
+  "name": "devserver-updater",
+  "private": true,
+  "type": "commonjs",
+  "description": "의존성 없는 업데이트·감시 프로세스(15 5.12절). /usr/local/lib/devserver-updater/ 로 복사되어 /usr/bin/node 로 실행된다."
+}
