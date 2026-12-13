@@ -73,6 +73,8 @@ import { ProcOpenPaths, type OpenPathsProbe } from './cleanup/proc-open.js';
 import type { CleanupEnv } from './cleanup/types.js';
 import { SystemToolProbe, type ToolProbe } from './adapters/host/tool-probe.js';
 import { LogMaintenance } from './logs/index.js';
+import { SelfHealRuntime } from './selfheal/runtime.js';
+import { SelfHealService } from './selfheal/ticket-factory.js';
 import {
   createAccessLogger,
   createClientErrorLogger,
@@ -141,6 +143,8 @@ export interface StartOptions {
   };
   /** 알림(04 11절). 시험은 가짜 푸시·Slack 발송기를 넣고, 주기 처리는 운영(`main`)만 켠다 */
   notify?: { push?: PushSender; slack?: SlackSender; autoStart?: boolean };
+  /** 자가 장애 주기 작업(상태 점검·재알림) 자동 시작 */
+  selfHeal?: { autoStart?: boolean };
   /** 시스템 상태의 도구 점검(시험용 교체). 기본은 실제 `--version` 실행 */
   tools?: ToolProbe;
   /** 로그 로테이션·보존 작업. 주기 실행은 운영(`main`)만 켠다 */
@@ -162,6 +166,7 @@ export interface RunningServer {
   notifications: NotificationService;
   logMaintenance: LogMaintenance;
   backup: BackupService;
+  selfHeal: { service: SelfHealService; runtime: SelfHealRuntime };
 }
 
 export async function startServer(o: StartOptions): Promise<RunningServer> {
@@ -390,6 +395,22 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
     log: { warn: (m) => serverLog.module('workflows').warn('backup.failed', m) },
   });
   const health = createHealthCheck({ sqlite: db.sqlite, lag });
+  // 21절: 자가 장애 감지·티켓 생성. `claude`를 호출하지 않는다.
+  const selfHealService = new SelfHealService({
+    repo: repoDeps,
+    bus,
+    core: new TicketCore({ repo: repoDeps, bus, dataRoot: env.DATA_ROOT }),
+    masker,
+    log: serverLog.module('workflows'),
+    notify: notifications,
+    version: () => ({ tag: APP_VERSION, commit: null }),
+  });
+  const selfHealRuntime = new SelfHealRuntime({
+    repo: repoDeps,
+    service: selfHealService,
+    bootId,
+    health: () => health(),
+  });
   const app = buildApp(
     {
       repo: { db: db.db, clock, ids },
@@ -404,12 +425,32 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
       dataRoot: env.DATA_ROOT,
       ...(resourceProvider ? { resources: resourceProvider } : {}),
       cleanup: cleanupRunner,
+      selfHeal: {
+        service: selfHealService,
+        runtime: selfHealRuntime,
+        version: () => ({ tag: APP_VERSION, commit: null }),
+      },
       notifications: { vapidPublicKey: env.VAPID_PUBLIC_KEY },
       masker,
       webRoot: o.webRoot ?? DEFAULT_WEB_ROOT,
       ops: {
         serverLog,
-        clientErrors: clientErrorLog,
+        // DET-6: 같은 화면 예외 지문이 10분에 3건 이상이면 자가 장애로 본다(21 3.1절).
+        clientErrors: {
+          log: (e) => {
+            clientErrorLog.log(e);
+            try {
+              const r = e as { clientMessage?: unknown; stack?: unknown; route?: unknown };
+              selfHealRuntime.onClientError({
+                message: String(r.clientMessage ?? ''),
+                stack: typeof r.stack === 'string' ? r.stack : undefined,
+                route: typeof r.route === 'string' ? r.route : undefined,
+              });
+            } catch {
+              /* 감지기 오류는 보고 접수에 영향을 주지 않는다 */
+            }
+          },
+        },
         appVersion: APP_VERSION,
         system: {
           disk: diskProbe,
@@ -470,6 +511,9 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
   if (o.notify?.autoStart) notifications.start();
   if (o.logs?.autoStart) logMaintenance.start();
   if (o.backup?.autoStart) backup.start();
+  // 직전 실행의 크래시(DET-2)·재시작 반복(DET-3)은 기동 시각을 감지 시각으로 본다(21 4.1절).
+  selfHealRuntime.onBoot();
+  if (o.selfHeal?.autoStart) selfHealRuntime.start();
   log.info('server.started', '서버가 요청을 받기 시작했습니다.', { port });
 
   const shutdown = createShutdown({
@@ -481,6 +525,7 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
       beforeStop: () => notifier.notify('STOPPING=1'),
       closeResources: async () => {
         wdTimer?.cancel();
+        selfHealRuntime.stop();
         await cleanupRunner.stop();
         await logMaintenance.stop();
         await backup.stop();
@@ -506,6 +551,7 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
     notifications,
     logMaintenance,
     backup,
+    selfHeal: { service: selfHealService, runtime: selfHealRuntime },
     stop: (r = 'stop') => shutdown(r),
   };
 }
@@ -553,6 +599,7 @@ export async function main(): Promise<void> {
         masterKey: loadMasterKey(),
         cleanup: { autoStart: true },
         notify: { autoStart: true },
+        selfHeal: { autoStart: true },
         logs: { autoStart: true },
         backup: { autoStart: true },
       }),

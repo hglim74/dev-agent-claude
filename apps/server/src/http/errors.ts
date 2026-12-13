@@ -69,6 +69,7 @@ export const API_ERROR_STATUS = {
   project_read_only: 409,
   state_conflict: 409,
   stale_target: 409,
+  not_incident_ticket: 409,
   ticket_not_done: 409,
   not_merged: 409,
   edit_conflict: 409,

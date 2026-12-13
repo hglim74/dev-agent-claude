@@ -1,5 +1,14 @@
 import { and, desc, eq, sql } from 'drizzle-orm';
-import type { Origin, Persona, Priority, TicketStatus, TicketType } from '@devserver/shared';
+import type {
+  Grade,
+  Importance,
+  Origin,
+  Persona,
+  Priority,
+  Severity,
+  TicketStatus,
+  TicketType,
+} from '@devserver/shared';
 import { projects, ticketEvents, tickets } from '../schema/index.js';
 import type { RepoDeps } from './deps.js';
 
@@ -17,6 +26,15 @@ export interface CreateTicketInput {
   persona?: Persona | null;
   changeFiles?: string[] | null;
   createdBy?: string | null;
+  /** 자가 장애 티켓(`issue`·`system`)의 필수 값(07 3.3절 CHECK). 서버 코드만 채운다. */
+  incident?: {
+    fingerprint: string;
+    severity: Severity;
+    importance: Importance;
+    grade: Grade;
+    fixGeneration?: number;
+    autoApplyBlocked?: boolean;
+  };
 }
 
 /**
@@ -50,6 +68,17 @@ export function createTicket(deps: RepoDeps, input: CreateTicketInput): TicketRo
         persona: input.persona ?? null,
         changeFilesJson: input.changeFiles ? JSON.stringify(input.changeFiles) : null,
         createdBy: input.createdBy ?? null,
+        ...(input.incident
+          ? {
+              fingerprint: input.incident.fingerprint,
+              severity: input.incident.severity,
+              importance: input.incident.importance,
+              grade: input.incident.grade,
+              serverGrade: input.incident.grade,
+              fixGeneration: input.incident.fixGeneration ?? 0,
+              autoApplyBlocked: input.incident.autoApplyBlocked ? 1 : 0,
+            }
+          : {}),
         createdAt: now,
         updatedAt: now,
       })

@@ -1016,6 +1016,10 @@ export class TicketService {
           skipEffects: action === 'pause' ? ['stop_processes'] : [],
         },
       );
+      // 21 6.2절: 자가 장애 티켓의 "재시도"는 AI run 15회를 새로 부여한다.
+      if (action === 'retry' && next.origin === 'system') {
+        updateTicket(r, next.id, { incidentRunCount: 0 });
+      }
       this.core.systemComment(
         r,
         ticket.id,

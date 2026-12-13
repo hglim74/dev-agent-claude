@@ -4,3 +4,4 @@ export * from './schemas.js';
 export * from './ticket-requests.js';
 export * from './project-requests.js';
 export * from './cleanup-requests.js';
+export * from './incident-requests.js';

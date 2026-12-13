@@ -13,6 +13,9 @@ import { registerIdempotency } from './idempotency.js';
 import { registerProjectApi, registerTicketApi, type ProjectApiOptions } from './routes/index.js';
 import { registerSystemResourcesRoute } from './routes/system-resources.js';
 import { registerCleanupRoutes } from './routes/cleanup.js';
+import { registerIncidentRoutes, type IncidentRouteDeps } from './routes/incidents.js';
+import type { SelfHealRuntime } from '../selfheal/runtime.js';
+import type { SelfHealService } from '../selfheal/ticket-factory.js';
 import { registerNotificationRoutes } from './routes/notifications.js';
 import { registerRunRoutes } from './routes/runs.js';
 import { registerLogRoutes } from './routes/logs.js';
@@ -63,6 +66,14 @@ export interface AppDeps {
   projectApi?: ProjectApiOptions;
   /** 있으면 디스크 정리 API(12 11.5절)를 건다 */
   cleanup?: CleanupRunner;
+  /** 있으면 자가 장애 감지(DET-1·5)를 연결하고 자가 장애 API(12 11.6절)를 건다 */
+  selfHeal?: {
+    service: SelfHealService;
+    runtime: SelfHealRuntime;
+    updater?: IncidentRouteDeps['updater'];
+    version?: IncidentRouteDeps['version'];
+    currentUpdate?: IncidentRouteDeps['currentUpdate'];
+  };
   /** 있으면 알림·푸시 구독 API(12 11.2절)를 건다. 값은 VAPID 공개키(없으면 `/push/public-key`는 503) */
   notifications?: { vapidPublicKey: string | null };
   /** 있으면 `GET /system/resources`(12 11.4절)를 건다 */
@@ -149,6 +160,23 @@ export function buildApp(deps: AppDeps, routes?: RouteRegistrar): FastifyInstanc
     });
   });
 
+  const errorCodes = new WeakMap<object, string>();
+  // 21 3.1절 DET-5: 5xx 급증. `/healthz`와 계정 없음의 503은 제외한다.
+  app.addHook('onResponse', async (request, reply) => {
+    if (!deps.selfHeal || reply.statusCode < 500) return;
+    const route = request.routeOptions?.url ?? '';
+    if (route === '' || route === '/healthz') return;
+    deps.selfHeal.runtime.onResponse({
+      at: deps.clock.now(),
+      method: request.method,
+      route,
+      status: reply.statusCode,
+      errorClass: 'InternalError',
+      requestId: request.id,
+      noAccount: errorCodes.get(request) === 'setup_required',
+    });
+  });
+
   app.setErrorHandler((error, request, reply) => {
     const { api, internal } = toApiError(error);
     if (internal) {
@@ -157,7 +185,19 @@ export function buildApp(deps: AppDeps, routes?: RouteRegistrar): FastifyInstanc
         method: request.method,
         path: request.url.split('?')[0],
       });
+      // 21 3.1절 DET-1: 처리되지 않은 API 예외(감지기가 던져도 응답에는 영향이 없다)
+      try {
+        deps.selfHeal?.runtime.onException(error, {
+          source: 'api',
+          route: request.routeOptions?.url,
+          method: request.method,
+          requestId: request.id,
+        });
+      } catch {
+        /* 무시 */
+      }
     }
+    errorCodes.set(request, api.code);
     return sendApiError(reply, api, request.id);
   });
 
@@ -183,7 +223,7 @@ export function buildApp(deps: AppDeps, routes?: RouteRegistrar): FastifyInstanc
         registerLastEventIdHeader(api, deps.bus);
         if (authService) registerAuth(api, authService, { clientIpHeader: deps.clientIpHeader });
         if (deps.dataRoot) {
-          await registerTicketApi(api, {
+          const ticketApi = await registerTicketApi(api, {
             repo: deps.repo,
             bus: deps.bus,
             dataRoot: deps.dataRoot,
@@ -191,6 +231,19 @@ export function buildApp(deps: AppDeps, routes?: RouteRegistrar): FastifyInstanc
             ...(deps.projectApi ? { git: deps.projectApi.git } : {}),
             ...(deps.milestone ? { milestone: deps.milestone } : {}),
           });
+          if (deps.selfHeal) {
+            registerIncidentRoutes(api, {
+              repo: deps.repo,
+              service: deps.selfHeal.service,
+              tickets: ticketApi.tickets,
+              clientIpHeader: deps.clientIpHeader,
+              ...(deps.selfHeal.updater ? { updater: deps.selfHeal.updater } : {}),
+              ...(deps.selfHeal.version ? { version: deps.selfHeal.version } : {}),
+              ...(deps.selfHeal.currentUpdate
+                ? { currentUpdate: deps.selfHeal.currentUpdate }
+                : {}),
+            });
+          }
         }
         if (deps.dataRoot && deps.projectApi) {
           registerProjectApi(api, {

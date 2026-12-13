@@ -1,5 +1,5 @@
 import { and, asc, desc, eq, inArray, isNull, lte, or, sql } from 'drizzle-orm';
-import { aiSessions, commandRuns, jobs, limitEvents, runs } from '../schema/index.js';
+import { aiSessions, commandRuns, jobs, limitEvents, runs, tickets } from '../schema/index.js';
 import type { RepoDeps } from './deps.js';
 
 // 07 3.6절: 큐(jobs)·AI 세션·run·명령 실행·한도 사건. 배정 정책(자원·동시 실행)은 queue 계층이 맡고,
@@ -237,6 +237,17 @@ export function startRun(deps: RepoDeps, input: StartRunInput): RunRow {
       .orderBy(desc(runs.attemptNo))
       .limit(1)
       .get();
+    // 21 6.2절: 자가 장애 티켓의 AI run 총수(재시도·이어하기 포함)를 센다.
+    tx.update(tickets)
+      .set({ incidentRunCount: sql`${tickets.incidentRunCount} + 1` })
+      .where(
+        and(
+          eq(tickets.id, input.ticketId),
+          eq(tickets.origin, 'system'),
+          eq(tickets.type, 'issue'),
+        ),
+      )
+      .run();
     return tx
       .insert(runs)
       .values({

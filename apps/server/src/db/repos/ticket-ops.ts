@@ -185,6 +185,13 @@ export interface TicketPatch {
   ackedAt?: number | null;
   autoFixCount?: number;
   grade?: TicketRow['grade'];
+  serverGrade?: TicketRow['serverGrade'];
+  severity?: TicketRow['severity'];
+  autoApplyBlocked?: number;
+  incidentRunCount?: number;
+  realertCount?: number;
+  nextRealertAt?: number | null;
+  ackedBy?: string | null;
 }
 
 /** `updatedAt`은 항상 직전 값보다 크게 기록한다(12 1.5절). */
