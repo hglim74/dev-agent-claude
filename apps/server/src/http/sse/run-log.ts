@@ -121,9 +121,17 @@ export function registerRunLogStreams(api: FastifyInstance, d: RunLogDeps): void
         throw new ApiError('log_expired', '로그가 보관 기간이 지나 삭제되었습니다.');
       }
 
+      // 브라우저 자동 재연결은 헤더로, 화면이 직접 다시 연 연결은 `?lastEventId=`로 위치를 보낸다.
       const header = request.headers['last-event-id'];
+      const queryId = (request.query as { lastEventId?: unknown } | undefined)?.lastEventId;
+      const resumeFrom =
+        typeof header === 'string' && header !== ''
+          ? header
+          : typeof queryId === 'string'
+            ? queryId
+            : undefined;
       const positions =
-        parseLogPositions(typeof header === 'string' ? header : undefined, target.sources.length) ??
+        parseLogPositions(resumeFrom, target.sources.length) ??
         (await Promise.all(
           target.sources.map((s, i) =>
             sizes[i] === null ? 0 : tailStart(s.path, INITIAL_TAIL_LINES),

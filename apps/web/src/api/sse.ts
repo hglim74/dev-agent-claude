@@ -127,6 +127,15 @@ export function applyEvent(
       void qc.invalidateQueries({ queryKey: ['tickets'] });
       void qc.invalidateQueries({ queryKey: ['dashboard'] });
       return;
+    case 'run.updated':
+    case 'job.updated':
+    case 'command.updated':
+    case 'cleanup.updated':
+    case 'incident.updated':
+    case 'apply.updated':
+      void qc.invalidateQueries({ queryKey: [type.split('.')[0] ?? type] });
+      void qc.invalidateQueries({ queryKey: ['dashboard'] });
+      return;
     default:
       // 나머지는 해당 화면이 자기 키 접두로 구독한다(`[type 접두]`).
       void qc.invalidateQueries({ queryKey: [type.split('.')[0] ?? type] });

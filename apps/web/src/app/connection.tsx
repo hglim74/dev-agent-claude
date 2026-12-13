@@ -11,6 +11,12 @@ interface Ctx {
   connection: ConnectionState;
 }
 const C = createContext<Ctx>({ connection: 'connecting' });
+const ES = createContext<EventSourceFactory | undefined>(undefined);
+
+/** 로그 스트림 같은 보조 연결이 쓰는 EventSource 생성기(시험에서 교체). */
+export function useEventSourceFactory(): EventSourceFactory | undefined {
+  return useContext(ES);
+}
 
 export function useConnection(): Ctx {
   return useContext(C);
@@ -53,5 +59,9 @@ export function ConnectionProvider(props: {
   }, [authed, client, qc, expire, props.createEventSource]);
 
   const value = useMemo(() => ({ connection }), [connection]);
-  return <C.Provider value={value}>{props.children}</C.Provider>;
+  return (
+    <ES.Provider value={props.createEventSource}>
+      <C.Provider value={value}>{props.children}</C.Provider>
+    </ES.Provider>
+  );
 }

@@ -155,6 +155,29 @@ export class ApiClient {
     return json as T;
   }
 
+  /**
+   * 응답 상태 코드만 확인한다(헤더를 받으면 본문을 읽지 않고 닫는다). 닫힌 SSE 연결이
+   * `410`(보존 기간 지남)인지 `429`(스트림 초과)인지 가릴 때 쓴다. 네트워크 오류는 0.
+   */
+  async probeStatus(path: string, query?: Record<string, QueryValue>): Promise<number> {
+    const ctl = new AbortController();
+    try {
+      const res = await this.fetchImpl(this.url(path, query), {
+        method: 'GET',
+        headers: { Accept: 'text/event-stream' },
+        credentials: 'same-origin',
+        cache: 'no-store',
+        signal: ctl.signal,
+      });
+      void res.body?.cancel().catch(() => undefined);
+      return res.status;
+    } catch {
+      return 0;
+    } finally {
+      ctl.abort();
+    }
+  }
+
   get<T>(path: string, query?: Record<string, QueryValue>, signal?: AbortSignal): Promise<T> {
     return this.request<T>('GET', path, { query, signal });
   }

@@ -1,5 +1,6 @@
 import path from 'node:path';
 import type { FastifyInstance, FastifyReply } from 'fastify';
+import { inArray } from 'drizzle-orm';
 import { z } from 'zod';
 import { COMMAND_KINDS, RUN_STATUSES } from '@devserver/shared';
 import type { Masker } from '../../config/secrets/index.js';
@@ -17,6 +18,7 @@ import {
   type RepoDeps,
   type RunRow,
 } from '../../db/repos/index.js';
+import { tickets } from '../../db/schema/index.js';
 import { findLogFile, readLogText, resolveInsideData } from '../../logs/files.js';
 import { ApiError, notFound, parseWith } from '../errors.js';
 import { buildPage, cursorFingerprint, decodeCursor, parsePageQuery } from '../pagination.js';
@@ -86,6 +88,18 @@ export const runDto = (r: RunRow) => ({
   endedAt: r.endedAt,
 });
 
+/** 목록·상세에 티켓키를 함께 내려 화면이 티켓을 다시 조회하지 않게 한다. */
+function ticketKeys(repo: RepoDeps, ids: string[]): Map<string, string> {
+  const uniq = [...new Set(ids)];
+  if (uniq.length === 0) return new Map();
+  const rows = repo.db
+    .select({ id: tickets.id, key: tickets.key })
+    .from(tickets)
+    .where(inArray(tickets.id, uniq))
+    .all();
+  return new Map(rows.map((r) => [r.id, r.key]));
+}
+
 export const commandRunDto = (c: CommandRunRow) => ({
   id: c.id,
   jobId: c.jobId,
@@ -151,7 +165,14 @@ export function registerRunRoutes(api: FastifyInstance, d: RunRouteDeps): void {
       limit: page.limit + 1,
     });
     const p = buildPage(rows, page.limit, fp, (r) => ({ sort: r.startedAt, id: r.id }));
-    return { items: p.items.map(runDto), nextCursor: p.nextCursor };
+    const keys = ticketKeys(
+      repo,
+      p.items.map((r) => r.ticketId),
+    );
+    return {
+      items: p.items.map((r) => ({ ...runDto(r), ticketKey: keys.get(r.ticketId) ?? null })),
+      nextCursor: p.nextCursor,
+    };
   });
 
   api.get<{ Params: { id: string } }>('/runs/:id', async (request) => {
@@ -162,7 +183,10 @@ export function registerRunRoutes(api: FastifyInstance, d: RunRouteDeps): void {
       (c) => c.runId === run.id || (c.runId === null && c.jobId === run.jobId),
     );
     return {
-      run: runDto(run),
+      run: {
+        ...runDto(run),
+        ticketKey: ticketKeys(repo, [run.ticketId]).get(run.ticketId) ?? null,
+      },
       config: mask(parseJson(run.configJson)),
       input: mask(parseJson(run.inputJson)),
       commandRuns: cmds.map(commandRunDto),

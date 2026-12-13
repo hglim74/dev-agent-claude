@@ -48,7 +48,7 @@ export function TicketCreatePage(): ReactNode {
       ? t
       : firstSupportedType();
   });
-  const [title, setTitle] = useState(() => loadDraft('ticket-new:title'));
+  const [title, setTitle] = useState(() => search.get('title') ?? loadDraft('ticket-new:title'));
   const [description, setDescription] = useState(
     () => search.get('description') ?? loadDraft('ticket-new:description'),
   );

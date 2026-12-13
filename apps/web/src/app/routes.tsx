@@ -11,9 +11,13 @@ import { KanbanPage } from '../pages/KanbanPage';
 import { TicketCreatePage } from '../pages/TicketCreatePage';
 import { TicketDetailPage } from '../pages/TicketDetailPage';
 import { TicketListPage } from '../pages/TicketListPage';
+import { DashboardPage } from '../pages/DashboardPage';
+import { InboxPage } from '../pages/InboxPage';
+import { RunLogPage } from '../pages/RunLogPage';
+import { AuditLogPage, DeliveryLogPage, ProjectLogsPage } from '../pages/LogsPage';
 import type { EventSourceFactory } from '../api/sse';
 
-// 13 2.2절 라우트. 티켓 화면(S-04~S-07)은 pages/에 있고, 나머지 화면은 이후 단계 전까지 자리 표시 화면이다.
+// 13 2.2절 라우트. 화면은 pages/에 있고, 나머지 화면은 이후 단계 전까지 자리 표시 화면이다.
 
 interface PlaceholderRoute {
   path: string;
@@ -21,11 +25,6 @@ interface PlaceholderRoute {
 }
 
 export const PLACEHOLDER_ROUTES: PlaceholderRoute[] = [
-  { path: '/', title: ko.nav.dashboard },
-  { path: '/p/:p', title: ko.nav.dashboard },
-  { path: '/inbox', title: ko.nav.inbox },
-  { path: '/runs/:id', title: '실행 로그' },
-  { path: '/command-runs/:id', title: '실행 로그' },
   { path: '/t/:t/approvals/:id', title: '승인' },
   { path: '/projects', title: '프로젝트 목록' },
   { path: '/projects/new', title: '온보딩' },
@@ -39,9 +38,6 @@ export const PLACEHOLDER_ROUTES: PlaceholderRoute[] = [
   { path: '/t/:t/diff', title: 'spec diff' },
   { path: '/p/:p/releases', title: '릴리즈' },
   { path: '/p/:p/releases/new', title: '릴리즈 만들기' },
-  { path: '/p/:p/logs', title: ko.nav.logs },
-  { path: '/logs/audit', title: ko.nav.audit },
-  { path: '/logs/notifications', title: '발송 로그' },
   { path: '/notifications', title: ko.nav.notifications },
   { path: '/settings', title: ko.nav.globalSettings },
   { path: '/account', title: ko.nav.accountSecurity },
@@ -94,6 +90,14 @@ export function AppRoutes(props: { createEventSource?: EventSourceFactory }): Re
         <Route path="/tickets/new" element={<TicketCreatePage />} />
         <Route path="/p/:p/tickets/new" element={<TicketCreatePage />} />
         <Route path="/t/:t" element={<TicketDetailPage />} />
+        <Route path="/" element={<DashboardPage />} />
+        <Route path="/p/:p" element={<DashboardPage />} />
+        <Route path="/inbox" element={<InboxPage />} />
+        <Route path="/runs/:id" element={<RunLogPage />} />
+        <Route path="/command-runs/:id" element={<RunLogPage />} />
+        <Route path="/p/:p/logs" element={<ProjectLogsPage />} />
+        <Route path="/logs/audit" element={<AuditLogPage />} />
+        <Route path="/logs/notifications" element={<DeliveryLogPage />} />
         {PLACEHOLDER_ROUTES.map((r) => (
           <Route key={r.path} path={r.path} element={<PlaceholderPage title={r.title} />} />
         ))}

@@ -114,7 +114,7 @@ describe('로그인 화면 (S-01)', () => {
     await user.click(screen.getByRole('checkbox', { name: '저장했습니다' }));
     await user.click(go);
     await waitFor(() =>
-      expect(screen.getByRole('heading', { name: '대시보드' })).toBeInTheDocument(),
+      expect(screen.getByRole('heading', { name: '대시보드 · 전체' })).toBeInTheDocument(),
     );
   });
 
@@ -137,7 +137,7 @@ describe('로그인 화면 (S-01)', () => {
     await user.click(await screen.findByRole('button', { name: '복구 코드 사용' }));
     await user.type(screen.getByLabelText('복구 코드'), 'rec-1');
     await user.click(screen.getByRole('button', { name: '확인' }));
-    expect(await screen.findByRole('heading', { name: '대시보드' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: '대시보드 · 전체' })).toBeInTheDocument();
   });
 
   it('만료된 챌린지는 처음 화면으로 돌아간다', async () => {
@@ -158,6 +158,6 @@ describe('로그인 화면 (S-01)', () => {
 
   it('이미 로그인했으면 next로 바로 간다(열린 리다이렉트는 막는다)', async () => {
     renderApp('/login?next=%2F%2Fevil.example');
-    expect(await screen.findByRole('heading', { name: '대시보드' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: '대시보드 · 전체' })).toBeInTheDocument();
   });
 });

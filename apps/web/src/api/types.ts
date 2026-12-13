@@ -238,3 +238,152 @@ export interface CancelPreview {
   branches: string[] | number;
   uncommittedCount: number;
 }
+
+// ── 대시보드·응답 대기·실행 로그(12 11절, Step 32) ──────────────────
+
+export interface DashboardData {
+  waiting: { count: number; longestSinceAt: number | null };
+  running: { ticketKey: string; runId: string; persona: Persona | null; startedAt: number }[];
+  slots: { ai: { running: number; max: number }; build: { running: number; max: number } };
+  resourcePaused: { ticketKey: string; cause: string; pausedAt: number | null }[];
+  resources: {
+    availableGiB: number | null;
+    load: number | null;
+    diskFreeGb: number | null;
+    diskBlocked: boolean;
+  } | null;
+  cleanupCandidates: { count: number; totalBytes: number } | null;
+  selfHeal: {
+    openByGrade: Record<string, number>;
+    approvalWaiting: number;
+    autoApplied7d: number;
+    rolledBack7d: number;
+  } | null;
+  queued: number;
+  queuedByReason: Record<string, number>;
+  limit: { resumeAt: number; detectedAt: number } | null;
+  byColumn: Record<string, number>;
+  openByPriority: Record<string, number>;
+  throughput: { days7: number; days30: number };
+  avgLeadTimeMs: number | null;
+  runSuccessRate7d: number | null;
+  failed: TicketSummary[];
+  costUsd30d: number | null;
+  projects:
+    | {
+        id: string;
+        slug: string;
+        name: string;
+        status: string;
+        openTicketCount: number;
+        waitingCount: number;
+        runningCount: number;
+        lastActivityAt: number;
+      }[]
+    | null;
+  recentComments: TicketComment[];
+}
+
+export interface ProjectCheck {
+  ok: boolean;
+  warnings: string[];
+}
+
+export interface ProjectDetail extends ProjectSummary {
+  status: string;
+  remoteConnected: boolean;
+  checkResult: ProjectCheck | null;
+}
+
+export interface InboxItem {
+  ticket: TicketSummary;
+  projectName: string;
+  requestSummary: string;
+  decision: DecisionRequest | null;
+  approval: Approval | null;
+  errorCommentId: string | null;
+}
+
+export interface AnswerResult {
+  accepted: boolean;
+  requiresResume?: boolean;
+}
+
+export interface RunRecord {
+  id: string;
+  /** 목록·상세 응답에만 있다 */
+  ticketKey?: string | null;
+  jobId: string;
+  projectId: string;
+  ticketId: string;
+  sessionId: string | null;
+  attemptNo: number;
+  status: string;
+  interruptReason: string | null;
+  persona: Persona | null;
+  model: string | null;
+  exitCode: number | null;
+  verifyExitCode: number | null;
+  turns: number | null;
+  costUsd: number | null;
+  headBefore: string | null;
+  headAfter: string | null;
+  failureSummary: string | null;
+  startedAt: number;
+  endedAt: number | null;
+}
+
+export interface CommandRunRecord {
+  id: string;
+  jobId: string;
+  runId: string | null;
+  kind: string;
+  command: string;
+  status: string;
+  interruptReason: string | null;
+  exitCode: number | null;
+  startedAt: number;
+  endedAt: number | null;
+}
+
+export interface RunDetail {
+  run: RunRecord;
+  config: unknown;
+  input: unknown;
+  commandRuns: CommandRunRecord[];
+}
+
+export type LogEntryKind = 'text' | 'tool' | 'tool_result' | 'stderr' | 'output' | 'system';
+
+export interface LogEntry {
+  at: number;
+  kind: LogEntryKind;
+  text: string;
+  toolName: string | null;
+  truncated: boolean;
+}
+
+export interface AuditLogRecord {
+  id: string;
+  actorType: string;
+  actorId: string | null;
+  action: string;
+  targetType: string | null;
+  targetId: string | null;
+  projectId: string | null;
+  before: unknown;
+  after: unknown;
+  result: string;
+  ip: string | null;
+  createdAt: number;
+}
+
+export interface DeliveryRecord {
+  id: string;
+  notificationId: string;
+  channel: string;
+  state: string;
+  attemptCount: number;
+  lastError: string | null;
+  sentAt: number | null;
+}
