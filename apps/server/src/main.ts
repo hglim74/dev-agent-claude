@@ -15,6 +15,7 @@ import {
   Masker,
   collectServerEnvSecrets,
   loadMasterKey,
+  loadEffectiveSettings,
   loadServerEnv,
   type ServerEnv,
 } from './config/index.js';
@@ -44,6 +45,9 @@ import {
   type LockProbe,
 } from './engine/script-lock.js';
 import { SystemSpawner } from './adapters/process/spawn.js';
+import { ExecGitBundler, type GitBundler } from './adapters/process/git-bundle.js';
+import { BackupService } from './backup/index.js';
+import { listProjects } from './db/repos/projects.js';
 import os from 'node:os';
 import type { AiAdapter } from './adapters/ai/claude-adapter.js';
 import { SystemGhCli, SystemGitCli, type GhCli, type GitCli } from './adapters/git/index.js';
@@ -140,6 +144,8 @@ export interface StartOptions {
   tools?: ToolProbe;
   /** 로그 로테이션·보존 작업. 주기 실행은 운영(`main`)만 켠다 */
   logs?: { autoStart?: boolean };
+  /** DB 6시간·매일 백업(14 7.1절). 주기 실행은 운영(`main`)만 켠다 */
+  backup?: { autoStart?: boolean; bundler?: GitBundler };
   /** 온보딩 `claude_init` 실행기. 샌드박스 연결 전에는 운영 기본값이 없다(3단계는 503, 건너뛰기 가능) */
   ai?: AiAdapter;
 }
@@ -154,6 +160,7 @@ export interface RunningServer {
   cleanup: CleanupRunner;
   notifications: NotificationService;
   logMaintenance: LogMaintenance;
+  backup: BackupService;
 }
 
 export async function startServer(o: StartOptions): Promise<RunningServer> {
@@ -339,6 +346,26 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
     log: serverLog.module('workflows'),
   });
   const diskProbe = o.cleanup?.disk ?? new SystemDiskProbe();
+  const repoDeps = { db: db.db, clock, ids };
+  const backupSetting = (key: 'backup.dir' | 'backup.externalDir'): string | null => {
+    const v = loadEffectiveSettings(repoDeps, { dataRoot: env.DATA_ROOT, homeDir }).values[key];
+    return typeof v === 'string' && v !== '' ? v : null;
+  };
+  const backup = new BackupService({
+    repo: repoDeps,
+    sqlite: db.sqlite,
+    clock,
+    dataRoot: env.DATA_ROOT,
+    backupDir: () => backupSetting('backup.dir') ?? path.join(env.DATA_ROOT, 'backups'),
+    externalDir: () => backupSetting('backup.externalDir'),
+    serverVersion: APP_VERSION,
+    migrationCount: () =>
+      (db.sqlite.prepare('SELECT count(*) AS n FROM __drizzle_migrations').get() as { n: number })
+        .n,
+    projects: () => listProjects(repoDeps).map((p) => ({ slug: p.slug, path: p.folderPath })),
+    bundler: o.backup?.bundler ?? new ExecGitBundler(),
+    log: { warn: (m) => serverLog.module('workflows').warn('backup.failed', m) },
+  });
   const health = createHealthCheck({ sqlite: db.sqlite, lag });
   const app = buildApp(
     {
@@ -365,6 +392,7 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
           disk: diskProbe,
           tools: o.tools ?? new SystemToolProbe(),
           logs: logMaintenance,
+          backup,
           version: { tag: APP_VERSION, commit: null },
           slackConfigured: Boolean(
             (env.SLACK_BOT_TOKEN && env.SLACK_CHANNEL) || env.SLACK_WEBHOOK_URL,
@@ -417,6 +445,7 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
   if (o.cleanup?.autoStart) cleanupRunner.start();
   if (o.notify?.autoStart) notifications.start();
   if (o.logs?.autoStart) logMaintenance.start();
+  if (o.backup?.autoStart) backup.start();
   log.info('server.started', '서버가 요청을 받기 시작했습니다.', { port });
 
   const shutdown = createShutdown({
@@ -430,6 +459,7 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
         wdTimer?.cancel();
         await cleanupRunner.stop();
         await logMaintenance.stop();
+        await backup.stop();
         unattachNotify();
         await notifications.stop();
         await app.close();
@@ -451,6 +481,7 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
     cleanup: cleanupRunner,
     notifications,
     logMaintenance,
+    backup,
     stop: (r = 'stop') => shutdown(r),
   };
 }
@@ -499,6 +530,7 @@ export async function main(): Promise<void> {
         cleanup: { autoStart: true },
         notify: { autoStart: true },
         logs: { autoStart: true },
+        backup: { autoStart: true },
       }),
     );
   } catch (e) {

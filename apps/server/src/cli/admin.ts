@@ -23,7 +23,11 @@ export const ADMIN_USAGE = `사용법: devserver admin <명령>
   create [사용자이름]          최초 관리자 계정 생성(암호는 대화형 입력, 12~128자)
   reset-password <사용자이름>  암호 초기화(모든 세션·기기 쿠키 폐기)
   reset-2fa <사용자이름>       2단계 인증 초기화(다음 로그인에서 다시 등록, 세션·기기 쿠키 폐기)
-  unlock <사용자이름>          계정 잠금과 IP 차단 해제`;
+  unlock <사용자이름>          계정 잠금과 IP 차단 해제
+  backup                       지금 백업(DB·첨부·산출물·git bundle, 외부 위치가 있으면 복사)
+  restore <백업 폴더>          DB 복원(서버 중지 상태에서; 이전 db/는 db.broken-*로 보존, 배정은 멈춤)
+  restore-check <백업 폴더>    임시 위치에 풀어 integrity_check와 행 수 확인
+  dispatch status|pause|resume 배정 상태 확인·일시정지·재개`;
 
 async function readNewPassword(io: AdminIo): Promise<string> {
   const a = await io.promptSecret('암호(12~128자): ');

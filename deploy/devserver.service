@@ -1,0 +1,33 @@
+[Unit]
+Description=개발 자동화 서버
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+NotifyAccess=all
+WatchdogSec=60
+User=hennylim
+Group=hennylim
+WorkingDirectory=/home/hennylim/apps/devserver/current
+ExecStart=/usr/bin/node apps/server/dist/main.js
+Environment=NODE_ENV=production
+Environment=HOME=/home/hennylim
+Environment=DEVSERVER_CONFIG_DIR=/home/hennylim/.config/devserver
+Environment=PATH=/home/hennylim/.local/bin:/home/hennylim/sdk/flutter/bin:/home/hennylim/android-sdk/platform-tools:/usr/local/bin:/usr/bin:/bin
+Environment=JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
+Environment=ANDROID_HOME=/home/hennylim/android-sdk
+Environment=ANDROID_SDK_ROOT=/home/hennylim/android-sdk
+Restart=always
+RestartSec=5
+TimeoutStopSec=30
+KillMode=control-group
+NoNewPrivileges=yes
+InaccessiblePaths=-/run/docker.sock
+PrivateTmp=yes
+ProtectSystem=full
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

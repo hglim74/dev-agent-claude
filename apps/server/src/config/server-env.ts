@@ -87,8 +87,15 @@ export interface LoadServerEnvOptions {
   homeDir?: string;
 }
 
-export function defaultServerEnvPath(homeDir: string = os.homedir()): string {
-  return path.join(homeDir, '.config', 'devserver', 'server.env');
+/** 설정 폴더. 홈을 따로 주지 않으면 systemd가 넣는 `DEVSERVER_CONFIG_DIR`(15 5.7절)를 먼저 본다. */
+export function defaultConfigDir(homeDir?: string): string {
+  const fromEnv = process.env.DEVSERVER_CONFIG_DIR;
+  if (homeDir === undefined && fromEnv && path.isAbsolute(fromEnv)) return fromEnv;
+  return path.join(homeDir ?? os.homedir(), '.config', 'devserver');
+}
+
+export function defaultServerEnvPath(homeDir?: string): string {
+  return path.join(defaultConfigDir(homeDir), 'server.env');
 }
 
 /** 파일 권한이 소유자 읽기·쓰기(600)뿐인지. 그룹·기타 권한이 하나라도 있으면 거부. */
@@ -126,7 +133,7 @@ function realPathLoose(p: string): string {
 
 export function loadServerEnv(opts: LoadServerEnvOptions = {}): ServerEnv {
   const home = opts.homeDir ?? os.homedir();
-  const file = opts.file ?? defaultServerEnvPath(home);
+  const file = opts.file ?? defaultServerEnvPath(opts.homeDir);
   assertServerEnvPermissions(file);
   const parsed = parseServerEnvText(fs.readFileSync(file, 'utf8'));
   const r = schema.safeParse(parsed);

@@ -1,0 +1,5 @@
+#!/usr/bin/env node
+// 15 5.5절: /usr/local/bin/devserver 링크의 실제 대상. 빌드된 CLI를 실행한다.
+import { main } from '../dist/cli/index.js';
+
+process.exit(await main());

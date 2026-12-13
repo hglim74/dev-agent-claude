@@ -1,7 +1,7 @@
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
+import { defaultConfigDir } from '../server-env.js';
 import { KEY_BYTES } from './crypto.js';
 import { dirModeIssue, fileModeIssue, SecretPermissionError } from './permissions.js';
 
@@ -14,8 +14,8 @@ export class MasterKeyError extends Error {
   }
 }
 
-export function defaultMasterKeyPath(homeDir: string = os.homedir()): string {
-  return path.join(homeDir, '.config', 'devserver', 'master.key');
+export function defaultMasterKeyPath(homeDir?: string): string {
+  return path.join(defaultConfigDir(homeDir), 'master.key');
 }
 
 /** 권한(폴더 700·파일 600)과 길이를 검사하고 키를 읽는다. 권한이 넓으면 SecretPermissionError. */

@@ -69,3 +69,8 @@ export class WebPushSender implements PushSender {
     }
   }
 }
+
+/** `devserver init`용 VAPID 키 쌍 생성 */
+export function generateVapidKeys(): { publicKey: string; privateKey: string } {
+  return webpush.generateVAPIDKeys();
+}

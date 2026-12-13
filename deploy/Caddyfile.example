@@ -1,0 +1,13 @@
+{
+	admin off
+	servers {
+		protocols h1 h2
+	}
+}
+
+dev.devcarrot26.com {
+	header Strict-Transport-Security "max-age=31536000"
+	reverse_proxy 127.0.0.1:8720 {
+		flush_interval -1
+	}
+}

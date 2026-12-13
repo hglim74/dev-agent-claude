@@ -15,6 +15,7 @@ import {
   type RepoDeps,
 } from '../../db/repos/index.js';
 import { readConcurrencyLimits } from '../../queue/limits.js';
+import type { BackupService } from '../../backup/service.js';
 import type { LogMaintenance } from '../../logs/retention.js';
 import type { ResourceStatusProvider } from '../../resources/monitor.js';
 import { ApiError, parseWith } from '../errors.js';
@@ -41,7 +42,9 @@ export interface SystemRouteDeps {
   slackConfigured: boolean;
   /** 배정 일시정지 변경 뒤 스케줄러를 깨운다 */
   onDispatchChanged?: (() => void) | undefined;
-  /** 마지막 백업(백업 Step이 연결) */
+  /** 백업(14 7.1절). 없으면 `lastBackup`만 쓴다 */
+  backup?: Pick<BackupService, 'last' | 'list' | 'runNow' | 'externalConfigured'> | undefined;
+  /** 마지막 백업(`backup`이 없을 때) */
   lastBackup?: (() => { at: number; ok: boolean; sizeBytes: number } | null) | undefined;
 }
 
@@ -86,6 +89,17 @@ export function registerSystemRoutes(api: FastifyInstance, d: SystemRouteDeps): 
         message: 'Slack이 설정되지 않아 서버 중단을 알릴 수 없습니다.',
       });
     }
+    if (d.backup && !d.backup.externalConfigured()) {
+      warnings.push({
+        code: 'no_external_backup',
+        message:
+          '외부 백업이 없습니다(backup.externalDir 미설정). 24시간 복구 목표는 보장되지 않습니다.',
+      });
+    }
+    const lastBk = d.backup?.last();
+    if (lastBk && !lastBk.ok) {
+      warnings.push({ code: 'backup_failed', message: '마지막 백업이 실패했습니다.' });
+    }
     const usage = d.logs?.usage;
     if (usage?.warn) {
       warnings.push({
@@ -124,7 +138,12 @@ export function registerSystemRoutes(api: FastifyInstance, d: SystemRouteDeps): 
       helpers,
       version: d.version,
       warnings,
-      lastBackup: d.lastBackup?.() ?? null,
+      lastBackup: d.backup
+        ? (() => {
+            const b = d.backup.last();
+            return b ? { at: b.at, ok: b.ok, sizeBytes: b.sizeBytes } : null;
+          })()
+        : (d.lastBackup?.() ?? null),
       checkedAt,
     };
   }
@@ -166,5 +185,38 @@ export function registerSystemRoutes(api: FastifyInstance, d: SystemRouteDeps): 
       d.onDispatchChanged?.();
     }
     return status();
+  });
+
+  // 14 7.1절: 백업 목록·지금 백업. 파일 경로는 내보내지 않고 웹에서 내려받게 하지 않는다.
+  api.get('/system/backups', async (request) => {
+    adminId(request);
+    const b = d.backup;
+    if (!b) return { items: [], last: null, externalConfigured: false };
+    return {
+      items: b.list().map((e) => ({
+        kind: e.kind,
+        name: e.name,
+        createdAt: e.createdAt,
+        sizeBytes: e.sizeBytes,
+      })),
+      last: b.last(),
+      externalConfigured: b.externalConfigured(),
+    };
+  });
+
+  api.post('/system/backups', async (request, reply) => {
+    const uid = adminId(request);
+    if (!d.backup) throw new ApiError('unavailable', '백업 기능이 연결되어 있지 않습니다.');
+    const r = await d.backup.runNow();
+    appendAudit(repo, {
+      actorType: 'admin',
+      actorId: uid,
+      action: 'system.backup',
+      targetType: 'system',
+      after: { ok: r.ok },
+      result: r.ok ? 'success' : 'failure',
+      ip: ipOf(request, d.clientIpHeader),
+    });
+    return reply.code(r.ok ? 201 : 500).send({ last: r });
   });
 }
