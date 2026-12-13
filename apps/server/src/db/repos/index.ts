@@ -19,3 +19,4 @@ export * from './trash.js';
 export * from './wizard.js';
 export * from './ops-queries.js';
 export * from './selfheal.js';
+export * from './releases.js';

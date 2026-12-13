@@ -35,6 +35,8 @@ import { LinuxResourceProbe } from './resources/probe-linux.js';
 import type { ResourceStatusProvider } from './resources/monitor.js';
 import type { ExecutorMap } from './engine/job-runner.js';
 import { TicketCore } from './workflows/ticket-core.js';
+import { ReleaseFlow } from './workflows/release-flow.js';
+import { ExecFileToolRunner } from './adapters/deploy/tool-runner.js';
 import { IssueFlow } from './workflows/issue-flow.js';
 import { SpecFlow } from './workflows/spec/generate.js';
 import { PausedWorktrees, ProjectGitMutex } from './engine/git/index.js';
@@ -277,15 +279,34 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
             limits: () => (supervisor as QueueSupervisor).limitCoordinator,
           })
         : null;
+      // 10절: 릴리즈의 버전 반영·빌드·최종 시험(자동 단계라 `claude`를 쓰지 않는다).
+      const releaseFlow = new ReleaseFlow({
+        core,
+        gitCtx: { git, mutex: new ProjectGitMutex(), paused: new PausedWorktrees(), repo },
+        spawner,
+        tools: new ExecFileToolRunner(),
+        dataRoot: env.DATA_ROOT,
+        homeDir,
+        log: serverLog.module('workflows'),
+        bundletoolJar: env.BUNDLETOOL_JAR ?? null,
+        baseEnv: process.env,
+      });
       const issueHooks = flow?.hooks();
       const specHooks = specFlow?.hooks();
+      const releaseHooks = releaseFlow.hooks();
       const flowHooks =
         issueHooks && specHooks
           ? {
-              onJobEnded: (...a: Parameters<NonNullable<typeof issueHooks.onJobEnded>>) =>
-                (SpecFlow.owns(a[0].kind) ? specHooks : issueHooks).onJobEnded?.(...a),
+              onJobEnded: (...a: Parameters<NonNullable<typeof issueHooks.onJobEnded>>) => {
+                if (ReleaseFlow.owns(a[0].kind)) releaseHooks.onJobEnded?.(...a);
+                else (SpecFlow.owns(a[0].kind) ? specHooks : issueHooks).onJobEnded?.(...a);
+              },
             }
-          : {};
+          : {
+              onJobEnded: (...a: Parameters<NonNullable<typeof releaseHooks.onJobEnded>>) => {
+                if (ReleaseFlow.owns(a[0].kind)) releaseHooks.onJobEnded?.(...a);
+              },
+            };
       supervisor = new QueueSupervisor({
         repo,
         onShutdown: () => scriptLocks.releaseAll(),
@@ -300,7 +321,12 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
         log: queueLog,
         procs,
         bus,
-        executors: { ...flow?.executors(), ...specFlow?.executors(), ...o.executors },
+        executors: {
+          ...flow?.executors(),
+          ...specFlow?.executors(),
+          ...releaseFlow.executors(),
+          ...o.executors,
+        },
         runnerHooks: { ...bridge.runnerHooks, ...flowHooks },
         recoveryHooks: bridge.recoveryHooks,
         graceMs: o.graceMs,
