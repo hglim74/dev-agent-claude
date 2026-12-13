@@ -20,6 +20,8 @@ import {
   createComment,
   createDecisionRequest,
   createProject,
+  createRelease,
+  createReleaseManualStep,
   createTicket,
   enqueueJob,
   createAiSession,
@@ -242,6 +244,69 @@ async function main(): Promise<void> {
               : {}),
         });
       }
+      touch(t);
+      return { key: t.key, id: t.id };
+    },
+    // ACC-REL-3: 앱 미등록(최초 출시)으로 수동 단계 대기 중인 릴리즈 티켓(G-APP·G-LISTING·G-FORMS)
+    releaseManual: (b) => {
+      const p = server.db.sqlite
+        .prepare('SELECT id FROM projects WHERE slug = ?')
+        .get(b.project) as { id: string } | undefined;
+      if (!p) throw new Error(`프로젝트 없음: ${b.project}`);
+      const t0 = createTicket(repo, {
+        projectId: p.id,
+        type: 'release',
+        title: '릴리즈 1.2.0',
+        description: '',
+        priority: 'medium',
+        origin: 'admin',
+      });
+      const config = {
+        versionName: '1.2.0',
+        versionCode: 12,
+        track: 'internal',
+        userFraction: null,
+        releaseNotes: { 'ko-KR': '첫 출시' },
+        deploy: {
+          target: 'google_play',
+          packageName: 'com.example.shop',
+          buildCommand: 'make dist',
+          artifactPath: 'app.aab',
+          versionFile: 'app/build.gradle.kts',
+          stackType: 'android',
+        },
+        testCommand: '',
+        defaultBranch: 'main',
+      };
+      createRelease(repo, {
+        ticketId: t0.id,
+        projectId: p.id,
+        configJson: JSON.stringify(config),
+        deployTarget: 'google_play',
+        track: 'internal',
+        versionName: '1.2.0',
+        versionCode: 12,
+        tagName: 'v1.2.0',
+        tagCommitSha: 'abcdef1234567890',
+      });
+      const guides: [string, string, string][] = [
+        ['G-APP', 'Play Console에 앱 등록', '서버가 edits.insert 성공을 확인합니다.'],
+        ['G-LISTING', '스토어 등록정보 입력', '서버가 확인할 수 없음'],
+        ['G-FORMS', '정책 설문·등록정보 완료', '서버가 반영을 다시 시도합니다.'],
+      ];
+      for (const [id, title, hint] of guides) {
+        createReleaseManualStep(repo, {
+          ticketId: t0.id,
+          guideId: id,
+          instructions: `## [수동 단계 ${id}] ${title}\n\n### 왜 필요한가\nGoogle Play에 앱이 없습니다.\n### 할 일\n콘솔에서 진행합니다.`,
+          verifyHint: hint,
+        });
+      }
+      const t = updateTicket(repo, t0.id, {
+        status: 'manual_step',
+        waitingFor: 'action',
+        holdReason: 'manual_step',
+      });
       touch(t);
       return { key: t.key, id: t.id };
     },

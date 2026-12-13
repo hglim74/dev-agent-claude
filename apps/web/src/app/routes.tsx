@@ -3,7 +3,7 @@ import { Navigate, Route, Routes, useLocation } from 'react-router';
 import { LoginPage } from '../auth/LoginPage';
 import { loginPathFor } from '../auth/safe-next';
 import { useSession } from '../auth/session';
-import { NotFoundPage, PlaceholderPage, Skeleton, ErrorState } from '../components/states';
+import { NotFoundPage, Skeleton, ErrorState } from '../components/states';
 import { AppShell } from './AppShell';
 import { ConnectionProvider } from './connection';
 import { KanbanPage } from '../pages/KanbanPage';
@@ -25,22 +25,13 @@ import { CleanupPage } from '../pages/CleanupPage';
 import { ApprovalPage } from '../pages/ApprovalPage';
 import { IncidentsPage } from '../pages/IncidentsPage';
 import { ApplyPage } from '../pages/ApplyPage';
+import { ReleaseCreatePage, ReleaseDetailPage, ReleaseListPage } from '../pages/ReleasePages';
 import { SpecPage } from '../pages/SpecPage';
 import { SpecEditPage } from '../pages/SpecEditPage';
 import { SpecDiffPage, SpecHistoryPage } from '../pages/SpecHistoryPage';
 import type { EventSourceFactory } from '../api/sse';
 
-// 13 2.2절 라우트. 화면은 pages/에 있고, 나머지 화면은 이후 단계 전까지 자리 표시 화면이다.
-
-interface PlaceholderRoute {
-  path: string;
-  title: string;
-}
-
-export const PLACEHOLDER_ROUTES: PlaceholderRoute[] = [
-  { path: '/p/:p/releases', title: '릴리즈' },
-  { path: '/p/:p/releases/new', title: '릴리즈 만들기' },
-];
+// 13 2.2절 라우트. 화면은 pages/에 있다.
 
 /** 세션이 없으면 `/login?next=<원래 경로>`로 보낸다(2.2절). */
 function RequireAuth(props: { createEventSource?: EventSourceFactory }): ReactNode {
@@ -111,9 +102,9 @@ export function AppRoutes(props: { createEventSource?: EventSourceFactory }): Re
         <Route path="/t/:t/diff" element={<SpecDiffPage />} />
         <Route path="/incidents" element={<IncidentsPage />} />
         <Route path="/t/:t/apply" element={<ApplyPage />} />
-        {PLACEHOLDER_ROUTES.map((r) => (
-          <Route key={r.path} path={r.path} element={<PlaceholderPage title={r.title} />} />
-        ))}
+        <Route path="/p/:p/releases" element={<ReleaseListPage />} />
+        <Route path="/p/:p/releases/new" element={<ReleaseCreatePage />} />
+        <Route path="/t/:t/release" element={<ReleaseDetailPage />} />
         <Route path="*" element={<NotFoundPage />} />
       </Route>
     </Routes>

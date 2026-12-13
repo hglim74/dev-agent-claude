@@ -79,6 +79,10 @@ export function findOpenReleaseTicketId(deps: RepoDeps, projectId: string): stri
   return row?.id;
 }
 
+export function listReleasesByProject(deps: RepoDeps, projectId: string): ReleaseRow[] {
+  return deps.db.select().from(releases).where(eq(releases.projectId, projectId)).all();
+}
+
 /** 같은 태그 이름을 쓰는 다른 릴리즈 */
 export function findReleaseByTag(deps: RepoDeps, projectId: string, tagName: string) {
   return deps.db

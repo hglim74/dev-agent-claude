@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { eq } from 'drizzle-orm';
 import path from 'node:path';
 import type {
   GooglePlayClient,
@@ -10,9 +11,15 @@ import { PlayApiError } from '../adapters/deploy/google-play.js';
 import type { ToolRunner } from '../adapters/deploy/tool-runner.js';
 import type { Spawner } from '../adapters/process/spawn.js';
 import { loadEffectiveSettings } from '../config/index.js';
+import { releaseManualSteps } from '../db/schema/index.js';
 import type { EffectiveSettings } from '../config/merge.js';
 import {
   appendAudit,
+  enqueueJob,
+  getActiveJobForTicket,
+  listApprovals,
+  listAuditByTarget,
+  listReleaseManualSteps,
   createApproval,
   createComment,
   createRelease,
@@ -23,9 +30,11 @@ import {
   createTicket,
   findOpenReleaseTicketId,
   findReleaseByTag,
+  getComment,
   getProject,
   getRelease,
   getTicket,
+  listReleasesByProject,
   listReleasesWithArtifacts,
   maxVersionCode,
   updateRelease,
@@ -60,6 +69,7 @@ import {
   buildDeployEnv,
   checkVersionCode,
   computeBuildFilesDigest,
+  BUILD_FILE_RE,
   clearAttemptArtifacts,
   defaultVersionFile,
   deleteArtifactDir,
@@ -88,9 +98,15 @@ import {
   artifactTarget,
   checkReleaseApproval,
   classifyDeployFailure,
+  checkRollout,
+  isHigherTrack,
   manualGuide,
+  renderGuideDoc,
+  sameRolloutState,
   trackValues,
   type ManualGuide,
+  type ManualGuideId,
+  type RolloutAction,
 } from './release-deploy.js';
 
 // 10 2~7절·05 7절(FR-REL-1~5·13·14): 릴리즈 티켓의 생성과 `version`(RS-02·03)·`build`(RS-04)·`test`(RS-05) 작업 실행.
@@ -132,6 +148,43 @@ export interface ReleaseFlowOptions {
 
 export type { Track };
 
+/** 12 9.1절 `Release` */
+export interface ReleaseDto {
+  ticketId: string;
+  projectId: string;
+  attemptNo: number;
+  deployTarget: 'none' | 'google_play';
+  track: Track | null;
+  versionName: string | null;
+  versionCode: number | null;
+  requestedUserFraction: number | null;
+  releaseNotes: Record<string, string> | null;
+  tagName: string | null;
+  tagCommitSha: string | null;
+  tagPushedAt: number | null;
+  artifact: {
+    fileName: string;
+    sizeBytes: number;
+    sha256: string;
+    certSha256: string | null;
+    expired: boolean;
+  } | null;
+  deployState: ReleaseRow['deployState'];
+  userFraction: number | null;
+  rolloutStatus: string | null;
+  verifiedAt: number | null;
+  updatedAt: number;
+  manualSteps: {
+    id: string;
+    guideId: string;
+    instructions: string;
+    verifyHint: string;
+    completedAt: number | null;
+    completedBy: string | null;
+    createdAt: number;
+  }[];
+}
+
 export interface CreateReleaseInput {
   title?: string;
   description?: string;
@@ -167,6 +220,13 @@ export interface ReleaseConfig {
 
 const NOTE_MAX = 500;
 
+const ROLLOUT_LABEL: Record<RolloutAction, string> = {
+  increase: '비율 확대',
+  halt: '출시 중단',
+  resume: '출시 재개',
+  complete: '전체 출시',
+};
+
 function tail(s: string): string {
   return s.length > TAIL_MAX ? s.slice(s.length - TAIL_MAX) : s;
 }
@@ -193,7 +253,26 @@ type Outcome =
       status: string;
       fraction: number | null;
     }
-  | { kind: 'manual'; guide: ManualGuide };
+  | { kind: 'manual'; guides: ManualGuide[] }
+  | { kind: 'rollout'; summary: string }
+  | {
+      kind: 'promoted';
+      track: string;
+      versionCode: number;
+      status: string;
+      fraction: number | null;
+    };
+
+/** `deploy` 작업 payload: 없으면 일반 배포, 있으면 done 이후의 출시 조절·승격(8.5·8.6절) */
+export type DeployPayload =
+  | {
+      rollout: {
+        action: RolloutAction;
+        userFraction?: number;
+        expected: { status: string; userFraction: number | null };
+      };
+    }
+  | { promotion: { approvalId: string } };
 
 const DEFAULT_VERIFY_DELAYS_MS: readonly number[] = [30_000, 120_000, 600_000];
 
@@ -278,6 +357,7 @@ export class ReleaseFlow {
     event: WorkflowEvent,
     extra: (r: RepoDeps, row: TicketRow) => WorkflowContext = () => ({}),
     after?: (r: RepoDeps, row: TicketRow) => void,
+    userId: string | null = null,
   ): TicketRow | null {
     const outbox = new Outbox();
     try {
@@ -285,7 +365,7 @@ export class ReleaseFlow {
         const cur = getTicket(r, ticketId);
         if (!cur) return null;
         const ctx = { ...this.core.buildContext(r, cur), ...extra(r, cur) };
-        const res = this.core.applyTransition(r, cur, event, ctx, { userId: null, outbox });
+        const res = this.core.applyTransition(r, cur, event, ctx, { userId, outbox });
         after?.(r, res.row);
         return res.row;
       });
@@ -906,6 +986,24 @@ export class ReleaseFlow {
     this.pending.delete(job.id);
     const ticket = getTicket(this.repo, job.ticketId);
     if (!ticket) return;
+    if (result.status === 'failed' && ticket.status === 'done') {
+      // done 이후의 출시 조절·승격 실패는 상태를 바꾸지 않고 코멘트로 남긴다(8.5·8.6절).
+      this.core.tx((r) =>
+        this.core.systemComment(
+          r,
+          ticket.id,
+          `출시 관리 작업이 실패했습니다: ${(result.summary ?? '').slice(0, 1500)}`,
+          'error',
+        ),
+      );
+      this.core.bus.publish({
+        type: 'release.updated',
+        projectId: ticket.projectId,
+        ticketId: ticket.id,
+        data: {},
+      });
+      return;
+    }
     if (result.status === 'failed') {
       this.apply(ticket.id, { type: 'run_failed', retriesLeft: false }, undefined, (r) => {
         if (result.summary) {
@@ -938,7 +1036,11 @@ export class ReleaseFlow {
         await this.onDeployed(ticket, outcome);
         return;
       case 'manual':
-        this.onManualStep(ticket, outcome.guide);
+        this.onManualStep(ticket, outcome.guides);
+        return;
+      case 'rollout':
+      case 'promoted':
+        this.onRolloutDone(ticket, outcome);
         return;
     }
   }
@@ -1240,6 +1342,8 @@ export class ReleaseFlow {
   }
 
   private async runDeploy(ctx: JobContext): Promise<JobResult> {
+    const post = await this.runPostDeploy(ctx);
+    if (post) return post;
     const ticket = getTicket(this.repo, ctx.job.ticketId);
     const project = ticket ? getProject(this.repo, ticket.projectId) : undefined;
     const rel = ticket ? getRelease(this.repo, ticket.id) : undefined;
@@ -1269,7 +1373,18 @@ export class ReleaseFlow {
       play = this.o.play(project, (c) => this.recordPlayCall(ctx, c));
     } catch (err) {
       const msg = `Play 서비스 계정을 준비하지 못했습니다: ${(err as Error).message}`;
-      this.failComment(ticket.id, msg, '');
+      // 10 10.1절: 배포 승인 전후와 무관하게 서비스 계정 문제는 `failed` + G-SA 가이드(재개 조건 "재시도")
+      const g = manualGuide('G-SA', {
+        packageName,
+        versionCode,
+        track,
+        detail: (err as Error).message,
+      });
+      this.failComment(
+        ticket.id,
+        `${renderGuideDoc(g, { ticketKey: ticket.key, packageName, versionName: config.versionName, versionCode })}\n\n확인 방법(서버): ${g.verifyHint}`,
+        '',
+      );
       return this.fail(msg);
     }
     const guard = (stage: string): string | null => {
@@ -1286,10 +1401,13 @@ export class ReleaseFlow {
         draft,
       });
     const guideCtx = { packageName, versionCode, track };
-    const manual = (id: Parameters<typeof manualGuide>[0], detail?: string): JobResult => {
+    const manual = (id: ManualGuideId, detail?: string): JobResult => {
+      const ids = id === 'G-APP' ? this.appGuides(ticket) : [id];
       this.pending.set(ctx.job.id, {
         kind: 'manual',
-        guide: manualGuide(id, { ...guideCtx, ...(detail ? { detail } : {}) }),
+        guides: ids.map((g) =>
+          manualGuide(g, { ...guideCtx, ...(detail && g === id ? { detail } : {}) }),
+        ),
       });
       return { status: 'succeeded' };
     };
@@ -1307,6 +1425,16 @@ export class ReleaseFlow {
       return failWith(
         `Play 원격 상태를 조회하지 못해 자동으로 다시 올리지 않습니다. 콘솔에서 확인한 뒤 "재시도"하세요.\n${f.message}`,
       );
+    }
+    // 10 10.3절 G-DRAFT 재개 조건: 완료 알림 + 트랙 조회에서 status≠draft
+    if (this.lastCompletedGuides(ticket.id).has('G-DRAFT')) {
+      const any = await play.queryRemote({ versionCode, track });
+      if (any.state === 'present' && any.status === 'draft') {
+        return manual('G-DRAFT', '트랙의 릴리즈가 아직 초안(draft) 상태입니다.');
+      }
+      if (any.state === 'present' && any.status && any.status !== 'draft') {
+        return this.markVerified(ctx, rel, track, versionCode, any);
+      }
     }
     if (remote.bundleSha256 && remote.bundleSha256 !== art.sha256) {
       return failWith(
@@ -1464,22 +1592,891 @@ export class ReleaseFlow {
     if (row?.status === 'done') await this.cleanupBranch(row);
   }
 
-  /** T-REL-10: 사람이 해야 하는 단계. 가이드 5개 절을 코멘트와 `release_manual_steps`에 남긴다. */
-  private onManualStep(ticket: TicketRow, guide: ManualGuide): void {
+  /** T-REL-10: 사람이 해야 하는 단계. 한 번에 여러 항목이면 한 문서에 순서 번호로 담고 행은 항목별로 만든다(10 10.1절). */
+  private onManualStep(ticket: TicketRow, guides: ManualGuide[]): void {
+    const rel = getRelease(this.repo, ticket.id);
+    const config = rel ? parseConfig(rel.configJson) : null;
+    const head = {
+      ticketKey: ticket.key,
+      packageName: config?.deploy.packageName ?? '-',
+      versionName: config?.versionName ?? '-',
+      versionCode: config?.versionCode ?? null,
+    };
     this.apply(ticket.id, { type: 'manual_step_required' }, undefined, (r, row) => {
-      createReleaseManualStep(r, {
-        ticketId: row.id,
-        guideId: guide.guideId,
-        instructions: guide.instructions,
-        verifyHint: guide.verifyHint,
+      for (const g of guides) {
+        createReleaseManualStep(r, {
+          ticketId: row.id,
+          guideId: g.guideId,
+          instructions: g.instructions,
+          verifyHint: g.verifyHint,
+        });
+      }
+      const docs = guides.map((g, i) => {
+        const doc = renderGuideDoc(g, head);
+        return guides.length > 1 ? doc.replace('## [수동 단계', `## ${i + 1}. [수동 단계`) : doc;
       });
+      const checks = guides.map((g) => `- ${g.guideId}: ${g.verifyHint}`).join('\n');
       this.core.systemComment(
         r,
         row.id,
-        `## [수동 단계 ${guide.guideId}] ${guide.title}\n\n${guide.instructions}\n\n확인 방법(서버): ${guide.verifyHint}`,
+        `${docs.join('\n\n---\n\n')}\n\n확인 방법(서버):\n${checks}`,
         'note',
+        { event: 'manual_step', guideIds: guides.map((g) => g.guideId) },
       );
     });
+  }
+
+  // ───────── 수동 단계 완료(T-REL-11, 12 9.3절) ─────────
+
+  /**
+   * "완료 알림": 열린 항목 전체를 한 번에 닫고 `deploying`으로 돌아가 `deploy` 작업을 다시 등록한다.
+   * 서버가 확인할 수 있는 항목은 다시 `deploy` 작업이 원격을 조회해 확인하고, 실패하면 새 대기로 알린다.
+   */
+  completeManualSteps(
+    ticketRef: string,
+    input: { stepIds: string[]; note?: string | undefined },
+    userId: string,
+  ): TicketRow {
+    const { ticket } = this.core.writableTicket(ticketRef);
+    if (ticket.type !== 'release') {
+      throw svcError('action_not_allowed', '릴리즈 티켓이 아닙니다.');
+    }
+    if (ticket.waitingFor === 'action' && ticket.holdReason === 'paused') {
+      throw svcError('ticket_paused', '일시정지된 티켓입니다. 먼저 "재개"하세요.');
+    }
+    if (ticket.status !== 'manual_step') {
+      throw svcError('action_not_allowed', '수동 단계 대기 중인 릴리즈가 아닙니다.');
+    }
+    const open = listReleaseManualSteps(this.repo, ticket.id).filter((x) => x.completedAt === null);
+    const want = new Set(input.stepIds);
+    if (open.length === 0 || open.length !== want.size || open.some((x) => !want.has(x.id))) {
+      throw svcError('stale_target', '열린 수동 단계가 바뀌었습니다. 화면을 새로 고치세요.', {
+        current: { stepIds: open.map((x) => x.id) },
+      });
+    }
+    const guideIds = open.map((x) => x.guideId);
+    const row = this.apply(
+      ticket.id,
+      { type: 'manual_step_complete' },
+      undefined,
+      (r, cur) => {
+        const now = r.clock.now();
+        for (const st of open) {
+          r.db
+            .update(releaseManualSteps)
+            .set({ completedAt: now, completedBy: userId })
+            .where(eq(releaseManualSteps.id, st.id))
+            .run();
+        }
+        const note = input.note?.trim();
+        if (note) {
+          createComment(r, {
+            ticketId: cur.id,
+            author: 'admin',
+            kind: 'note',
+            body: note,
+            source: 'web',
+            userId,
+            meta: { event: 'manual_step_note', guideIds },
+          });
+        }
+        const unchecked = guideIds.filter(
+          (g) => g === 'G-LISTING' || g === 'G-FORMS' || g === 'G-ACCESS',
+        );
+        this.core.systemComment(
+          r,
+          cur.id,
+          `수동 단계 ${guideIds.join('·')} 완료 알림을 받았습니다.${
+            unchecked.length > 0
+              ? ` ${unchecked.join('·')}은(는) 서버가 확인할 수 없어 관리자 확인으로 처리합니다.`
+              : ''
+          } 배포를 다시 확인합니다.`,
+          'progress',
+        );
+        if (guideIds.includes('G-LISTING') || guideIds.includes('G-FORMS')) {
+          appendAudit(r, {
+            actorType: 'admin',
+            actorId: userId,
+            action: 'release.store_checked',
+            targetType: 'project',
+            targetId: cur.projectId,
+            projectId: cur.projectId,
+            after: { ticketId: cur.id, guideIds },
+            result: 'success',
+          });
+        }
+      },
+      userId,
+    );
+    if (!row) throw svcError('action_not_allowed', '지금은 완료 알림을 처리할 수 없습니다.');
+    this.core.bus.publish({
+      type: 'release.updated',
+      projectId: row.projectId,
+      ticketId: row.id,
+      data: {},
+    });
+    return row;
+  }
+
+  /** 8.3절: 최초 업로드 전(앱 없음)이면 G-APP과 함께 G-LISTING·G-FORMS를 한 문서로 만든다. */
+  private appGuides(ticket: TicketRow): ManualGuideId[] {
+    const checked = listAuditByTarget(this.repo, 'project', ticket.projectId).some(
+      (a) => a.action === 'release.store_checked',
+    );
+    return checked ? ['G-APP'] : ['G-APP', 'G-LISTING', 'G-FORMS'];
+  }
+
+  /** 가장 최근 대기에서 닫힌 항목의 가이드 ID(재개 조건 판정용) */
+  private lastCompletedGuides(ticketId: string): Set<string> {
+    const steps = listReleaseManualSteps(this.repo, ticketId);
+    if (steps.length === 0) return new Set();
+    const latest = Math.max(...steps.map((x) => x.createdAt));
+    return new Set(
+      steps
+        .filter((x) => x.createdAt === latest && x.completedAt !== null)
+        .map((x) => x.guideId)
+        .filter((g): g is string => g !== null),
+    );
+  }
+
+  // ───────── 출시 관리(8.5절)·승격(8.6절) ─────────
+
+  private playFor(project: ProjectRow): GooglePlayClient {
+    if (!this.o.play)
+      throw svcError('remote_unavailable', 'Google Play 어댑터가 설정되지 않았습니다.');
+    try {
+      return this.o.play(project, () => undefined);
+    } catch (err) {
+      throw svcError('remote_unavailable', `Play에 연결할 수 없습니다: ${(err as Error).message}`);
+    }
+  }
+
+  private deployedRelease(ticketRef: string): {
+    ticket: TicketRow;
+    project: ProjectRow;
+    rel: ReleaseRow;
+    config: ReleaseConfig;
+    track: PlayTrackName;
+    versionCode: number;
+  } {
+    const { ticket, project } = this.core.writableTicket(ticketRef);
+    const rel = ticket.type === 'release' ? getRelease(this.repo, ticket.id) : undefined;
+    if (!rel) throw svcError('not_found', '릴리즈 기록이 없습니다.');
+    const config = parseConfig(rel.configJson);
+    if (
+      ticket.status !== 'done' ||
+      rel.deployState !== 'verified' ||
+      config.deploy.target !== 'google_play' ||
+      config.versionCode === null ||
+      !config.track
+    ) {
+      throw svcError('not_deployed', 'Google Play에 반영이 확인된 완료 릴리즈가 아닙니다.');
+    }
+    return {
+      ticket,
+      project,
+      rel,
+      config,
+      track: config.track as PlayTrackName,
+      versionCode: config.versionCode,
+    };
+  }
+
+  /** "출시 관리"를 열 때: Play의 현재 트랙 값을 조회한다. 실패하면 `502 remote_unavailable` */
+  async getRollout(ticketRef: string): Promise<{
+    track: string;
+    versionCode: number;
+    status: string;
+    userFraction: number | null;
+    checkedAt: number;
+  }> {
+    const d = this.deployedRelease(ticketRef);
+    const play = this.playFor(d.project);
+    const q = await play.queryRemote({ versionCode: d.versionCode, track: d.track });
+    if (q.state === 'unknown') {
+      throw svcError(
+        'remote_unavailable',
+        `Play 트랙을 조회하지 못했습니다: ${q.reason ?? ''}`.trim(),
+      );
+    }
+    if (q.state !== 'present' || !q.status) {
+      throw svcError(
+        'not_deployed',
+        `Play의 ${d.track} 트랙에 versionCode ${d.versionCode}가 없습니다(콘솔에서 바뀌었을 수 있습니다).`,
+      );
+    }
+    return {
+      track: d.track,
+      versionCode: d.versionCode,
+      status: q.status,
+      userFraction: q.userFraction ?? (q.status === 'completed' ? 1 : null),
+      checkedAt: this.repo.clock.now(),
+    };
+  }
+
+  /** 버튼 1회마다 `deploy` 작업 1건(티켓 상태는 `done` 유지, 12 9.3절) */
+  async requestRollout(
+    ticketRef: string,
+    input: {
+      action: RolloutAction;
+      userFraction?: number | undefined;
+      expected: { status: string; userFraction: number | null };
+    },
+    userId: string,
+  ): Promise<{ jobId: string }> {
+    const d = this.deployedRelease(ticketRef);
+    if (d.track !== 'production') {
+      throw svcError('action_not_allowed', '단계적 출시 조절은 production 트랙에서만 합니다.');
+    }
+    if (getActiveJobForTicket(this.repo, d.ticket.id)) {
+      throw svcError('job_running', '이 릴리즈에 진행 중인 배포 작업이 있습니다.');
+    }
+    const now = await this.getRollout(ticketRef);
+    if (
+      !sameRolloutState(
+        {
+          status: input.expected.status as 'inProgress',
+          userFraction: input.expected.userFraction,
+        },
+        now,
+      )
+    ) {
+      throw svcError('stale_target', '콘솔에서 이미 바뀌었습니다. 현재 값을 확인하세요.', {
+        current: { status: now.status, userFraction: now.userFraction },
+      });
+    }
+    const chk = checkRollout(
+      { status: now.status as 'inProgress', userFraction: now.userFraction },
+      { action: input.action, userFraction: input.userFraction },
+    );
+    if (!chk.ok) throw svcError(chk.code, chk.message);
+    const payload: DeployPayload = {
+      rollout: {
+        action: input.action,
+        ...(input.userFraction !== undefined ? { userFraction: input.userFraction } : {}),
+        expected: { status: now.status, userFraction: now.userFraction },
+      },
+    };
+    const job = this.core.tx((r) => {
+      const j = enqueueJob(r, {
+        projectId: d.ticket.projectId,
+        ticketId: d.ticket.id,
+        kind: 'deploy',
+        resource: 'other',
+        payload,
+      });
+      this.core.systemComment(
+        r,
+        d.ticket.id,
+        `출시 관리: ${ROLLOUT_LABEL[input.action]}${input.userFraction !== undefined ? ` (${Math.round(input.userFraction * 100)}%)` : ''}을(를) 요청했습니다(현재 ${now.status}${now.userFraction !== null ? ` ${Math.round(now.userFraction * 100)}%` : ''}).`,
+        'progress',
+        { event: 'rollout_requested', action: input.action },
+      );
+      appendAudit(r, {
+        actorType: 'admin',
+        actorId: userId,
+        action: `release.rollout_${input.action}`,
+        targetType: 'ticket',
+        targetId: d.ticket.id,
+        projectId: d.ticket.projectId,
+        before: { status: now.status, userFraction: now.userFraction },
+        after: { userFraction: input.userFraction ?? null },
+        result: 'success',
+      });
+      return j;
+    });
+    this.core.bus.publish({
+      type: 'release.updated',
+      projectId: d.ticket.projectId,
+      ticketId: d.ticket.id,
+      data: {},
+    });
+    return { jobId: job.id };
+  }
+
+  /** 8.6절: 완료한 릴리즈를 상위 트랙으로 올리는 승인 요청(새 `approvals` 행). 티켓 상태는 바꾸지 않는다. */
+  async requestPromotion(
+    ticketRef: string,
+    input: {
+      track: Track;
+      userFraction?: number | undefined;
+      releaseNotes: Record<string, string>;
+    },
+    userId: string,
+  ): Promise<{ approvalId: string }> {
+    const d = this.deployedRelease(ticketRef);
+    if (!isHigherTrack(d.track, input.track)) {
+      throw svcError('track_not_higher', `현재 트랙(${d.track})보다 높은 트랙만 고를 수 있습니다.`);
+    }
+    if (getActiveJobForTicket(this.repo, d.ticket.id)) {
+      throw svcError('job_running', '이 릴리즈에 진행 중인 배포 작업이 있습니다.');
+    }
+    if (listApprovals(this.repo, d.ticket.id, 'release').some((a) => a.state === 'pending')) {
+      throw svcError('approval_pending', '처리 대기 중인 승인 요청이 있습니다.');
+    }
+    const details: { path: string; message: string }[] = [];
+    if (
+      input.track === 'production' &&
+      input.userFraction !== undefined &&
+      !(input.userFraction > 0 && input.userFraction <= 1)
+    ) {
+      details.push({ path: 'userFraction', message: '0 초과 1 이하여야 합니다.' });
+    }
+    if (!input.releaseNotes['ko-KR']?.trim()) {
+      details.push({ path: 'releaseNotes.ko-KR', message: 'ko-KR 출시 노트는 필수입니다.' });
+    }
+    for (const [lang, text] of Object.entries(input.releaseNotes)) {
+      if (text.length < 1 || text.length > NOTE_MAX) {
+        details.push({ path: `releaseNotes.${lang}`, message: `1~${NOTE_MAX}자여야 합니다.` });
+      }
+    }
+    if (details.length > 0)
+      throw svcError('validation_failed', '승격 입력이 올바르지 않습니다.', { details });
+    // 번들이 Play에 없으면 승격을 거부한다.
+    const play = this.playFor(d.project);
+    const q = await play.queryRemote({ versionCode: d.versionCode, track: d.track });
+    if (q.state === 'unknown') {
+      throw svcError('remote_unavailable', `Play를 조회하지 못했습니다: ${q.reason ?? ''}`.trim());
+    }
+    if (q.state === 'absent') {
+      throw svcError(
+        'bundle_not_found',
+        `Play에 versionCode ${d.versionCode} 번들이 없어 승격할 수 없습니다.`,
+      );
+    }
+    if (!d.rel.tagCommitSha) throw svcError('not_deployed', '대상 commit 기록이 없습니다.');
+    const fraction = input.track === 'production' ? (input.userFraction ?? 1) : null;
+    const out = this.core.tx((r) => {
+      const lines = [
+        '승격(상위 트랙 반영) 승인을 요청합니다.',
+        `- 앱 ID: ${d.config.deploy.packageName ?? '-'}`,
+        `- 버전: ${d.config.versionName} (${d.versionCode})`,
+        `- 현재 트랙 ${d.track} → 대상 트랙 ${input.track}${fraction !== null ? `, 출시 비율 ${Math.round(fraction * 100)}%` : ''}`,
+        `- 대상 commit: ${d.rel.tagCommitSha?.slice(0, 7)}, 태그: ${d.rel.tagName ?? '-'}`,
+        ...(d.rel.artifactSha256 ? [`- 산출물 SHA-256: ${d.rel.artifactSha256}`] : []),
+        '승인하면 번들을 다시 올리지 않고 트랙만 변경합니다.',
+      ];
+      const { comment } = createComment(r, {
+        ticketId: d.ticket.id,
+        author: 'system',
+        kind: 'approval_request',
+        body: lines.join('\n'),
+        source: 'server',
+        meta: {
+          approvalKind: 'release',
+          promotion: true,
+          commitSha: d.rel.tagCommitSha,
+          versionName: d.config.versionName,
+          artifactSha256: d.rel.artifactSha256,
+          fromTrack: d.track,
+          releaseNotes: input.releaseNotes,
+        },
+      });
+      const a = createApproval(r, {
+        ticketId: d.ticket.id,
+        kind: 'release',
+        requestCommentId: comment.id,
+        commitSha: d.rel.tagCommitSha as string,
+        versionName: d.config.versionName,
+        artifactSha256: d.rel.artifactSha256,
+        track: input.track,
+        userFraction: fraction,
+      });
+      appendAudit(r, {
+        actorType: 'admin',
+        actorId: userId,
+        action: 'release.promotion_requested',
+        targetType: 'ticket',
+        targetId: d.ticket.id,
+        projectId: d.ticket.projectId,
+        after: { from: d.track, to: input.track, userFraction: fraction },
+        result: 'success',
+      });
+      return a;
+    });
+    this.core.bus.publish({
+      type: 'approval.updated',
+      projectId: d.ticket.projectId,
+      ticketId: d.ticket.id,
+      data: { approvalId: out.id },
+    });
+    return { approvalId: out.id };
+  }
+
+  /**
+   * 승격 승인 직후(DialogService) 호출: `deploy` 작업을 등록한다. 호출자의 트랜잭션 안에서 부른다.
+   * 승격 대상 트랙·비율·출시 노트는 `approvals` 행과 요청 코멘트 meta에서 읽는다.
+   */
+  static promotionPayload(approvalId: string): DeployPayload {
+    return { promotion: { approvalId } };
+  }
+
+  private onRolloutDone(
+    ticket: TicketRow,
+    o: Extract<Outcome, { kind: 'rollout' | 'promoted' }>,
+  ): void {
+    this.core.tx((r) =>
+      this.core.systemComment(
+        r,
+        ticket.id,
+        o.kind === 'rollout'
+          ? o.summary
+          : `승격을 반영했습니다: ${o.track} 트랙 versionCode ${o.versionCode} (상태 ${o.status}${o.fraction !== null ? `, 비율 ${Math.round(o.fraction * 100)}%` : ''}). API 상 반영을 뜻하며 심사 통과를 뜻하지 않습니다.`,
+        'progress',
+      ),
+    );
+    this.core.bus.publish({
+      type: 'release.updated',
+      projectId: ticket.projectId,
+      ticketId: ticket.id,
+      data: {},
+    });
+  }
+
+  /** `deploy` 작업 payload가 출시 조절·승격이면 처리한다(아니면 null). */
+  private async runPostDeploy(ctx: JobContext): Promise<JobResult | null> {
+    if (!ctx.job.payloadJson) return null;
+    let payload: DeployPayload;
+    try {
+      payload = JSON.parse(ctx.job.payloadJson) as DeployPayload;
+    } catch {
+      return null;
+    }
+    const ticket = getTicket(this.repo, ctx.job.ticketId);
+    const project = ticket ? getProject(this.repo, ticket.projectId) : undefined;
+    const rel = ticket ? getRelease(this.repo, ticket.id) : undefined;
+    if (!ticket || !project || !rel) return this.fail('티켓·프로젝트·릴리즈 기록을 찾을 수 없음');
+    const config = parseConfig(rel.configJson);
+    const versionCode = config.versionCode;
+    const baseTrack = config.track as PlayTrackName | null;
+    if (versionCode === null || !baseTrack) return this.fail('Google Play 배포 기록이 없습니다');
+    if (!this.o.play) return this.fail('Google Play 어댑터가 설정되지 않았습니다');
+    let play: GooglePlayClient;
+    try {
+      play = this.o.play(project, (c) => this.recordPlayCall(ctx, c));
+    } catch (err) {
+      return this.fail(`Play 서비스 계정을 준비하지 못했습니다: ${(err as Error).message}`);
+    }
+    let editId: string | null = null;
+    let committed = false;
+    try {
+      if ('rollout' in payload) {
+        const req = payload.rollout;
+        // 실행 직전에 트랙을 다시 조회: 콘솔에서 이미 바뀌었으면 실행하지 않는다.
+        const cur = await play.queryRemote({ versionCode, track: baseTrack });
+        if (cur.state !== 'present' || !cur.status) {
+          return this.fail('Play 트랙에서 이 버전을 확인하지 못해 실행하지 않았습니다.');
+        }
+        const now = { status: cur.status, userFraction: cur.userFraction ?? null };
+        if (
+          !sameRolloutState(
+            {
+              status: req.expected.status as 'inProgress',
+              userFraction: req.expected.userFraction,
+            },
+            now,
+          )
+        ) {
+          return this.fail(
+            `콘솔에서 이미 바뀌어 실행하지 않았습니다(현재 ${now.status}${now.userFraction !== null ? ` ${Math.round(now.userFraction * 100)}%` : ''}).`,
+          );
+        }
+        const chk = checkRollout(
+          { status: cur.status, userFraction: now.userFraction },
+          { action: req.action, userFraction: req.userFraction },
+        );
+        if (!chk.ok) return this.fail(chk.message);
+        const g = this.approvalGuard(ticket, project, rel, config, '출시 조절');
+        if (g) return this.fail(g);
+        editId = await play.insertEdit();
+        const entry = {
+          name: config.versionName,
+          versionCodes: [String(versionCode)],
+          status: chk.entry.status,
+          ...(chk.entry.status === 'inProgress' &&
+          chk.entry.userFraction !== null &&
+          chk.entry.userFraction !== undefined
+            ? { userFraction: chk.entry.userFraction }
+            : {}),
+        };
+        await play.updateTrack(editId, baseTrack, entry);
+        await play.validate(editId);
+        committed = true;
+        await play.commit(editId);
+        const after = await play.queryRemote({
+          versionCode,
+          track: baseTrack,
+          expectedStatus: chk.entry.status,
+        });
+        if (after.state !== 'present') {
+          return this.fail(
+            '반영 요청은 보냈지만 Play 트랙에서 확인하지 못했습니다. 출시 관리를 다시 열어 현재 값을 확인하세요.',
+          );
+        }
+        const fraction = after.userFraction ?? (after.status === 'completed' ? 1 : null);
+        updateRelease(this.repo, ticket.id, {
+          rolloutStatus: after.status ?? null,
+          userFraction: fraction,
+        });
+        this.pending.set(ctx.job.id, {
+          kind: 'rollout',
+          summary: `출시 관리: ${ROLLOUT_LABEL[req.action]}을(를) 반영했습니다(현재 ${after.status}${fraction !== null ? ` ${Math.round(fraction * 100)}%` : ''}).`,
+        });
+        return { status: 'succeeded' };
+      }
+      // 승격: 승인 확인 후 번들 업로드 없이 트랙만 바꾼다(8.3절 5~7단계 + 8.4절).
+      const approval = listApprovals(this.repo, ticket.id, 'release').find(
+        (a) => a.id === payload.promotion.approvalId,
+      );
+      if (!approval || approval.state !== 'approved' || !approval.track) {
+        return this.fail('승격 승인 기록이 없거나 승인되지 않았습니다');
+      }
+      if (
+        approval.commitSha !== rel.tagCommitSha ||
+        approval.artifactSha256 !== rel.artifactSha256
+      ) {
+        return this.fail('승인한 대상(commit·산출물 SHA-256)이 현재 릴리즈와 일치하지 않습니다');
+      }
+      const target = approval.track as PlayTrackName;
+      const notes = this.promotionNotes(approval.requestCommentId, config);
+      const percent =
+        target === 'production' && approval.userFraction !== null
+          ? approval.userFraction * 100
+          : null;
+      const vals = trackValues({
+        track: target,
+        versionCode,
+        versionName: config.versionName,
+        percent,
+        releaseNotes: notes,
+      });
+      const remote = await play.queryRemote({
+        versionCode,
+        track: target,
+        expectedStatus: vals.release.status,
+      });
+      if (remote.state === 'present') {
+        const fr = remote.userFraction ?? (remote.status === 'completed' ? 1 : null);
+        this.pending.set(ctx.job.id, {
+          kind: 'promoted',
+          track: target,
+          versionCode,
+          status: remote.status ?? 'completed',
+          fraction: fr,
+        });
+        return { status: 'succeeded' };
+      }
+      if (remote.state === 'absent' || remote.state === 'unknown') {
+        return this.fail(
+          remote.state === 'absent'
+            ? `Play에 versionCode ${versionCode} 번들이 없어 승격할 수 없습니다.`
+            : `Play를 조회하지 못해 승격하지 않았습니다. 잠시 뒤 다시 요청하세요. ${remote.reason ?? ''}`.trim(),
+        );
+      }
+      editId = await play.insertEdit();
+      await play.updateTrack(editId, target, vals.release);
+      await play.validate(editId);
+      committed = true;
+      await play.commit(editId);
+      const after = await play.queryRemote({
+        versionCode,
+        track: target,
+        expectedStatus: vals.release.status,
+      });
+      if (after.state !== 'present') {
+        return this.fail(
+          '승격 요청은 보냈지만 Play 트랙에서 확인하지 못했습니다. 콘솔에서 확인하세요.',
+        );
+      }
+      const fr = after.userFraction ?? (after.status === 'completed' ? 1 : null);
+      this.pending.set(ctx.job.id, {
+        kind: 'promoted',
+        track: target,
+        versionCode,
+        status: after.status ?? 'completed',
+        fraction: fr,
+      });
+      return { status: 'succeeded' };
+    } catch (err) {
+      if (editId && !committed) await play.deleteEdit(editId);
+      return this.fail(`Play 호출 실패: ${(err as Error).message}`);
+    }
+  }
+
+  private promotionNotes(
+    requestCommentId: string,
+    config: ReleaseConfig,
+  ): Record<string, string> | null {
+    const c = getComment(this.repo, requestCommentId);
+    try {
+      const m = c?.metaJson
+        ? (JSON.parse(c.metaJson) as { releaseNotes?: Record<string, string> })
+        : null;
+      if (m?.releaseNotes) return m.releaseNotes;
+    } catch {
+      /* 아래 기본값 */
+    }
+    return config.releaseNotes;
+  }
+
+  // ───────── 조회·입력 수정(12 9.1·9.2절) ─────────
+
+  /** `GET /projects/{p}/releases/defaults` */
+  async defaults(projectRef: string): Promise<{
+    deployTarget: 'none' | 'google_play';
+    currentVersion: { versionName: string; versionCode: number | null } | null;
+    versionName: string | null;
+    versionCode: number | null;
+    remoteVersionChecked: boolean;
+    track: Track | null;
+    releaseNotes: Record<string, string> | null;
+    buildFiles: { changed: string[]; digest: string };
+    openReleaseTicketKey: string | null;
+  }> {
+    const project = this.core.resolveProject(projectRef);
+    if (project.status !== 'active') {
+      throw svcError('project_not_active', '활성 프로젝트에서만 릴리즈를 만들 수 있습니다.');
+    }
+    const eff = loadEffectiveSettings(
+      this.repo,
+      { dataRoot: this.o.dataRoot, homeDir: this.o.homeDir },
+      { projectId: project.id },
+    );
+    const v = eff.values;
+    const type = stackOf(project);
+    const rel = String(v['deploy.versionFile'] ?? '') || defaultVersionFile(type) || '';
+    let current: { versionName: string; versionCode: number | null } | null = null;
+    if (rel) {
+      try {
+        const r = readVersionText(
+          type,
+          fs.readFileSync(path.join(project.folderPath, rel), 'utf8'),
+        );
+        if (r.ok) current = { versionName: r.versionName, versionCode: r.versionCode ?? null };
+      } catch {
+        current = null;
+      }
+    }
+    const target = (v['deploy.target'] === 'google_play' ? 'google_play' : 'none') as
+      'none' | 'google_play';
+    const hasCode = type === 'flutter' || type === 'android';
+    const branch = String(v['git.defaultBranch'] ?? 'main');
+    const digest = await computeBuildFilesDigest(this.o.gitCtx.git, project.folderPath, branch);
+    let changed: string[] = [];
+    const last = this.lastReleaseTag(project.id);
+    if (last) {
+      const d = await this.o.gitCtx.git.run(
+        project.folderPath,
+        ['diff', '--name-only', `${last}..${branch}`],
+        { allowFailure: true },
+      );
+      if (d.code === 0) {
+        changed = d.stdout
+          .split('\n')
+          .map((x) => x.trim())
+          .filter((x) => x && BUILD_FILE_RE.test(x));
+      }
+    }
+    const openId = findOpenReleaseTicketId(this.repo, project.id);
+    return {
+      deployTarget: target,
+      currentVersion: current,
+      versionName: this.defaultVersionName(project),
+      versionCode: hasCode
+        ? await this.suggestCode(project, type, String(v['deploy.versionFile'] ?? ''))
+        : null,
+      // 원격 versionCode 최댓값은 Play 조회 없이는 알 수 없다(10 4.2절).
+      remoteVersionChecked: false,
+      track:
+        target === 'google_play' ? ((v['deploy.track'] as Track | undefined) ?? 'internal') : null,
+      releaseNotes: null,
+      buildFiles: { changed, digest },
+      openReleaseTicketKey: openId ? (getTicket(this.repo, openId)?.key ?? null) : null,
+    };
+  }
+
+  /** 직전 릴리즈의 태그(빌드 파일 변경 비교 기준). 태그를 만든 릴리즈 중 가장 최근. */
+  private lastReleaseTag(projectId: string): string | null {
+    const rows = listReleasesByProject(this.repo, projectId).filter(
+      (r) => r.tagName && r.tagPushedAt,
+    );
+    rows.sort((a, b) => b.updatedAt - a.updatedAt);
+    return rows[0]?.tagName ?? null;
+  }
+
+  /** 9.1절 `Release` DTO */
+  releaseView(ticketRef: string): ReleaseDto {
+    const ticket = this.core.resolveTicket(ticketRef);
+    const rel = ticket.type === 'release' ? getRelease(this.repo, ticket.id) : undefined;
+    if (!rel) throw svcError('not_found', '릴리즈 기록이 없습니다.');
+    return this.toDto(rel);
+  }
+
+  private toDto(rel: ReleaseRow): ReleaseDto {
+    const config = parseConfig(rel.configJson);
+    const project = getProject(this.repo, rel.projectId);
+    let artifact: ReleaseDto['artifact'] = null;
+    if (rel.artifactSha256) {
+      const file = rel.artifactPath ? this.artifactFile(rel.artifactPath) : null;
+      let size = 0;
+      let expired = true;
+      if (rel.artifactPath && file) {
+        try {
+          size = fs.statSync(path.join(this.o.dataRoot, rel.artifactPath, file)).size;
+          expired = false;
+        } catch {
+          expired = true;
+        }
+      }
+      artifact = {
+        fileName: file ?? path.basename(config.deploy.artifactPath || 'artifact'),
+        sizeBytes: size,
+        sha256: rel.artifactSha256,
+        certSha256: project && this.o.uploadCertSha256 ? this.o.uploadCertSha256(project) : null,
+        expired,
+      };
+    }
+    const manualSteps = listReleaseManualSteps(this.repo, rel.ticketId)
+      .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))
+      .map((x) => ({
+        id: x.id,
+        guideId: x.guideId ?? '',
+        instructions: x.instructions,
+        verifyHint: x.verifyHint ?? '',
+        completedAt: x.completedAt,
+        completedBy: x.completedBy,
+        createdAt: x.createdAt,
+      }));
+    return {
+      ticketId: rel.ticketId,
+      projectId: rel.projectId,
+      attemptNo: rel.attemptNo,
+      deployTarget: rel.deployTarget,
+      track: rel.track,
+      versionName: rel.versionName,
+      versionCode: rel.versionCode,
+      requestedUserFraction: config.userFraction === null ? null : config.userFraction / 100,
+      releaseNotes: config.releaseNotes,
+      tagName: rel.tagName,
+      tagCommitSha: rel.tagCommitSha,
+      tagPushedAt: rel.tagPushedAt,
+      artifact,
+      deployState: rel.deployState,
+      userFraction: rel.userFraction,
+      rolloutStatus: rel.rolloutStatus,
+      verifiedAt: rel.verifiedAt,
+      updatedAt: rel.updatedAt,
+      manualSteps,
+    };
+  }
+
+  /** `GET /projects/{p}/releases` */
+  listReleases(projectRef: string): ReleaseDto[] {
+    const project = this.core.resolveProject(projectRef);
+    return listReleasesByProject(this.repo, project.id)
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .map((r) => this.toDto(r));
+  }
+
+  /** `GET /tickets/{t}/release/artifact`: 보관 사본 경로. 만료됐으면 `410 artifact_expired` */
+  artifactDownload(ticketRef: string): { abs: string; fileName: string } {
+    const ticket = this.core.resolveTicket(ticketRef);
+    const rel = ticket.type === 'release' ? getRelease(this.repo, ticket.id) : undefined;
+    if (!rel) throw svcError('not_found', '릴리즈 기록이 없습니다.');
+    const file = rel.artifactPath ? this.artifactFile(rel.artifactPath) : null;
+    if (!rel.artifactPath || !file)
+      throw svcError('artifact_expired', '보관 기간이 지나 산출물이 삭제되었습니다.');
+    const abs = path.join(this.o.dataRoot, rel.artifactPath, file);
+    if (!fs.existsSync(abs))
+      throw svcError('artifact_expired', '보관 기간이 지나 산출물이 삭제되었습니다.');
+    return { abs, fileName: file };
+  }
+
+  /** `PATCH /tickets/{t}/release`: `open`·`release_rework`·태그 생성 전 `versioning` 실패에서만 */
+  patchRelease(
+    ticketRef: string,
+    patch: {
+      versionName?: string;
+      versionCode?: number;
+      track?: Track;
+      userFraction?: number;
+      releaseNotes?: Record<string, string>;
+    },
+  ): ReleaseDto {
+    const { ticket } = this.core.writableTicket(ticketRef);
+    const rel = ticket.type === 'release' ? getRelease(this.repo, ticket.id) : undefined;
+    if (!rel) throw svcError('not_found', '릴리즈 기록이 없습니다.');
+    const editable =
+      ticket.status === 'open' ||
+      (ticket.status === 'versioning' &&
+        ticket.waitingFor === 'action' &&
+        (ticket.holdReason === 'release_rework' ||
+          (ticket.holdReason === 'failed' && !rel.tagName)));
+    if (!editable) {
+      throw svcError('release_input_locked', '이 단계에서는 릴리즈 입력을 바꿀 수 없습니다.');
+    }
+    const config = parseConfig(rel.configJson);
+    const details: { path: string; message: string }[] = [];
+    if (patch.versionName !== undefined) {
+      if (!isValidVersionName(patch.versionName)) {
+        details.push({ path: 'versionName', message: '예: 1.2.0 (숫자.숫자.숫자)' });
+      } else {
+        const t = `v${patch.versionName}`;
+        const other = findReleaseByTag(this.repo, rel.projectId, t);
+        if (other && other.ticketId !== rel.ticketId) {
+          throw svcError('tag_exists', `태그 ${t}이(가) 이미 있습니다.`);
+        }
+        config.versionName = patch.versionName;
+      }
+    }
+    if (patch.versionCode !== undefined) {
+      const max = maxVersionCode(this.repo, rel.projectId, rel.ticketId);
+      if (max !== null && patch.versionCode <= max) {
+        throw svcError(
+          'version_code_too_low',
+          `versionCode ${patch.versionCode}은(는) 이전 릴리즈의 값 ${max} 이하입니다.`,
+        );
+      }
+      config.versionCode = patch.versionCode;
+    }
+    if (patch.track !== undefined) config.track = patch.track;
+    if (patch.userFraction !== undefined) {
+      if (!(patch.userFraction > 0 && patch.userFraction <= 1)) {
+        details.push({ path: 'userFraction', message: '0 초과 1 이하여야 합니다.' });
+      } else {
+        config.userFraction = patch.userFraction * 100;
+      }
+    }
+    if (patch.releaseNotes !== undefined) {
+      if (!patch.releaseNotes['ko-KR']?.trim()) {
+        details.push({ path: 'releaseNotes.ko-KR', message: 'ko-KR 출시 노트는 필수입니다.' });
+      }
+      for (const [lang, text] of Object.entries(patch.releaseNotes)) {
+        if (text.length < 1 || text.length > NOTE_MAX) {
+          details.push({ path: `releaseNotes.${lang}`, message: `1~${NOTE_MAX}자여야 합니다.` });
+        }
+      }
+      config.releaseNotes = patch.releaseNotes;
+    }
+    if (config.track !== 'production') config.userFraction = null;
+    if (details.length > 0)
+      throw svcError('validation_failed', '릴리즈 입력이 올바르지 않습니다.', { details });
+    const row = this.core.tx((r) =>
+      updateRelease(r, ticket.id, {
+        configJson: JSON.stringify(config),
+        versionName: config.versionName,
+        versionCode: config.versionCode,
+        track: config.track,
+        userFraction: config.userFraction,
+      }),
+    );
+    this.core.bus.publish({
+      type: 'release.updated',
+      projectId: ticket.projectId,
+      ticketId: ticket.id,
+      data: {},
+    });
+    return this.toDto(row as ReleaseRow);
   }
 
   // ───────── 산출물 보관 기간(10 6절) ─────────

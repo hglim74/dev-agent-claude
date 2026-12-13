@@ -765,3 +765,68 @@ export interface ApplyDiff {
   }[];
   truncated: boolean;
 }
+
+// ───────── 릴리즈(12 9절, 13 5.15절) ─────────
+
+export type ReleaseTrack = 'internal' | 'alpha' | 'beta' | 'production';
+
+export interface ReleaseManualStep {
+  id: string;
+  guideId: string;
+  instructions: string;
+  verifyHint: string;
+  completedAt: number | null;
+  completedBy: string | null;
+  createdAt: number;
+}
+
+export interface Release {
+  ticketId: string;
+  projectId: string;
+  attemptNo: number;
+  deployTarget: 'none' | 'google_play';
+  track: ReleaseTrack | null;
+  versionName: string | null;
+  versionCode: number | null;
+  /** 0 초과 1 이하 */
+  requestedUserFraction: number | null;
+  releaseNotes: Record<string, string> | null;
+  tagName: string | null;
+  tagCommitSha: string | null;
+  tagPushedAt: number | null;
+  artifact: {
+    fileName: string;
+    sizeBytes: number;
+    sha256: string;
+    certSha256: string | null;
+    expired: boolean;
+  } | null;
+  deployState: 'not_started' | 'uploading' | 'uploaded' | 'verified' | 'skipped' | 'unknown';
+  userFraction: number | null;
+  rolloutStatus: 'draft' | 'inProgress' | 'halted' | 'completed' | null;
+  verifiedAt: number | null;
+  updatedAt: number;
+  manualSteps: ReleaseManualStep[];
+}
+
+export interface ReleaseDefaults {
+  deployTarget: 'none' | 'google_play';
+  currentVersion: { versionName: string; versionCode: number | null } | null;
+  versionName: string | null;
+  versionCode: number | null;
+  remoteVersionChecked: boolean;
+  track: ReleaseTrack | null;
+  releaseNotes: Record<string, string> | null;
+  buildFiles: { changed: string[]; digest: string };
+  openReleaseTicketKey: string | null;
+}
+
+export interface ReleaseRollout {
+  track: string;
+  versionCode: number;
+  status: 'draft' | 'inProgress' | 'halted' | 'completed';
+  userFraction: number | null;
+  checkedAt: number;
+}
+
+export type RolloutAction = 'increase' | 'halt' | 'resume' | 'complete';

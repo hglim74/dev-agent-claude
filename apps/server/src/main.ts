@@ -224,6 +224,7 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
   let resourceProvider: ResourceStatusProvider | null = null;
   let cleanupRunner: CleanupRunner;
   let notifications: NotificationService;
+  let releaseApi: ReleaseFlow | null = null;
   let unattachNotify: () => void = () => undefined;
   try {
     await runMigrations(db, {
@@ -237,11 +238,60 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
         log.error('events.listener_failed', '이벤트 리스너 오류', { err, type: event.type }),
     });
     const repo = { db: db.db, clock, ids };
+    // 10절: 릴리즈의 버전 반영·빌드·최종 시험(자동 단계라 `claude`를 쓰지 않는다).
+    const makeReleaseFlow = (core: TicketCore, spawner: SystemSpawner): ReleaseFlow =>
+      new ReleaseFlow({
+        core,
+        gitCtx: { git, mutex: new ProjectGitMutex(), paused: new PausedWorktrees(), repo },
+        spawner,
+        tools: new ExecFileToolRunner(),
+        dataRoot: env.DATA_ROOT,
+        homeDir,
+        log: serverLog.module('workflows'),
+        bundletoolJar: env.BUNDLETOOL_JAR ?? null,
+        baseEnv: process.env,
+        // 9.3절: 서비스 계정 키는 서버 프로세스 안에서만 읽는다(`~/.config/devserver/` 아래만 허용).
+        play: (project, onCall) => {
+          const file = resolveServiceAccountFile({
+            homeDir,
+            slug: project.slug,
+            envFile: env.PLAY_SERVICE_ACCOUNT_FILE,
+          });
+          if (!file) {
+            throw new ServiceAccountError(
+              'missing',
+              'Play 서비스 계정 키가 설정되지 않았습니다(9.4절).',
+            );
+          }
+          const packageName = String(
+            loadEffectiveSettings(
+              repo,
+              { dataRoot: env.DATA_ROOT, homeDir },
+              { projectId: project.id },
+            ).values['deploy.packageName'] ?? '',
+          );
+          return new GooglePlayClient({
+            serviceAccount: loadServiceAccount(file, homeDir),
+            packageName,
+            onCall,
+          });
+        },
+      });
     const cleanupDeleter = o.cleanup?.deleter ?? new SystemDeleter();
     // 20 7.3절: 정리 중 종료됐다면 `.devserver-del-*`를 마저 지우고 남은 잠금을 푼다(작업 배정 전에).
     await recoverCleanup(repo, cleanupDeleter, serverLog.module('cleanup'));
     if (o.supervisor) {
       supervisor = o.supervisor;
+      // 작업 큐를 주입한 경우에도 릴리즈 조회·출시 관리 API(12 9절)는 켠다.
+      releaseApi = makeReleaseFlow(
+        new TicketCore({
+          repo,
+          bus,
+          dataRoot: env.DATA_ROOT,
+          ...(o.milestone ? { milestone: o.milestone } : {}),
+        }),
+        new SystemSpawner(o.processTable ?? new SystemProcessTable()),
+      );
     } else {
       const queueLog = serverLog.module('queue');
       const core = new TicketCore({
@@ -285,44 +335,8 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
             limits: () => (supervisor as QueueSupervisor).limitCoordinator,
           })
         : null;
-      // 10절: 릴리즈의 버전 반영·빌드·최종 시험(자동 단계라 `claude`를 쓰지 않는다).
-      const releaseFlow = new ReleaseFlow({
-        core,
-        gitCtx: { git, mutex: new ProjectGitMutex(), paused: new PausedWorktrees(), repo },
-        spawner,
-        tools: new ExecFileToolRunner(),
-        dataRoot: env.DATA_ROOT,
-        homeDir,
-        log: serverLog.module('workflows'),
-        bundletoolJar: env.BUNDLETOOL_JAR ?? null,
-        baseEnv: process.env,
-        // 9.3절: 서비스 계정 키는 서버 프로세스 안에서만 읽는다(`~/.config/devserver/` 아래만 허용).
-        play: (project, onCall) => {
-          const file = resolveServiceAccountFile({
-            homeDir,
-            slug: project.slug,
-            envFile: env.PLAY_SERVICE_ACCOUNT_FILE,
-          });
-          if (!file) {
-            throw new ServiceAccountError(
-              'missing',
-              'Play 서비스 계정 키가 설정되지 않았습니다(9.4절).',
-            );
-          }
-          const packageName = String(
-            loadEffectiveSettings(
-              repo,
-              { dataRoot: env.DATA_ROOT, homeDir },
-              { projectId: project.id },
-            ).values['deploy.packageName'] ?? '',
-          );
-          return new GooglePlayClient({
-            serviceAccount: loadServiceAccount(file, homeDir),
-            packageName,
-            onCall,
-          });
-        },
-      });
+      const releaseFlow = makeReleaseFlow(core, spawner);
+      releaseApi = releaseFlow;
       const issueHooks = flow?.hooks();
       const specHooks = specFlow?.hooks();
       const releaseHooks = releaseFlow.hooks();
@@ -530,6 +544,7 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
       publicOrigin: env.PUBLIC_ORIGIN,
       clientIpHeader: env.CLIENT_IP_HEADER,
       dataRoot: env.DATA_ROOT,
+      ...(releaseApi ? { release: releaseApi } : {}),
       ...(resourceProvider ? { resources: resourceProvider } : {}),
       cleanup: cleanupRunner,
       selfHeal: {

@@ -189,7 +189,7 @@ export async function checkTrackedFilesUnchanged(
 }
 
 /** SEC-35: 빌드 결과에 영향을 주는 파일(Gradle 스크립트·`gradle/`·`pubspec.yaml`·`package.json`) */
-const BUILD_FILE_RE =
+export const BUILD_FILE_RE =
   /(^|\/)(build\.gradle(\.kts)?|settings\.gradle(\.kts)?|gradle\.properties|pubspec\.yaml|package\.json)$|(^|\/)gradle\//;
 
 /** `<ref>`의 빌드 관련 파일 목록과 blob 해시로 만든 digest. ref가 없으면 빈 값의 digest. */

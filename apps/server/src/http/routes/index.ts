@@ -10,6 +10,8 @@ import {
 } from '../../workflows/attachment-store.js';
 import { TicketService } from '../../workflows/ticket-service.js';
 import { registerApprovalRoutes } from './approvals.js';
+import type { ReleaseFlow } from '../../workflows/release-flow.js';
+import { registerReleaseRoutes } from './releases.js';
 import { registerAttachmentRoutes } from './attachments.js';
 import { registerCommentRoutes } from './comments.js';
 import { registerQuestionRoutes } from './questions.js';
@@ -43,6 +45,8 @@ export interface TicketApiDeps {
   git?: GitCli;
   /** 운영 반영 승인 전 업데이트 프로세스 설치 확인(없으면 예외) */
   applyReady?: () => void;
+  /** 릴리즈 API(12 9절). 없으면 등록하지 않는다. */
+  release?: ReleaseFlow;
 }
 
 export interface TicketApi {
@@ -80,6 +84,9 @@ export async function registerTicketApi(
     applyReady: d.applyReady,
   });
   registerAttachmentRoutes(api, dialog);
+  if (d.release) {
+    registerReleaseRoutes(api, { repo: d.repo, flow: d.release, clientIpHeader: d.clientIpHeader });
+  }
   return { tickets, dialog };
 }
 

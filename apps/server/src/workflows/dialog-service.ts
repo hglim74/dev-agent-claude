@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { AnswerRequest } from '@devserver/shared';
 import type { RepoDeps } from '../db/repos/deps.js';
 import {
+  enqueueJob,
   addCommentAnchor,
   answerDecisionRequest,
   appendTicketEvent,
@@ -660,6 +661,37 @@ export class DialogService {
         ticketId: t.id,
         data: { applyState: res.next },
       });
+      return;
+    }
+    if (a.kind === 'release' && t.status === 'done') {
+      // 10 8.6절 승격: 티켓의 status·waitingFor는 바꾸지 않고, 승인되면 번들 업로드 없는 `deploy` 작업만 등록한다.
+      if (decision === 'approve') {
+        enqueueJob(r, {
+          projectId: t.projectId,
+          ticketId: t.id,
+          kind: 'deploy',
+          resource: 'other',
+          payload: { promotion: { approvalId: a.id } },
+        });
+        this.core.systemComment(
+          r,
+          t.id,
+          `승격(${a.track ?? '-'})을 승인했습니다. Play에 반영합니다.`,
+          'progress',
+          {
+            event: 'promotion_approved',
+          },
+        );
+      } else {
+        this.core.systemComment(
+          r,
+          t.id,
+          `승격 요청을 반려했습니다.${reason ? ` 사유: ${reason}` : ''}`,
+          'note',
+          { event: 'promotion_rejected' },
+        );
+      }
+      outbox.push({ type: 'release.updated', projectId: t.projectId, ticketId: t.id, data: {} });
       return;
     }
     const event =

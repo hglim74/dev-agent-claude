@@ -10,6 +10,7 @@ import type { HealthCheck } from './health.js';
 import { registerAuth } from './auth/plugin.js';
 import { AuthService, type AuthOptions } from './auth/service.js';
 import { registerIdempotency } from './idempotency.js';
+import type { ReleaseFlow } from '../workflows/release-flow.js';
 import { registerProjectApi, registerTicketApi, type ProjectApiOptions } from './routes/index.js';
 import { registerSystemResourcesRoute } from './routes/system-resources.js';
 import { registerCleanupRoutes } from './routes/cleanup.js';
@@ -55,6 +56,8 @@ export interface AppDeps {
   clientIpHeader: string;
   /** 추가 허용 `Host` 이름(개발 모드 `localhost` 등) */
   extraHosts?: string[];
+  /** 릴리즈 API(12 9절) */
+  release?: ReleaseFlow;
   extraOrigins?: string[];
   /** 있으면 `/api/v1`에 인증·CSRF·요청 제한과 `/auth/*`를 건다(11 3절). 없으면 인증 없는 골격 시험용 */
   auth?: AuthOptions;
@@ -233,6 +236,7 @@ export function buildApp(deps: AppDeps, routes?: RouteRegistrar): FastifyInstanc
             clientIpHeader: deps.clientIpHeader,
             ...(deps.projectApi ? { git: deps.projectApi.git } : {}),
             ...(deps.milestone ? { milestone: deps.milestone } : {}),
+            ...(deps.release ? { release: deps.release } : {}),
             ...(deps.selfHeal?.assertApplyReady
               ? { applyReady: deps.selfHeal.assertApplyReady }
               : {}),
