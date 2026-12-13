@@ -7,3 +7,6 @@ spec
 task
 *.md
 *.log
+apps/web/e2e/.results
+apps/web/e2e/.auth
+apps/web/playwright-report

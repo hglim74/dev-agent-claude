@@ -57,7 +57,18 @@ const appZones = [
 ];
 
 export default tseslint.config(
-  { ignores: ['**/dist/**', '**/coverage/**', 'node_modules/**', '.claude-*-logs/**', 'task/**'] },
+  {
+    ignores: [
+      '**/dist/**',
+      '**/coverage/**',
+      'node_modules/**',
+      '.claude-*-logs/**',
+      'task/**',
+      'apps/web/e2e/.results/**',
+      'apps/web/e2e/.auth/**',
+      'apps/web/playwright-report/**',
+    ],
+  },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
@@ -72,6 +83,11 @@ export default tseslint.config(
       'import/no-restricted-paths': ['error', { zones: [...layerZones, ...appZones] }],
       '@typescript-eslint/consistent-type-imports': 'error',
     },
+  },
+  {
+    // E2E·시험 서버: JSON 응답을 느슨하게 다룬다
+    files: ['apps/web/e2e/**/*.ts', 'apps/server/test/harness/e2e-server.ts'],
+    rules: { '@typescript-eslint/no-explicit-any': 'off' },
   },
   {
     // 외부 프로세스 spawn은 adapters/에서만 (02 6.2절)

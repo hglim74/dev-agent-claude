@@ -5,3 +5,6 @@ coverage/
 .claude-spec-logs/
 .claude-loop-task-logs/
 *.log
+apps/web/e2e/.auth/
+apps/web/e2e/.results/
+apps/web/playwright-report/

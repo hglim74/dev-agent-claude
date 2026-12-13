@@ -77,7 +77,7 @@
 - [x] Step 36: 프로젝트·온보딩·import·설정 화면
 - [x] Step 37: 자원·디스크 정리·알림·계정·시스템 화면과 푸시
 - [x] Step 38: 백업·복원과 devserver CLI·deploy 파일
-- [ ] Step 39: Playwright E2E와 M1 수용 시험
+- [x] Step 39: Playwright E2E와 M1 수용 시험
 - [ ] Step 40: M1 게이트 판정과 인수 문서
 
 ### M2 spec 관리·신규 개발
