@@ -28,6 +28,8 @@ import { OnboardingService } from '../../workflows/onboarding.js';
 import { TicketCore } from '../../workflows/ticket-core.js';
 import { registerOnboardingRoutes } from './onboarding.js';
 import { registerImportRoutes } from './import.js';
+import { registerSpecRoutes } from './spec.js';
+import { SpecService } from '../../workflows/spec/service.js';
 import { ImportService } from '../../workflows/import.js';
 
 export interface TicketApiDeps {
@@ -95,6 +97,7 @@ export interface ProjectApi {
   projects: ProjectService;
   settings: SettingsService;
   secrets: SecretService | null;
+  spec: SpecService;
 }
 
 /** 12 4.1·4.4절 엔드포인트(프로젝트·설정·비밀정보)를 `/api/v1` 아래에 등록한다. */
@@ -175,5 +178,7 @@ export function registerProjectApi(
   });
   if (secrets) registerSecretRoutes(api, { secrets, projects, clientIpHeader: d.clientIpHeader });
   registerImportRoutes(api, importer, projects, { clientIpHeader: d.clientIpHeader });
-  return { projects, settings, secrets, onboarding, importer };
+  const spec = new SpecService({ repo: d.repo, git: o.git, projects, ctx });
+  registerSpecRoutes(api, spec);
+  return { projects, settings, secrets, onboarding, importer, spec };
 }

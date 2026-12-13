@@ -193,3 +193,12 @@ export function listLiveBranchesByProject(
     .all()
     .map((r) => ({ ...r.b, ticketKey: r.ticketKey }));
 }
+
+/** 아직 무효화되지 않은 승인 기록(경로+blob 기준 승인 상태 판정용, 06 8.1절) */
+export function listActiveSpecApprovals(deps: RepoDeps, projectId: string): SpecApprovalRow[] {
+  return deps.db
+    .select()
+    .from(specApprovals)
+    .where(and(eq(specApprovals.projectId, projectId), isNull(specApprovals.supersededAt)))
+    .all();
+}
