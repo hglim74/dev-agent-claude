@@ -78,7 +78,8 @@
 - [x] Step 37: 자원·디스크 정리·알림·계정·시스템 화면과 푸시
 - [x] Step 38: 백업·복원과 devserver CLI·deploy 파일
 - [x] Step 39: Playwright E2E와 M1 수용 시험
-- [ ] Step 40: M1 게이트 판정과 인수 문서
+- [x] Step 40: M1 게이트 판정과 인수 문서
+- [ ] Step 40a: M1 커버리지 분기 기준 충족과 추적 보완 (M1 게이트 선행)
 
 ### M2 spec 관리·신규 개발
 - [ ] Step 41: spec 색인·트리·렌더링·버전·diff
@@ -343,6 +344,11 @@
 - 담당 문서: 17 7·8절(M1 완료 조건·추적표), 16 4.1절, 15 5.11절.
 - 대상: M1 범위 누락 점검과 보완, 커버리지 기준 확인, ST-1·2·6·8(`npm audit --omit=dev` high·critical 0건), RT-1~3 자동화분(SIGKILL·SIGTERM 복구 통합 시험), `docs/acceptance/M1.md`(자동 판정 결과표 + 사람 확인 목록: 외부 회선 휴대전화 시연, 실기기 푸시, DNS·TLS, systemd RT-4, 새 호스트 복원).
 - 검증: `npm ci && npm run verify && npm run build && npm run test:e2e` 전부 통과, M1 추적표의 FR·ACC ID마다 시험 위치가 문서에 연결됨.
+
+### Step 40a
+- 담당 문서: 17 2.1·2.2절(커버리지 기준), 17 8.1절(M1 게이트), `docs/acceptance/M1.md` 3·4.3절.
+- 대상: `npx vitest run --coverage`의 분기 임계값 미달 해소 — `engine/` 82.85→90%, `workflows/` 75.43→90%, `resources/` 83.81→95%(상세 파일은 M1.md 3절). 시험 이름에 `FR-*`·`NFR-*` 번호 태깅, `npm run test:load`(NFR-7·8·10·22 측정) 스크립트 작성.
+- 검증: `npx vitest run --coverage` 임계값 오류 0건, `npm run verify` 통과, M1.md 1·3절을 "충족"으로 갱신. 이 단계와 사람 확인 목록(M1.md 5절)이 끝나기 전에는 M2를 시작하지 않는다.
 
 ### Step 41
 - 담당 문서: 06 1~4·6절, 12 8.1절. (W2-1)
