@@ -145,6 +145,28 @@ export function registerTicketRoutes(api: FastifyInstance, svc: TicketService): 
     svc.cancelPreview(request.params.ticket),
   );
 
+  api.get<{ Params: { ticket: string } }>('/tickets/:ticket/branch', async (request) =>
+    svc.branchInfo(request.params.ticket),
+  );
+
+  // 12 8.3절: 변경 되돌리기 — 연관된 `issue` 티켓을 만든다(09 8절).
+  api.post<{ Params: { ticket: string } }>(
+    '/tickets/:ticket/revert',
+    { config: { idempotent: true } },
+    async (request, reply) => {
+      const b = parseWith(
+        z.object({
+          mergeCommitSha: z.string().min(7).max(64),
+          reason: z.string().min(1).max(10_000),
+          priority: CreateTicketRequestSchema.shape.priority.optional(),
+        }),
+        request.body,
+      );
+      const t = await svc.revertTicket(request.params.ticket, b, adminId(request));
+      return created(reply, t);
+    },
+  );
+
   api.post<{ Params: { ticket: string; action: string } }>(
     '/tickets/:ticket/actions/:action',
     { config: { idempotent: true } },

@@ -23,6 +23,7 @@ import { useToast } from '../components/Toast';
 import { formatDateTime } from '../lib/time';
 import { ko } from '../messages/ko';
 import { CancelFlow } from './CancelFlow';
+import { RevertButton } from './RevertFlow';
 import { TimeText, useNow, useProjectScope } from './common';
 import { HOLD_BUTTONS, resourceDetailText, stagesOf } from './ticket-detail-model';
 import { TimelinePanel } from './Timeline';
@@ -564,12 +565,17 @@ export function TicketDetailPage(): ReactNode {
             ) : null}
           </div>
         ) : (
-          <Link
-            className="btn"
-            to={`/p/${encodeURIComponent(projectSlug)}/tickets/new?description=${encodeURIComponent(`연관: ${t.key}\n`)}`}
-          >
-            {ko.ticketDetail.closedActions}
-          </Link>
+          <>
+            {t.status === 'done' && ['new_dev', 'issue', 'enhancement'].includes(t.type) ? (
+              <RevertButton ticketKey={t.key} />
+            ) : null}
+            <Link
+              className="btn"
+              to={`/p/${encodeURIComponent(projectSlug)}/tickets/new?description=${encodeURIComponent(`연관: ${t.key}\n`)}`}
+            >
+              {ko.ticketDetail.closedActions}
+            </Link>
+          </>
         )}
       </header>
 

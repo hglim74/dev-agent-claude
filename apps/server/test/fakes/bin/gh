@@ -70,7 +70,7 @@ if (cmd === 'auth' && sub === 'status') {
   if (!fs.existsSync(bare)) die('GraphQL: Could not resolve to a Repository');
   fs.rmSync(bare, { recursive: true, force: true });
 } else if (cmd === 'repo' && sub === 'view') {
-  const name = positional(2)[0] ?? die('fake gh: 저장소 이름이 필요합니다');
+  const name = positional(2)[0] ?? path.basename(originOf(process.cwd()), '.git');
   if (!fs.existsSync(barePath(name))) die('GraphQL: Could not resolve to a Repository');
   process.stdout.write(
     `${JSON.stringify({
@@ -87,6 +87,18 @@ if (cmd === 'auth' && sub === 'status') {
     prs.find((p) => String(p.number) === positional(2)[0]) ?? die('no pull requests found');
   pr.state = 'CLOSED';
   savePrs(prs);
+} else if (cmd === 'pr' && sub === 'list') {
+  const head = flag('--head', '-H');
+  const items = loadPrs()
+    .filter(
+      (p) =>
+        p.origin === originOf(process.cwd()) && p.state === 'OPEN' && (!head || p.head === head),
+    )
+    .map((p) => ({
+      number: p.number,
+      url: `https://github.com/fake/${path.basename(p.origin, '.git')}/pull/${p.number}`,
+    }));
+  process.stdout.write(`${JSON.stringify(items)}\n`);
 } else if (cmd === 'pr' && sub === 'create') {
   const prs = loadPrs();
   const head =
@@ -116,7 +128,30 @@ if (cmd === 'auth' && sub === 'status') {
     const json = flag('--json');
     if (json) {
       const out = {};
+      const headOid = () => {
+        try {
+          return git(pr.origin, 'rev-parse', `refs/heads/${pr.head}`).trim();
+        } catch {
+          return null;
+        }
+      };
       for (const k of json.split(',')) out[k] = pr[k] ?? null;
+      if ('headRefOid' in out) out.headRefOid = pr.headRefOid ?? headOid();
+      if ('url' in out)
+        out.url = `https://github.com/fake/${path.basename(pr.origin, '.git')}/pull/${pr.number}`;
+      // GH_FAKE_PR_BLOCK: pending | review | checks_failed | behind (머지를 막는 상태 모의)
+      const block = process.env.GH_FAKE_PR_BLOCK;
+      if (pr.state === 'OPEN' && block) {
+        if ('mergeStateStatus' in out)
+          out.mergeStateStatus = block === 'behind' ? 'BEHIND' : 'BLOCKED';
+        if ('reviewDecision' in out && block === 'review') out.reviewDecision = 'REVIEW_REQUIRED';
+        if ('statusCheckRollup' in out)
+          out.statusCheckRollup = [
+            block === 'checks_failed'
+              ? { conclusion: 'FAILURE', status: 'COMPLETED' }
+              : { conclusion: '', status: 'IN_PROGRESS' },
+          ];
+      }
       process.stdout.write(`${JSON.stringify(out)}\n`);
     } else {
       process.stdout.write(
@@ -125,6 +160,8 @@ if (cmd === 'auth' && sub === 'status') {
     }
   } else {
     if (pr.state !== 'OPEN') die(`Pull request #${pr.number} is already ${pr.state}`);
+    if (process.env.GH_FAKE_PR_BLOCK)
+      die('Pull request is not mergeable: required checks are expected');
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gh-fake-merge-'));
     try {
       git(tmp, 'clone', '-q', pr.origin, 'w');
@@ -146,6 +183,7 @@ if (cmd === 'auth' && sub === 'status') {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
     pr.state = 'MERGED';
+    pr.mergeCommit = { oid: git(pr.origin, 'rev-parse', `refs/heads/${pr.base}`).trim() };
     savePrs(prs);
   }
 } else {

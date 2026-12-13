@@ -106,6 +106,11 @@ export function createPlanAndSubtasks(
     }
   }
   const subtasks = sorted.map((i) => bySeq.get(i.seq) as TicketRow);
+  // 09 8절: 되돌리기 티켓은 첫 항목(`planOrder` 1번)에서 revert하고 나머지는 이 항목에 의존한다.
+  if (parent.revertOfSha && subtasks.length > 1) {
+    const first = subtasks[0] as TicketRow;
+    for (const sub of subtasks.slice(1)) addRelation(r, sub.id, first.id, 'depends_on');
+  }
   for (const sub of subtasks) core.registerJob(r, sub);
   return { planId: plan.id, revision, subtasks };
 }

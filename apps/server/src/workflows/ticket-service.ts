@@ -12,6 +12,7 @@ import {
   type TicketListQuery,
   type UpdateTicketRequest,
 } from '@devserver/shared';
+import type { GitCli } from '../adapters/git/index.js';
 import { validateLayerPatch } from '../config/schema.js';
 import type { RepoDeps } from '../db/repos/deps.js';
 import {
@@ -41,6 +42,7 @@ import {
   setSetting,
   sortValueOf,
   updateTicket,
+  getTicketBranch,
   type TicketFilter,
   type TicketPatch,
   type TicketRow,
@@ -143,7 +145,10 @@ export class TicketService {
   readonly core: TicketCore;
   readonly store: AttachmentStore;
 
-  constructor(o: CoreOptions) {
+  private readonly git: GitCli | undefined;
+
+  constructor(o: CoreOptions & { git?: GitCli }) {
+    this.git = o.git;
     this.core = new TicketCore(o);
     this.store = new AttachmentStore(o.dataRoot, () => this.core.repo.ids.next());
   }
@@ -363,6 +368,112 @@ export class TicketService {
       this.store.remove(saved.map((s) => s.storedPath));
       throw e;
     }
+  }
+
+  /** 12 8.3절 `GET /tickets/{ticket}/branch`: 브랜치·머지·PR 기록 */
+  branchInfo(ref: string): Record<string, unknown> {
+    const t = this.core.resolveTicket(ref);
+    const b = getTicketBranch(this.repo, t.id);
+    if (!b) throw svcError('not_found', '브랜치 기록이 없습니다.');
+    return {
+      branchName: b.branchName,
+      state: b.state,
+      baseCommit: b.baseCommit,
+      headCommit: b.headCommit,
+      mergeCommitSha: b.mergeCommitSha,
+      pushedAt: b.pushedAt,
+      prNumber: b.prNumber,
+      prUrl: null,
+      worktreePath: b.worktreePath,
+      uncommittedFiles: [],
+      unmergedCommitCount: 0,
+      unmergedFiles: [],
+    };
+  }
+
+  /**
+   * 09 8절·12 8.3절 "변경 되돌리기": `done`인 개발 티켓의 머지 commit `M`을 되돌리는 `issue` 티켓을 만들고
+   * 원래 티켓과 `relates`로 연결한다. 이 티켓은 이슈 흐름을 그대로 거치며 첫 하위 항목에서 서버가 `git revert`를 적용한다.
+   */
+  async revertTicket(
+    ref: string,
+    input: { mergeCommitSha: string; reason: string; priority?: CreateTicketRequest['priority'] },
+    userId: string,
+  ): Promise<TicketDetail> {
+    const orig = this.core.resolveTicket(ref);
+    const project = this.core.resolveProject(orig.projectId);
+    this.core.assertWritable(project);
+    if (!['new_dev', 'issue', 'enhancement'].includes(orig.type)) {
+      throw svcError('state_conflict', '개발 티켓만 되돌릴 수 있습니다.');
+    }
+    if (orig.status !== 'done') {
+      throw svcError('ticket_not_done', '완료(done)된 티켓만 되돌릴 수 있습니다.');
+    }
+    const branch = getTicketBranch(this.repo, orig.id);
+    if (!branch?.mergeCommitSha) {
+      throw svcError('not_merged', '기본 브랜치에 머지된 기록이 없는 티켓입니다.');
+    }
+    if (branch.mergeCommitSha !== input.mergeCommitSha) {
+      throw svcError('stale_target', '머지 commit이 바뀌었습니다. 새로 고친 뒤 다시 시도하세요.', {
+        details: [{ path: 'mergeCommitSha', message: `현재 ${branch.mergeCommitSha}` }],
+      });
+    }
+    let files: string[] = [];
+    if (this.git) {
+      const r = await this.git.run(
+        project.folderPath,
+        ['diff', '--name-only', `${branch.mergeCommitSha}^1`, branch.mergeCommitSha],
+        { allowFailure: true },
+      );
+      files = r.stdout.split('\n').filter(Boolean);
+    }
+    const description = [
+      `${orig.key}(${orig.title})의 변경을 되돌린다.`,
+      '',
+      `- 머지 commit: ${branch.mergeCommitSha}`,
+      `- 변경 파일(${files.length}개): ${files.length > 0 ? files.slice(0, 50).join(', ') : '알 수 없음'}`,
+      '',
+      '## 되돌리는 이유',
+      input.reason,
+    ].join('\n');
+    const outbox = new Outbox();
+    const row = this.core.tx((r) => {
+      const t = updateTicket(
+        r,
+        createTicket(r, {
+          projectId: project.id,
+          type: 'issue',
+          title: `되돌리기: ${orig.title}`.slice(0, TICKET_LIMITS.titleMax),
+          description,
+          priority: input.priority ?? orig.priority,
+          origin: 'admin',
+          createdBy: userId,
+        }).id,
+        { revertOfSha: branch.mergeCommitSha },
+      );
+      addRelation(r, t.id, orig.id, 'relates');
+      this.core.systemComment(r, t.id, `${t.key} 티켓이 생성되었습니다.`, 'note', {
+        event: 'created',
+      });
+      appendTicketEvent(r, {
+        ticketId: t.id,
+        kind: 'transition',
+        actor: 'human',
+        event: 'create',
+        toValue: 'open/none/-',
+        userId,
+      });
+      this.core.registerJob(r, t);
+      return t;
+    });
+    outbox.push({
+      type: 'ticket.created',
+      projectId: project.id,
+      ticketId: row.id,
+      data: { key: row.key },
+    });
+    this.core.flush(outbox);
+    return this.detailOf(row);
   }
 
   /** 같은 프로젝트의 티켓 참조(ID·키) 목록을 해석한다. 못 찾거나 다른 프로젝트면 `dependency_invalid`. */

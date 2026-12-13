@@ -16,6 +16,7 @@ import {
   judgeSpecApproval,
 } from './spec/approval-judge.js';
 import { collectSpecTargets, createSpecApprovalRequest } from './spec/approval.js';
+import type { GhCli } from '../adapters/git/index.js';
 import type { AiAdapter } from '../adapters/ai/claude-adapter.js';
 import { buildClaudeEnv } from '../adapters/ai/build-claude-args.js';
 import type { Spawner } from '../adapters/process/spawn.js';
@@ -57,10 +58,13 @@ import {
   deleteMergedTicketBranch,
   mergeSubIntoParent,
   mergeTicketIntoDefault,
+  mergeTicketViaPr,
   parseStatusZ,
   prepareResolveMerge,
+  prepareRevert,
   pushDefaultBranch,
   pushTicketBranch,
+  subjectOf,
   type CheckOutcome,
   type GitContext,
 } from '../engine/git/index.js';
@@ -104,6 +108,8 @@ export interface IssueFlowOptions {
   core: TicketCore;
   ai: AiAdapter;
   gitCtx: GitContext;
+  /** `git.mergeMode=pr`의 PR 머지(09 11절)에 쓴다. 없으면 PR 방식 머지는 설정 오류로 실패한다. */
+  gh?: GhCli;
   /** `verifyCommand`·`testCommand`·`buildCommand` 실행용 */
   spawner: Spawner;
   dataRoot: string;
@@ -130,6 +136,7 @@ type Outcome =
     }
   | { kind: 'children_check' }
   | { kind: 'merge'; mergeSha: string; pushFailed: string | null; noChanges: boolean }
+  | { kind: 'merge_pr_pending'; since: number; retryAfterSeconds: number; prNumber: number }
   | { kind: 'merge_sub'; mergeSha: string; resumed: boolean; pushWarning: string | null }
   | {
       kind: 'merge_sub_resolve';
@@ -149,6 +156,16 @@ interface ResolvePayload {
     parentKey: string;
     earlierKeys: string[];
   };
+}
+
+function parsePrWait(job: JobRow): { since: number } | null {
+  if (!job.payloadJson) return null;
+  try {
+    const v = (JSON.parse(job.payloadJson) as { prWait?: { since?: unknown } }).prWait;
+    return v && typeof v.since === 'number' ? { since: v.since } : null;
+  } catch {
+    return null;
+  }
 }
 
 function parseResolvePayload(job: JobRow): ResolvePayload['resolve'] | null {
@@ -280,6 +297,14 @@ export class IssueFlow {
     kind: 'note' | 'progress' | 'error' = 'note',
   ): void {
     createComment(this.repo, { ticketId, author: 'ai', kind, body, source: 'server' });
+  }
+
+  /** 되돌리기 티켓의 첫 하위 항목(`planOrder` 최소)인가 */
+  private isFirstSubtask(sub: TicketRow, parent: TicketRow): boolean {
+    const orders = listSubtasks(this.repo, parent.id)
+      .filter((c) => c.status !== 'canceled' && c.planOrder !== null)
+      .map((c) => c.planOrder as number);
+    return orders.length > 0 && sub.planOrder === Math.min(...orders);
   }
 
   private fail(summary: string, retriesLeft = false): JobResult {
@@ -516,6 +541,29 @@ export class IssueFlow {
       }
     }
 
+    // 09 8절: 되돌리기 티켓의 첫 하위 항목은 run 직전에 서버가 `git revert --no-commit -m 1 M`을 적용해 둔다.
+    let revertMode = false;
+    let revertSha = '';
+    if (kind === 'implement' && ticket.type === 'subtask' && ticket.parentId && !resolveMode) {
+      const parent = getTicket(repo, ticket.parentId);
+      if (parent?.revertOfSha && this.isFirstSubtask(ticket, parent)) {
+        const prep = await prepareRevert(this.o.gitCtx, {
+          worktreePath: cwd,
+          mergeSha: parent.revertOfSha,
+        });
+        if (!prep.ok) return this.fail(prep.message);
+        revertMode = true;
+        revertSha = parent.revertOfSha;
+        resolveInfo = [
+          `되돌리기 작업: 머지 commit ${revertSha.slice(0, 12)}의 변경을 이 작업 폴더에 \`git revert --no-commit -m 1\`로 적용해 둔 상태다.`,
+          prep.conflictFiles.length > 0
+            ? `충돌 파일: ${prep.conflictFiles.join(', ')}. 충돌 표시(<<<<<<<, =======, >>>>>>>)를 모두 없애고 되돌리는 의도를 살린다.`
+            : '충돌은 없다. 되돌린 결과가 시험·빌드에 맞는지 확인하고 필요한 후속 수정만 한다.',
+          '`decisions.md`의 결정 기록은 지우지 않는다. `.git`에는 쓸 수 없고 commit은 서버가 만든다.',
+        ].join('\n');
+      }
+    }
+
     const persona = (job.persona ?? 'impl_general') as Persona;
     const configured = String(eff.values['onConflict'] ?? 'ask') as OnConflict;
     const onConflict = effectiveOnConflict(kind, configured, ticket.origin === 'system');
@@ -674,7 +722,7 @@ export class IssueFlow {
       const kindCheck = checkKindSpecific({
         kind,
         ticketType: ticket.type,
-        hasChanges: changed.length > 0 || resolveMode,
+        hasChanges: changed.length > 0 || resolveMode || revertMode,
         noChangeReason,
         ...(kind === 'guide' ? { guideUpdate, ...guideDocFacts(cwd) } : {}),
       });
@@ -709,7 +757,7 @@ export class IssueFlow {
         (!verify.ran || verify.exitCode === 0);
       // 5.3절 4번: 충돌 표시·미해결 경로가 남았으면 commit하지 않고 실패로 판정한다.
       let unresolved: string | null = null;
-      if (willCommit && resolveMode) {
+      if (willCommit && (resolveMode || revertMode)) {
         const chk = await conflictsResolved(this.o.gitCtx, cwd);
         if (!chk.ok) unresolved = chk.message;
       }
@@ -724,9 +772,12 @@ export class IssueFlow {
           message: buildCommitMessage({
             kind: resolveMode
               ? 'merge_parent_into_sub'
-              : kind === 'guide'
-                ? 'guide'
-                : 'implement_feat',
+              : revertMode
+                ? 'revert'
+                : kind === 'guide'
+                  ? 'guide'
+                  : 'implement_feat',
+            ...(revertMode ? { reverts: revertSha } : {}),
             summary: kind === 'guide' ? `${ticket.title} 설치·사용 가이드` : ticket.title,
             ticketKey: ticket.key,
             runId: run.id,
@@ -893,6 +944,17 @@ export class IssueFlow {
     const commands = [testCommand, buildCommand].filter((c) => c !== '');
     const timeout = this.timeoutMs(eff);
 
+    if (eff.values['git.mergeMode'] === 'pr') {
+      return this.runMergePr(ctx, {
+        ticket,
+        project,
+        wtPath: wt.path,
+        defaultBranch,
+        commands,
+        timeout,
+      });
+    }
+
     const res = await mergeTicketIntoDefault(this.o.gitCtx, {
       projectId: project.id,
       projectDir: project.folderPath,
@@ -948,6 +1010,98 @@ export class IssueFlow {
     return { status: 'succeeded' };
   }
 
+  /** 09 11절: PR 방식 머지. 검사 대기는 작업을 끝내고 60초 뒤의 새 `merge` 작업으로 이어 슬롯을 반납한다. */
+  private async runMergePr(
+    ctx: JobContext,
+    a: {
+      ticket: TicketRow;
+      project: ProjectRow;
+      wtPath: string;
+      defaultBranch: string;
+      commands: string[];
+      timeout: number;
+    },
+  ): Promise<JobResult> {
+    const { repo } = this;
+    const { ticket, project } = a;
+    const gh = this.o.gh;
+    if (!gh) return this.fail('PR 방식 머지에 필요한 gh 실행기가 설정되지 않았습니다.');
+    if (!(await hasOrigin(this.o.gitCtx.git, project.folderPath))) {
+      return this.fail('git.mergeMode=pr에는 GitHub 원격(origin)이 필요합니다.');
+    }
+    const message = buildCommitMessage({
+      kind: 'merge_default',
+      summary: ticket.title,
+      ticketKey: ticket.key,
+    });
+    const children = listSubtasks(repo, ticket.id);
+    const verified =
+      a.commands.length > 0
+        ? `시험·빌드 명령 통과: ${a.commands.join(', ')}`
+        : '시험(빌드) 명령 없음';
+    const body = [
+      `티켓: ${ticket.key} ${ticket.title}`,
+      '',
+      children.length > 0 ? '하위 티켓:' : '하위 티켓: 없음',
+      ...children.map((c) => `- ${c.key} ${c.title} (${c.status})`),
+      '',
+      `검증 결과: ${verified}`,
+    ].join('\n');
+    const prior = parsePrWait(ctx.job);
+    const now = repo.clock.now();
+    const res = await mergeTicketViaPr(this.o.gitCtx, {
+      projectId: project.id,
+      projectDir: project.folderPath,
+      worktreePath: a.wtPath,
+      ticketKey: ticket.key,
+      ticketId: ticket.id,
+      defaultBranch: a.defaultBranch,
+      gh,
+      title: subjectOf(message),
+      body,
+      mergeBody: message.split('\n').slice(1).join('\n').trim() + '\n',
+      prNumber: getTicketBranch(repo, ticket.id)?.prNumber ?? null,
+      waitedMs: prior ? now - prior.since : 0,
+      ...(a.commands.length > 0
+        ? {
+            runChecks: async (dir: string): Promise<CheckOutcome> => {
+              for (const c of a.commands) {
+                const r = await this.runCommand(ctx, dir, c, a.timeout);
+                if (r.code !== 0) return { ok: false, logTail: r.tail };
+              }
+              return { ok: true };
+            },
+          }
+        : {}),
+    });
+    if (ctx.abortKind()) {
+      return { status: 'interrupted', reason: ctx.abortKind() === 'cancel' ? 'cancel' : 'stop' };
+    }
+    if (res.status === 'pending') {
+      this.pending.set(ctx.job.id, {
+        kind: 'merge_pr_pending',
+        since: prior?.since ?? now,
+        retryAfterSeconds: res.retryAfterSeconds,
+        prNumber: res.prNumber,
+      });
+      return { status: 'succeeded' };
+    }
+    if (res.status === 'failed') {
+      return this.fail(
+        `PR 머지 실패(${res.reason}): ${res.message}${res.prUrl ? `\nPR: ${res.prUrl}` : ''}${
+          res.logTail ? `\n${res.logTail}` : ''
+        }${res.files ? `\n파일: ${res.files.join(', ')}` : ''}`,
+      );
+    }
+    this.pending.set(ctx.job.id, {
+      kind: 'merge',
+      mergeSha: res.mergeSha,
+      pushFailed: null,
+      noChanges: false,
+    });
+    return { status: 'succeeded' };
+  }
+
   // ───────── 작업 종료 후: 사건 → 전이 ─────────
 
   private async handleEnded(job: JobRow, result: JobResult): Promise<void> {
@@ -989,6 +1143,8 @@ export class IssueFlow {
         return this.maybeFinishChildren(ticket.id);
       case 'merge':
         return this.onMerged(ticket, outcome);
+      case 'merge_pr_pending':
+        return this.onMergePrPending(ticket, outcome);
       case 'merge_sub':
         return this.onSubMerged(ticket, outcome);
       case 'merge_sub_resolve':
@@ -1408,6 +1564,24 @@ export class IssueFlow {
         this.registerNext(r, row);
       },
     );
+  }
+
+  /** 11절: 필수 검사·머지 큐 대기 — 같은 티켓에 60초 뒤로 예약한 새 `merge` 작업을 등록한다. */
+  private onMergePrPending(
+    ticket: TicketRow,
+    o: Extract<Outcome, { kind: 'merge_pr_pending' }>,
+  ): void {
+    this.core.tx((r) => {
+      if (getActiveJobForTicket(r, ticket.id)) return;
+      enqueueJob(r, {
+        projectId: ticket.projectId,
+        ticketId: ticket.id,
+        kind: 'merge',
+        resource: 'other',
+        notBeforeAt: r.clock.now() + o.retryAfterSeconds * 1000,
+        payload: { prWait: { since: o.since } },
+      });
+    });
   }
 
   private async onMerged(ticket: TicketRow, o: Extract<Outcome, { kind: 'merge' }>): Promise<void> {

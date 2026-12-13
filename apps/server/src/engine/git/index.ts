@@ -10,3 +10,5 @@ export * from './push.js';
 export * from './branch-cleanup.js';
 export * from './recovery.js';
 export * from './merge-sub.js';
+export * from './merge-pr.js';
+export * from './revert.js';

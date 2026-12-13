@@ -188,6 +188,7 @@ export function buildApp(deps: AppDeps, routes?: RouteRegistrar): FastifyInstanc
             bus: deps.bus,
             dataRoot: deps.dataRoot,
             clientIpHeader: deps.clientIpHeader,
+            ...(deps.projectApi ? { git: deps.projectApi.git } : {}),
             ...(deps.milestone ? { milestone: deps.milestone } : {}),
           });
         }

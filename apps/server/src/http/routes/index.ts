@@ -39,6 +39,8 @@ export interface TicketApiDeps {
   dataRoot: string;
   clientIpHeader: string;
   milestone?: Milestone;
+  /** 되돌리기 티켓의 변경 파일 목록 조회용 */
+  git?: GitCli;
 }
 
 export interface TicketApi {
@@ -64,6 +66,7 @@ export async function registerTicketApi(
     repo: d.repo,
     bus: d.bus,
     dataRoot: d.dataRoot,
+    ...(d.git ? { git: d.git } : {}),
     ...(d.milestone ? { milestone: d.milestone } : {}),
   });
   const dialog = new DialogService(tickets);

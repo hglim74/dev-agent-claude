@@ -552,6 +552,13 @@ export const ko = {
     autoResume: '회복되면 자동 재개',
     queued: (text: string) => `○ 대기 · ${text}`,
     closedActions: '연관 티켓 만들기',
+    revert: '변경 되돌리기',
+    revertTitle: '변경 되돌리기 티켓 만들기',
+    revertIntro: (sha: string) =>
+      `머지 commit ${sha}의 변경을 되돌리는 이슈 티켓을 만듭니다. 기본 브랜치를 reset하지 않고 revert commit을 일반 머지 절차로 반영합니다.`,
+    revertReason: '되돌리는 이유(필수)',
+    revertConfirm: '되돌리기 티켓 만들기',
+    revertDone: (key: string) => `${key} 되돌리기 티켓을 만들었습니다`,
     cancelTicket: '취소',
     cancelConfirmTitle: '티켓 취소',
     stateConflict: '다른 곳에서 상태가 바뀌었습니다. 최신 상태를 불러왔으니 다시 확인해 주세요.',

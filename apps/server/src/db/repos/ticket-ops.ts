@@ -163,6 +163,7 @@ export function findDependencyPath(deps: RepoDeps, to: string, from: string): st
 // ---- 필드 변경 ----
 
 export interface TicketPatch {
+  revertOfSha?: string | null;
   title?: string;
   description?: string;
   priority?: TicketRow['priority'];
