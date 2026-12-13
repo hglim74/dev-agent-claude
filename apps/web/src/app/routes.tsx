@@ -23,6 +23,8 @@ import { SystemPage } from '../pages/SystemPage';
 import { ResourcesPage } from '../pages/ResourcesPage';
 import { CleanupPage } from '../pages/CleanupPage';
 import { ApprovalPage } from '../pages/ApprovalPage';
+import { IncidentsPage } from '../pages/IncidentsPage';
+import { ApplyPage } from '../pages/ApplyPage';
 import { SpecPage } from '../pages/SpecPage';
 import { SpecEditPage } from '../pages/SpecEditPage';
 import { SpecDiffPage, SpecHistoryPage } from '../pages/SpecHistoryPage';
@@ -38,8 +40,6 @@ interface PlaceholderRoute {
 export const PLACEHOLDER_ROUTES: PlaceholderRoute[] = [
   { path: '/p/:p/releases', title: '릴리즈' },
   { path: '/p/:p/releases/new', title: '릴리즈 만들기' },
-  { path: '/incidents', title: '자가 장애' },
-  { path: '/t/:t/apply', title: '운영 반영' },
 ];
 
 /** 세션이 없으면 `/login?next=<원래 경로>`로 보낸다(2.2절). */
@@ -109,6 +109,8 @@ export function AppRoutes(props: { createEventSource?: EventSourceFactory }): Re
         <Route path="/p/:p/spec/history" element={<SpecHistoryPage />} />
         <Route path="/p/:p/spec/diff" element={<SpecDiffPage />} />
         <Route path="/t/:t/diff" element={<SpecDiffPage />} />
+        <Route path="/incidents" element={<IncidentsPage />} />
+        <Route path="/t/:t/apply" element={<ApplyPage />} />
         {PLACEHOLDER_ROUTES.map((r) => (
           <Route key={r.path} path={r.path} element={<PlaceholderPage title={r.title} />} />
         ))}

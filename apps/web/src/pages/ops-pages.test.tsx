@@ -606,3 +606,146 @@ describe('로그(S-19·S-20)', () => {
     );
   });
 });
+
+describe('자가 장애(S-27) [FR-UI-27]', () => {
+  const status = {
+    enabled: true,
+    autoApply: false,
+    updater: 'not_installed',
+    version: { tag: 'devserver-v0.3.1', commit: null },
+    systemProjectStatus: 'active',
+    openByGrade: { critical: 1, low: 2 },
+    approvalWaiting: 1,
+    suppressed24h: 4,
+    currentUpdate: null,
+  };
+
+  it('요약·안내와 장애 티켓 목록을 보여 주고, 승인 대기는 S-28 링크로 보낸다', async () => {
+    renderApp('/incidents', {
+      'GET /self-heal/status': () => ({ body: status }),
+      'GET /tickets': () => ({
+        body: {
+          items: [
+            ticket({
+              id: 't9',
+              key: 'DEV-9',
+              title: '통계 API 예외',
+              origin: 'system',
+              grade: 'low',
+              status: 'done',
+              waitingFor: 'approval',
+              applyState: 'approval_waiting',
+            }),
+            ticket({
+              id: 't10',
+              key: 'DEV-10',
+              title: '서버 재시작 반복',
+              origin: 'system',
+              grade: 'critical',
+              status: 'implementing',
+              waitingFor: 'none',
+            }),
+          ],
+          nextCursor: null,
+        },
+      }),
+    });
+    expect(await screen.findByRole('link', { name: 'DEV-9' })).toHaveAttribute('href', '/t/DEV-9');
+    expect(screen.getByText(/자동 반영 꺼짐/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/긴급 1 · 높음 0 · 보통 0 · 낮음 2 · 반영 승인 대기 1/),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '검토' })).toHaveAttribute('href', '/t/DEV-9/apply');
+    expect(screen.getByRole('button', { name: '확인' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /롤백|티켓 만들기/ })).not.toBeInTheDocument();
+  });
+});
+
+describe('운영 반영 승인(S-28) [FR-UI-27]', () => {
+  const view = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
+    applyState: 'approval_waiting',
+    approval: {
+      id: 'ap1',
+      ticketId: 't9',
+      kind: 'apply',
+      state: 'pending',
+      requestCommentId: 'c',
+      commitSha: '9f8e7d6aaaa',
+      documents: [],
+      unresolvedCommentCount: 0,
+    },
+    fromCommitSha: 'a1b2c3daaaa',
+    toCommitSha: '9f8e7d6aaaa',
+    conditions: [
+      { id: 'AA-1', passed: false, detail: '등급이 낮음이 아님' },
+      { id: 'AA-2', passed: true, detail: '' },
+    ],
+    commits: [
+      {
+        sha: '1111111aaaa',
+        ticketKey: 'DEV-9',
+        isMerge: false,
+        subject: 'fix: 수정',
+        committedAt: 1,
+      },
+    ],
+    hasMigration: false,
+    protectedFiles: ['apps/server/src/db/ticket.ts'],
+    updater: 'ok',
+    updates: [],
+    ...over,
+  });
+  const diff = {
+    files: [
+      {
+        path: 'apps/server/src/db/ticket.ts',
+        oldPath: null,
+        patch: '@@ -1 +1,2 @@\n a\n+b\n',
+        linesAdded: 1,
+        linesDeleted: 0,
+        protectedArea: 'db',
+      },
+    ],
+    truncated: false,
+  };
+
+  it('보호 파일을 확인해야 승인 버튼이 켜지고, 확인 창에서 acknowledgeProtected를 보낸다', async () => {
+    let posted: unknown = null;
+    renderApp('/t/DEV-9/apply', {
+      'GET /tickets/DEV-9/apply': () => ({ body: view() }),
+      'GET /tickets/DEV-9/apply/diff': () => ({ body: diff }),
+      'POST /approvals/ap1/approve': (req: { body?: unknown }) => {
+        posted = req.body;
+        return { body: {} };
+      },
+    });
+    const approve = await screen.findByRole('button', { name: '반영 승인' });
+    expect(screen.getByText('불충족: AA-1')).toBeInTheDocument();
+    expect(approve).toBeDisabled();
+    await userEvent.click(screen.getByRole('checkbox', { name: /위 파일을 확인했습니다/ }));
+    expect(approve).toBeEnabled();
+    await userEvent.click(approve);
+    await userEvent.click(await screen.findByRole('button', { name: '승인' }));
+    await waitFor(() => expect(posted).toMatchObject({ acknowledgeProtected: true }));
+  });
+
+  it('업데이트 프로세스가 정상이 아니면 승인을 끄고 수동 안내를 보인다', async () => {
+    renderApp('/t/DEV-9/apply', {
+      'GET /tickets/DEV-9/apply': () => ({
+        body: view({ updater: 'not_installed', protectedFiles: [] }),
+      }),
+      'GET /tickets/DEV-9/apply/diff': () => ({ body: { files: [], truncated: false } }),
+    });
+    expect(await screen.findByText(/수동 업데이트/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '반영 승인' })).toBeDisabled();
+  });
+
+  it('거부는 사유가 있어야 보낼 수 있다', async () => {
+    renderApp('/t/DEV-9/apply', {
+      'GET /tickets/DEV-9/apply': () => ({ body: view({ protectedFiles: [] }) }),
+      'GET /tickets/DEV-9/apply/diff': () => ({ body: { files: [], truncated: false } }),
+    });
+    await userEvent.click(await screen.findByRole('button', { name: '반영 거부…' }));
+    expect(screen.getByRole('button', { name: '거부' })).toBeDisabled();
+  });
+});
