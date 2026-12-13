@@ -74,7 +74,7 @@
 - [x] Step 33: 웹 PWA 골격·API 클라이언트·로그인 화면
 - [x] Step 34: 리스트·칸반·티켓 생성·티켓 상세 화면
 - [x] Step 35: 대시보드·응답 대기·실행 로그·로그 화면
-- [ ] Step 36: 프로젝트·온보딩·import·설정 화면
+- [x] Step 36: 프로젝트·온보딩·import·설정 화면
 - [ ] Step 37: 자원·디스크 정리·알림·계정·시스템 화면과 푸시
 - [ ] Step 38: 백업·복원과 devserver CLI·deploy 파일
 - [ ] Step 39: Playwright E2E와 M1 수용 시험

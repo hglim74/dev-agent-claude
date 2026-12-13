@@ -20,6 +20,8 @@ export interface RequestOptions {
   /** true면 새 키를 만들고, 문자열이면 그 키를 쓴다(네트워크 오류 뒤 "다시 보내기"만 같은 키). */
   idempotency?: boolean | string;
   signal?: AbortSignal;
+  /** 응답 헤더가 필요할 때(예: 설정 조회의 `ETag`). 본문을 읽기 전에 불린다. */
+  onHeaders?: (headers: Headers) => void;
 }
 
 export interface ApiClientOptions {
@@ -126,6 +128,7 @@ export class ApiClient {
       });
     }
 
+    o.onHeaders?.(res.headers);
     const eventId = res.headers.get('X-Last-Event-ID');
     if (eventId !== null && /^\d+$/.test(eventId)) this.lastEventId = eventId;
 
@@ -180,6 +183,21 @@ export class ApiClient {
 
   get<T>(path: string, query?: Record<string, QueryValue>, signal?: AbortSignal): Promise<T> {
     return this.request<T>('GET', path, { query, signal });
+  }
+
+  /** 본문과 함께 `ETag` 헤더를 돌려 준다(없으면 null). */
+  async getWithEtag<T>(
+    path: string,
+    query?: Record<string, QueryValue>,
+  ): Promise<{ data: T; etag: string | null }> {
+    let etag: string | null = null;
+    const data = await this.request<T>('GET', path, {
+      query,
+      onHeaders: (h) => {
+        etag = h.get('ETag');
+      },
+    });
+    return { data, etag };
   }
 
   post<T>(path: string, body?: unknown, o: Omit<RequestOptions, 'body'> = {}): Promise<T> {

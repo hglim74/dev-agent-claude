@@ -1302,3 +1302,108 @@ input[type='checkbox'] {
   padding: 0.4rem 0;
   border-bottom: 1px solid var(--border);
 }
+
+/* 프로젝트·마법사·설정(13 5.10~5.13절) */
+.row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+.path-cell {
+  overflow-wrap: anywhere;
+}
+.wizard-body {
+  display: grid;
+  grid-template-columns: 14rem 1fr;
+  gap: 1rem;
+}
+.wizard-steps ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.wizard-steps li {
+  padding: 0.35rem 0.5rem;
+  border-left: 3px solid transparent;
+}
+.wizard-steps li[aria-current='step'] {
+  border-left-color: var(--primary);
+  font-weight: 700;
+}
+.wizard-progress {
+  display: none;
+  width: 100%;
+}
+.wizard-count {
+  display: none;
+}
+.wizard-footer {
+  display: flex;
+  gap: 0.5rem;
+  justify-content: space-between;
+  margin-top: 1rem;
+}
+.detect-list {
+  padding-left: 1.25rem;
+}
+.result-list {
+  list-style: none;
+  padding: 0;
+}
+.settings-row {
+  display: grid;
+  grid-template-columns: minmax(10rem, 14rem) 1fr minmax(8rem, 12rem);
+  gap: 0.5rem 1rem;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--border);
+  align-items: start;
+}
+.settings-value input[type='text'],
+.settings-value input[type='number'],
+.settings-value select,
+.settings-value textarea {
+  width: 100%;
+  min-height: 44px;
+  box-sizing: border-box;
+}
+.settings-group {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  margin: 0.75rem 0;
+  padding: 0.5rem 0.75rem;
+}
+.settings-actions {
+  display: flex;
+  gap: 0.5rem;
+  justify-content: flex-end;
+  margin-top: 1rem;
+}
+.readonly-list dt {
+  font-weight: 600;
+}
+.readonly-list dd {
+  margin: 0 0 0.5rem;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 767px) {
+  .wizard-body {
+    grid-template-columns: 1fr;
+  }
+  .wizard-steps {
+    display: none;
+  }
+  .wizard-progress,
+  .wizard-count {
+    display: block;
+  }
+  .settings-row {
+    grid-template-columns: 1fr;
+  }
+  .settings-actions {
+    position: sticky;
+    bottom: 0;
+    background: var(--surface);
+    padding: 0.5rem 0;
+    z-index: 1;
+  }
+}

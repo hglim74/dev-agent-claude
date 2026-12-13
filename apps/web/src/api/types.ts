@@ -387,3 +387,150 @@ export interface DeliveryRecord {
   lastError: string | null;
   sentAt: number | null;
 }
+
+// ───────── 프로젝트·온보딩·import·설정 (12 4.1~4.4절) ─────────
+
+export interface ProjectFull {
+  id: string;
+  slug: string;
+  ticketPrefix: string;
+  name: string;
+  description: string;
+  stack: 'flutter' | 'android' | 'node' | 'other';
+  folderPath: string;
+  status: 'setup' | 'active' | 'archived' | 'deleted';
+  createdVia: 'onboarding' | 'import' | 'system';
+  isSystem: boolean;
+  originUrl: string | null;
+  githubOwner: string | null;
+  githubRepo: string | null;
+  remoteConnected: boolean;
+  openTicketCount: number;
+  waitingCount: number;
+  lastActivityAt: number;
+  checkResult: {
+    folderExists: boolean;
+    isGitRepo: boolean;
+    defaultBranch: string | null;
+    origin: string | null;
+    uncommittedCount: number;
+    scriptLocked: boolean;
+    ok: boolean;
+    warnings: string[];
+  } | null;
+  checkedAt: number | null;
+  archivedAt: number | null;
+  createdAt: number;
+  updatedAt: number;
+  etag: string;
+}
+
+export interface DeletionPreview {
+  folderPath: string;
+  repo: string | null;
+  uncommittedCount: number;
+  unpushedCommitCount: number;
+  unmergedBranchCount: number;
+  canDeleteFolder: boolean;
+  folderBlockReason: string | null;
+  canDeleteRepo: boolean;
+  repoBlockReason: string | null;
+}
+
+/** 삭제·마법사 취소의 대상별 결과 */
+export interface TargetResult {
+  target: 'registration' | 'folder' | 'repo';
+  ok: boolean;
+  message: string;
+  manualUrl: string | null;
+}
+
+export type WizardStepState = 'pending' | 'running' | 'done' | 'failed' | 'skipped';
+
+export interface WizardStep {
+  stepKey: string;
+  state: WizardStepState;
+  input: unknown;
+  result: unknown;
+  error: string | null;
+  updatedAt: number;
+}
+
+export interface WizardView {
+  mode: 'onboarding' | 'import';
+  steps: WizardStep[];
+  toolWarnings: string[];
+  setupTicketId: string | null;
+  supplement?: { result: unknown };
+}
+
+export interface WizardStartResult {
+  project: ProjectFull;
+  setupTicket: { id: string; key: string };
+  steps: WizardStep[];
+}
+
+export interface WizardPreview {
+  files: { path: string; action: 'create' | 'append'; content: string }[];
+  commitFiles: string[];
+  warnings: string[];
+}
+
+export interface WizardCancelPreview {
+  artifacts: { kind: string; ref: string; willRevert: boolean; reason: string }[];
+}
+
+export interface ImportDetectResult {
+  path: string;
+  detected: {
+    git: { isRepo: boolean; hasCommit: boolean; toplevel: string | null } | null;
+    originUrl: string | null;
+    github: { owner: string; repo: string } | null;
+    defaultBranch: string | null;
+    workingState: {
+      uncommittedCount: number;
+      currentBranch: string | null;
+      branches: string[];
+      worktrees: string[];
+    } | null;
+    stack: ProjectFull['stack'] | null;
+    commands: Record<string, string> | null;
+    appId: string | null;
+    version: string | null;
+    claudeMd: { exists: boolean; lines: number } | null;
+    spec: { docCount: number; planDone: number; planOpen: number } | null;
+    plan: { done: number; open: number } | null;
+    decisions: boolean | null;
+    tasks: { open: number; inProgress: number; close: number } | null;
+    runningScripts: string[] | null;
+  };
+  errors: { item: string; reason: string }[];
+  suggested: { name: string; slug: string; ticketPrefix: string };
+}
+
+export interface DirectoryListing {
+  path: string;
+  parent: string | null;
+  entries: { name: string; path: string; isGitRepo: boolean; registeredProjectId: string | null }[];
+}
+
+export type SettingSource = 'default' | 'global' | 'project' | 'ticket';
+
+export interface SettingItem {
+  key: string;
+  value: unknown;
+  source: SettingSource;
+  inheritedValue: unknown;
+  overridable: boolean;
+  applies: string;
+  requiresReauth: boolean;
+  locked: boolean;
+}
+
+export interface SecretStatus {
+  name: string;
+  configured: boolean;
+  storage: string | null;
+  certSha256: string | null;
+  updatedAt: number | null;
+}

@@ -14,6 +14,9 @@ import { TicketListPage } from '../pages/TicketListPage';
 import { DashboardPage } from '../pages/DashboardPage';
 import { InboxPage } from '../pages/InboxPage';
 import { RunLogPage } from '../pages/RunLogPage';
+import { ProjectsPage } from '../pages/ProjectsPage';
+import { ImportPage, NewProjectPage, SetupWizardPage } from '../pages/WizardPages';
+import { GlobalSettingsPage, ProjectSettingsPage } from '../pages/SettingsPage';
 import { AuditLogPage, DeliveryLogPage, ProjectLogsPage } from '../pages/LogsPage';
 import type { EventSourceFactory } from '../api/sse';
 
@@ -26,11 +29,6 @@ interface PlaceholderRoute {
 
 export const PLACEHOLDER_ROUTES: PlaceholderRoute[] = [
   { path: '/t/:t/approvals/:id', title: '승인' },
-  { path: '/projects', title: '프로젝트 목록' },
-  { path: '/projects/new', title: '온보딩' },
-  { path: '/projects/import', title: '가져오기' },
-  { path: '/projects/:p/setup', title: '프로젝트 설정 마법사' },
-  { path: '/p/:p/settings', title: '프로젝트 설정' },
   { path: '/p/:p/spec', title: 'spec 문서' },
   { path: '/t/:t/spec/edit', title: 'spec 편집' },
   { path: '/p/:p/spec/history', title: 'spec 이력' },
@@ -39,7 +37,6 @@ export const PLACEHOLDER_ROUTES: PlaceholderRoute[] = [
   { path: '/p/:p/releases', title: '릴리즈' },
   { path: '/p/:p/releases/new', title: '릴리즈 만들기' },
   { path: '/notifications', title: ko.nav.notifications },
-  { path: '/settings', title: ko.nav.globalSettings },
   { path: '/account', title: ko.nav.accountSecurity },
   { path: '/system', title: ko.nav.system },
   { path: '/system/resources', title: '자원·병렬 실행' },
@@ -98,6 +95,12 @@ export function AppRoutes(props: { createEventSource?: EventSourceFactory }): Re
         <Route path="/p/:p/logs" element={<ProjectLogsPage />} />
         <Route path="/logs/audit" element={<AuditLogPage />} />
         <Route path="/logs/notifications" element={<DeliveryLogPage />} />
+        <Route path="/projects" element={<ProjectsPage />} />
+        <Route path="/projects/new" element={<NewProjectPage />} />
+        <Route path="/projects/import" element={<ImportPage />} />
+        <Route path="/projects/:p/setup" element={<SetupWizardPage />} />
+        <Route path="/p/:p/settings" element={<ProjectSettingsPage />} />
+        <Route path="/settings" element={<GlobalSettingsPage />} />
         {PLACEHOLDER_ROUTES.map((r) => (
           <Route key={r.path} path={r.path} element={<PlaceholderPage title={r.title} />} />
         ))}
