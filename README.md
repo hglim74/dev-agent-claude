@@ -346,3 +346,29 @@ task/
 `task/in-progress/` 확인은 최초 1회가 아니라 **루프를 돌 때마다** 수행됩니다. 다만 `run_plan.bash` 호출이 동기(blocking)라서, 한 작업이 끝나기 전에는(`process_requirement_doc`가 리턴하기 전에는) 같은 데몬이 다음 반복으로 넘어가지 않으므로 같은 파일을 중복으로 처리하는 경로 자체가 없습니다.
 
 유일하게 신경 쓸 부분은 데몬 자체가 비정상 종료(`kill -9` 등)된 경우입니다. `run_plan.bash`는 `trap '' HUP`으로 SIGHUP을 무시하므로, 부모(`loop_task.bash`)가 죽어도 그 자식 프로세스는 orphan으로 계속 살아있을 수 있습니다. 이 상태에서 데몬을 재시작하면, `run_plan.bash`를 다시 호출하기 전에 `run_plan.bash` 자신의 락 파일(`<RUN_PLAN_LOG_DIR>/run_plan.lock`, 기본 `.claude-plan-logs/run_plan.lock`)이 아직 잡혀 있는지 먼저 확인합니다. 잡혀 있으면 실패로 집계하지 않고 `--poll-interval`마다 조용히 재확인만 하다가, 락이 풀리는 즉시(orphan 프로세스가 끝나는 즉시) 이어서 진행합니다. `run_plan.bash`의 `LOG_DIR`을 환경변수로 커스터마이즈했다면 `--run-plan-log-dir`(또는 `RUN_PLAN_LOG_DIR` 환경변수)을 같은 값으로 맞춰야 이 감지가 정확히 동작합니다. `--check-env`로 현재 락 상태를 바로 확인할 수 있습니다.
+
+---
+
+# 개발 자동화 웹서버 (`dev.devcarrot26.com`)
+
+위의 Bash 스크립트 3개와 별개로, 이 저장소에는 `spec/`(시작 문서 `spec/README.md`)에 정의된 **티켓 중심 개발 자동화 웹서버**가 있습니다. Node.js 22 단일 프로세스 서버(`apps/server`), React PWA(`apps/web`), 공용 타입(`packages/shared`), 운영 파일(`deploy/`)로 이루어진 npm workspaces 구조입니다. 위 Bash 스크립트는 루트에 그대로 남아 있고, 서버가 장애일 때 이어서 쓰는 대체 수단입니다(`docs/migration.md`).
+
+설치·운영은 `docs/install.md`, 사용법은 `docs/usage.md`, 마일스톤별 인수 결과는 `docs/acceptance/`를 보세요.
+
+## 개발·검증 명령
+
+```bash
+npm ci                       # 의존성 설치(Node 22 이상)
+npm run verify               # lint + typecheck + 단위 시험 + 통합 시험(모든 변경의 기본 검증)
+npm run build                # shared → server → web 운영 빌드(서버 dist에는 test/ 코드가 들어가지 않음)
+npm run test:e2e             # Playwright E2E(가짜 claude·gh·Play 서버, 실제 외부 호출 없음)
+npm run seed:load [DB경로]   # 기준 부하 데이터(프로젝트 50·티켓 10,000·코멘트 200,000·run 20,000)를 새 DB 파일에 생성
+npm run test:load            # 부하 시험(autocannon, NFR-7·8·22). LOAD_DURATION_SEC=300 이면 17 6.2절의 5분 측정
+npm run test:sandbox         # bwrap 샌드박스 시험(호스트 필요)
+npm run test:contract        # 설치된 claude 버전의 출력 형식 계약 시험
+npm run test:live            # 실제 서비스 확인(LIVE_* 환경 변수가 없으면 건너뜀)
+npm run dev:fake             # 가짜 claude·gh로 개발 서버 실행(웹은 npm run dev)
+npm audit --omit=dev         # 운영 의존성 취약점(high·critical 0건이어야 함)
+```
+
+`test:load`는 `verify`에 넣지 않습니다. 배포 전 점검 목록(`spec/quality/17-test-roadmap.md` 7절)은 `verify` → `build && test:e2e` → `test:sandbox` → `audit` 순서로 확인합니다.

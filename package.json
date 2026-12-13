@@ -25,12 +25,15 @@
     "dev": "npm run dev -w apps/web",
     "verify": "npm run lint && npm run typecheck && npm run test:unit && npm run test:int",
     "dev:fake": "E2E_PORT=8721 E2E_ROOT=$HOME/.local/share/devserver-dev tsx --conditions=@devserver/source apps/server/test/harness/e2e-server.ts",
+    "seed:load": "tsx --conditions=@devserver/source apps/server/test/load/seed-cli.ts",
     "test:live": "vitest run --config vitest.live.config.ts"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",
+    "@types/autocannon": "^7.12.7",
     "@types/node": "^22.20.8",
     "@vitest/coverage-v8": "^5.1.2",
+    "autocannon": "^8.0.0",
     "eslint": "^9.39.5",
     "eslint-config-prettier": "^10.2.0",
     "eslint-import-resolver-typescript": "^4.4.6",
