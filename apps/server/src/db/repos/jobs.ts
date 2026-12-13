@@ -501,7 +501,8 @@ export function resetJobCounters(
     .where(
       and(
         eq(jobs.ticketId, ticketId),
-        or(eq(jobs.state, 'queued'), eq(jobs.state, 'running'), eq(jobs.state, 'waiting')),
+        // `OR` 조합은 부분 인덱스와 함께 SQLite 쿼리 플래너 오류("internal query planner error")를 낸다.
+        inArray(jobs.state, ['queued', 'running', 'waiting']),
       ),
     )
     .run();

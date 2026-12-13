@@ -1,5 +1,5 @@
 import { and, eq, inArray, isNotNull } from 'drizzle-orm';
-import { releases, tickets } from '../schema/index.js';
+import { releaseManualSteps, releases, tickets } from '../schema/index.js';
 import type { RepoDeps } from './deps.js';
 
 // 07 3.8절: 릴리즈 입력·버전·태그·산출물 기록(`releases`, 티켓당 1행).
@@ -102,5 +102,35 @@ export function listReleasesWithArtifacts(deps: RepoDeps) {
     .from(releases)
     .innerJoin(tickets, eq(tickets.id, releases.ticketId))
     .where(isNotNull(releases.artifactPath))
+    .all();
+}
+
+// ───────── 수동 단계(10 10절): 가이드 본문은 Step 56이 다듬는다. 여기서는 기록만 만든다. ─────────
+
+export type ReleaseManualStepRow = typeof releaseManualSteps.$inferSelect;
+
+export function createReleaseManualStep(
+  deps: RepoDeps,
+  input: { ticketId: string; guideId: string; instructions: string; verifyHint: string },
+): ReleaseManualStepRow {
+  return deps.db
+    .insert(releaseManualSteps)
+    .values({
+      id: deps.ids.next(),
+      ticketId: input.ticketId,
+      guideId: input.guideId,
+      instructions: input.instructions,
+      verifyHint: input.verifyHint,
+      createdAt: deps.clock.now(),
+    })
+    .returning()
+    .get();
+}
+
+export function listReleaseManualSteps(deps: RepoDeps, ticketId: string): ReleaseManualStepRow[] {
+  return deps.db
+    .select()
+    .from(releaseManualSteps)
+    .where(eq(releaseManualSteps.ticketId, ticketId))
     .all();
 }

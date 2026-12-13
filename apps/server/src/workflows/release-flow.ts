@@ -1,13 +1,25 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import type {
+  GooglePlayClient,
+  PlayCallRecord,
+  PlayTrackName,
+  RemoteQuery,
+} from '../adapters/deploy/google-play.js';
+import { PlayApiError } from '../adapters/deploy/google-play.js';
 import type { ToolRunner } from '../adapters/deploy/tool-runner.js';
 import type { Spawner } from '../adapters/process/spawn.js';
 import { loadEffectiveSettings } from '../config/index.js';
 import type { EffectiveSettings } from '../config/merge.js';
 import {
+  appendAudit,
   createApproval,
   createComment,
   createRelease,
+  createReleaseManualStep,
+  finishCommandRun,
+  getTicketBranch,
+  startCommandRun,
   createTicket,
   findOpenReleaseTicketId,
   findReleaseByTag,
@@ -19,15 +31,26 @@ import {
   updateRelease,
   type JobRow,
   type ProjectRow,
+  type ReleaseRow,
   type RepoDeps,
   type TicketRow,
 } from '../db/repos/index.js';
 import { appendTicketEvent } from '../db/repos/index.js';
-import type { ExecutorMap, JobContext, JobResult, RunnerHooks } from '../engine/job-runner.js';
+import type {
+  ExecutorMap,
+  JobContext,
+  JobExecutor,
+  JobResult,
+  RunnerHooks,
+} from '../engine/job-runner.js';
 import {
+  buildCommitMessage,
   commitWorktree,
   createTicketWorktree,
+  deleteMergedTicketBranch,
   hasOrigin,
+  mergeTicketIntoDefault,
+  pushDefaultBranch,
   resolveDefaultBasePoint,
   type GitContext,
 } from '../engine/git/index.js';
@@ -50,6 +73,7 @@ import {
   storeArtifact,
   suggestVersionCode,
   verifyPinned,
+  verifyStoredArtifact,
   type RetentionRow,
   type SigningValues,
   type VersionFileType,
@@ -60,10 +84,19 @@ import { svcError } from './errors.js';
 import { Outbox, type TicketCore } from './ticket-core.js';
 import type { WorkflowContext } from './types.js';
 import type { Track } from './release-types.js';
+import {
+  artifactTarget,
+  checkReleaseApproval,
+  classifyDeployFailure,
+  manualGuide,
+  trackValues,
+  type ManualGuide,
+} from './release-deploy.js';
 
 // 10 2~7절·05 7절(FR-REL-1~5·13·14): 릴리즈 티켓의 생성과 `version`(RS-02·03)·`build`(RS-04)·`test`(RS-05) 작업 실행.
 // 자동 단계에는 `claude`를 쓰지 않는다. 실패하면 로그 끝 200줄을 코멘트에 남기고 자동 재시도하지 않는다(10 5.1절).
-// 배포 승인 처리·머지·업로드(RS-06~09)는 Step 55 몫이라 여기서는 승인 요청 생성까지만 한다.
+// 승인 후의 머지·태그 push(`merge`)와 Google Play 업로드·반영 확인(`deploy`)은 10 7.2·8절(Step 55)에 따라
+// 이 흐름이 맡는다. 두 작업 모두 실행 직전과 Play 쓰기 호출 직전에 승인 기록을 다시 확인한다(PIN-5, APR-2).
 
 const TAIL_MAX = 16_000;
 const FAIL_TAIL_LINES = 200;
@@ -88,6 +121,13 @@ export interface ReleaseFlowOptions {
   sleep?: (ms: number) => Promise<void>;
   /** 빌드·시험 명령에 줄 부모 환경(시험에서 바꾼다) */
   baseEnv?: NodeJS.ProcessEnv;
+  /**
+   * Play 클라이언트 생성(서비스 계정 키는 여기서만 읽는다, 9.3절). 서비스 계정을 준비할 수 없으면 던진다.
+   * `onCall`은 `command_runs.kind='deploy'`에 메서드·상태·사유를 기록하는 데 쓴다.
+   */
+  play?: (project: ProjectRow, onCall: (c: PlayCallRecord) => void) => GooglePlayClient;
+  /** 8.4절: commit 직후 조회가 실패하면 30초, 2분, 10분 뒤 다시 조회한다 */
+  verifyDelaysMs?: readonly number[];
 }
 
 export type { Track };
@@ -142,7 +182,20 @@ function stackOf(project: ProjectRow): VersionFileType {
 }
 
 type Outcome =
-  { kind: 'version' } | { kind: 'build' } | { kind: 'test'; testCommandEmpty: boolean };
+  | { kind: 'version' }
+  | { kind: 'build' }
+  | { kind: 'test'; testCommandEmpty: boolean }
+  | { kind: 'merged'; mergeSha: string; pushFailed: string | null }
+  | {
+      kind: 'deployed';
+      track: string;
+      versionCode: number;
+      status: string;
+      fraction: number | null;
+    }
+  | { kind: 'manual'; guide: ManualGuide };
+
+const DEFAULT_VERIFY_DELAYS_MS: readonly number[] = [30_000, 120_000, 600_000];
 
 export class ReleaseFlow {
   private readonly repo: RepoDeps;
@@ -157,7 +210,17 @@ export class ReleaseFlow {
 
   /** 이 흐름이 맡는 작업 종류(큐 감독자의 `onJobEnded` 분기에 쓴다) */
   static owns(kind: JobRow['kind']): boolean {
-    return kind === 'version' || kind === 'build' || kind === 'test';
+    return kind === 'version' || kind === 'build' || kind === 'test' || kind === 'deploy';
+  }
+
+  /** `merge`는 일반 티켓과 종류를 같이 쓰므로 티켓 유형으로 구분한다. */
+  ownsJob(job: Pick<JobRow, 'kind' | 'ticketId'>): boolean {
+    if (ReleaseFlow.owns(job.kind)) return true;
+    return job.kind === 'merge' && this.isReleaseTicket(job.ticketId);
+  }
+
+  isReleaseTicket(ticketId: string): boolean {
+    return getTicket(this.repo, ticketId)?.type === 'release';
   }
 
   executors(): ExecutorMap {
@@ -165,7 +228,13 @@ export class ReleaseFlow {
       version: { execute: (ctx) => this.runVersion(ctx) },
       build: { execute: (ctx) => this.runBuild(ctx) },
       test: { execute: (ctx) => this.runTest(ctx) },
+      deploy: { execute: (ctx) => this.runDeploy(ctx) },
     };
+  }
+
+  /** 릴리즈 티켓의 `merge` 작업 실행기(일반 티켓은 `IssueFlow`가 맡으므로 호출자가 갈라 준다). */
+  mergeExecutor(): JobExecutor {
+    return { execute: (ctx) => this.runMerge(ctx) };
   }
 
   hooks(): Pick<RunnerHooks, 'onJobEnded'> {
@@ -862,11 +931,26 @@ export class ReleaseFlow {
       case 'test':
         this.onTested(ticket, outcome.testCommandEmpty);
         return;
+      case 'merged':
+        await this.onMerged(ticket, outcome);
+        return;
+      case 'deployed':
+        await this.onDeployed(ticket, outcome);
+        return;
+      case 'manual':
+        this.onManualStep(ticket, outcome.guide);
+        return;
     }
   }
 
-  private moveOn(ticketId: string, event: WorkflowEvent): void {
-    this.apply(ticketId, event, undefined, (r, row) => {
+  private moveOn(
+    ticketId: string,
+    event: WorkflowEvent,
+    extra?: (r: RepoDeps, row: TicketRow) => WorkflowContext,
+    after?: (r: RepoDeps, row: TicketRow) => void,
+  ): TicketRow | null {
+    return this.apply(ticketId, event, extra, (r, row) => {
+      after?.(r, row);
       if (row.waitingFor === 'none' && !['done', 'canceled'].includes(row.status)) {
         this.core.registerJob(r, row);
       }
@@ -923,6 +1007,479 @@ export class ReleaseFlow {
         });
       },
     );
+  }
+
+  // ───────── 승인 확인(7.2절 3항, PIN-5) ─────────
+
+  /** 승인 기록·산출물 SHA-256이 맞으면 null, 아니면 사유. 어긋나면 감사 로그에 `denied`를 남긴다. */
+  private approvalGuard(
+    ticket: TicketRow,
+    project: ProjectRow,
+    rel: ReleaseRow,
+    config: ReleaseConfig,
+    stage: string,
+  ): string | null {
+    const chk = checkReleaseApproval(this.repo, ticket.id, {
+      tagCommitSha: rel.tagCommitSha,
+      versionName: config.versionName,
+      artifactSha256: rel.artifactSha256,
+    });
+    let reason: string | null = chk.ok ? null : chk.reason;
+    const art = artifactTarget(rel);
+    if (!reason && config.deploy.target === 'google_play') {
+      const file = art ? this.artifactFile(art.relDir) : null;
+      if (!art || !file || !verifyStoredArtifact(this.o.dataRoot, art.relDir, file, art.sha256)) {
+        reason = '보관한 산출물의 SHA-256이 승인 값과 다릅니다';
+      }
+    }
+    if (!reason) return null;
+    appendAudit(this.repo, {
+      actorType: 'system',
+      action: 'release.write_denied',
+      targetType: 'ticket',
+      targetId: ticket.id,
+      projectId: project.id,
+      after: { stage, reason },
+      result: 'denied',
+    });
+    return `${stage} 직전 승인 확인 실패: ${reason}`;
+  }
+
+  /** `release.json`의 파일명(없으면 null) */
+  private artifactFile(relDir: string): string | null {
+    try {
+      const j = JSON.parse(
+        fs.readFileSync(path.join(this.o.dataRoot, relDir, 'release.json'), 'utf8'),
+      ) as { file?: unknown };
+      return typeof j.file === 'string' && j.file !== '' && path.basename(j.file) === j.file
+        ? j.file
+        : null;
+    } catch {
+      return null;
+    }
+  }
+
+  // ───────── merge (RS-06): 승인 후 머지·태그 push ─────────
+
+  private async runMerge(ctx: JobContext): Promise<JobResult> {
+    const ticket = getTicket(this.repo, ctx.job.ticketId);
+    const project = ticket ? getProject(this.repo, ticket.projectId) : undefined;
+    const rel = ticket ? getRelease(this.repo, ticket.id) : undefined;
+    if (!ticket || !project || !rel) return this.fail('티켓·프로젝트·릴리즈 기록을 찾을 수 없음');
+    if (!rel.tagName || !rel.tagCommitSha) return this.fail('버전 태그가 없습니다');
+    const config = parseConfig(rel.configJson);
+    const denied = this.approvalGuard(ticket, project, rel, config, '머지');
+    if (denied) {
+      this.failComment(ticket.id, denied, '');
+      return this.fail(denied);
+    }
+    const eff = this.settings(project, ticket);
+    const wt = await this.ensureWorktree(ticket, project, eff);
+    if (!wt.ok) return this.fail(`worktree 준비 실패: ${wt.message}`);
+    const git = this.o.gitCtx.git;
+    // PIN-4: 로컬 태그 = T, `ticket/<키>`가 T를 포함
+    const pin = await verifyPinned(git, wt.path, rel.tagName, rel.tagCommitSha, {
+      requireClean: false,
+    });
+    if (!pin.ok) {
+      this.failComment(ticket.id, `대상 commit 고정 확인 실패: ${pin.message}`, '');
+      return this.fail(pin.message);
+    }
+    const anc = await git.run(
+      wt.path,
+      ['merge-base', '--is-ancestor', rel.tagCommitSha, `ticket/${ticket.key}`],
+      { allowFailure: true },
+    );
+    if (anc.code !== 0) return this.fail(`ticket/${ticket.key}가 태그 commit을 포함하지 않습니다`);
+    // 빌드·시험은 태그 commit에서 하므로 HEAD가 분리되어 있을 수 있다. 머지는 티켓 브랜치에서 한다(09 5절 MC-5).
+    const onBranch = (
+      await git.run(wt.path, ['symbolic-ref', '-q', 'HEAD'], { allowFailure: true })
+    ).stdout.trim();
+    if (onBranch !== `refs/heads/ticket/${ticket.key}`) {
+      const co = await git.run(wt.path, ['checkout', '-q', `ticket/${ticket.key}`], {
+        allowFailure: true,
+      });
+      if (co.code !== 0) return this.fail(`ticket/${ticket.key}로 전환하지 못했습니다`);
+    }
+
+    const defaultBranch = String(eff.values['git.defaultBranch'] ?? 'main');
+    const remote = await hasOrigin(git, project.folderPath);
+    const res = await mergeTicketIntoDefault(this.o.gitCtx, {
+      projectId: project.id,
+      projectDir: project.folderPath,
+      worktreePath: wt.path,
+      ticketKey: ticket.key,
+      ticketId: ticket.id,
+      defaultBranch,
+      remote,
+      message: buildCommitMessage({
+        kind: 'merge_default',
+        summary: `릴리즈 ${config.versionName}`,
+        ticketKey: ticket.key,
+      }),
+      isServerCommit: () => true,
+      lastSyncedSha: project.lastSyncedCommit,
+    });
+    if (ctx.abortKind()) {
+      return { status: 'interrupted', reason: ctx.abortKind() === 'cancel' ? 'cancel' : 'stop' };
+    }
+    if (!res.ok) {
+      this.failComment(ticket.id, `머지 실패(${res.reason}): ${res.message}`, res.logTail ?? '');
+      return this.fail(`머지 실패(${res.reason}): ${res.message}`);
+    }
+    // 승인 후에만 `<기본>`과 태그를 함께 push한다(원자적).
+    const push = await pushDefaultBranch(this.o.gitCtx, {
+      cwd: project.folderPath,
+      defaultBranch,
+      remote,
+      mergeSha: res.mergeSha,
+      tag: rel.tagName,
+      ticketId: ticket.id,
+    });
+    if (push.ok && push.skipped !== 'no_remote') {
+      updateRelease(this.repo, ticket.id, { tagPushedAt: this.repo.clock.now() });
+    }
+    this.pending.set(ctx.job.id, {
+      kind: 'merged',
+      mergeSha: res.mergeSha,
+      pushFailed: push.ok ? null : push.message,
+    });
+    return { status: 'succeeded' };
+  }
+
+  private async onMerged(
+    ticket: TicketRow,
+    o: Extract<Outcome, { kind: 'merged' }>,
+  ): Promise<void> {
+    if (o.pushFailed) {
+      this.apply(ticket.id, { type: 'push_failed' });
+      return;
+    }
+    const rel = getRelease(this.repo, ticket.id);
+    if (!rel) return;
+    const config = parseConfig(rel.configJson);
+    const valid = checkReleaseApproval(this.repo, ticket.id, {
+      tagCommitSha: rel.tagCommitSha,
+      versionName: config.versionName,
+      artifactSha256: rel.artifactSha256,
+    }).ok;
+    const row = this.moveOn(
+      ticket.id,
+      { type: 'merge_done' },
+      () => ({ deployTarget: config.deploy.target, releaseApprovalValid: valid }),
+      (r) =>
+        this.core.systemComment(
+          r,
+          ticket.id,
+          `기본 브랜치에 머지하고 태그 ${rel.tagName}를 push했습니다(${o.mergeSha.slice(0, 8)}).`,
+          'progress',
+        ),
+    );
+    if (row?.status === 'done') await this.cleanupBranch(row);
+  }
+
+  /** 09 7절: 머지가 확인된 브랜치만 지운다. 못 지우면 경고만 남긴다. */
+  private async cleanupBranch(ticket: TicketRow): Promise<void> {
+    const project = getProject(this.repo, ticket.projectId);
+    if (!project) return;
+    const branch = getTicketBranch(this.repo, ticket.id);
+    const eff = this.settings(project, ticket);
+    const del = await deleteMergedTicketBranch(this.o.gitCtx, {
+      projectId: project.id,
+      projectDir: project.folderPath,
+      worktreePath: branch?.worktreePath ?? null,
+      ticketKey: ticket.key,
+      ticketId: ticket.id,
+      defaultBranch: String(eff.values['git.defaultBranch'] ?? 'main'),
+      remote: await hasOrigin(this.o.gitCtx.git, project.folderPath),
+      ticketDone: true,
+    });
+    if (!del.ok) {
+      this.core.tx((r) =>
+        this.core.systemComment(
+          r,
+          ticket.id,
+          `브랜치를 삭제하지 못해 보존합니다: ${del.message}`,
+          'note',
+        ),
+      );
+    }
+  }
+
+  // ───────── deploy (RS-07~09): Google Play 업로드·반영 확인 ─────────
+
+  /** Play 호출 1건을 `command_runs.kind='deploy'`에 남긴다(토큰·키 없음, 8.2절). */
+  private recordPlayCall(ctx: JobContext, c: PlayCallRecord): void {
+    try {
+      const row = startCommandRun(this.repo, {
+        jobId: ctx.job.id,
+        kind: 'deploy',
+        command: c.method,
+        logPath: '',
+      });
+      const ok = c.status !== null && c.status >= 200 && c.status < 400;
+      finishCommandRun(this.repo, row.id, {
+        status: ok ? 'succeeded' : 'failed',
+        exitCode: c.status,
+      });
+      if (!ok && c.reason) {
+        this.o.log.warn('release.play_call_failed', 'Play 호출이 실패했습니다.', {
+          method: c.method,
+          status: c.status,
+          reason: c.reason,
+        });
+      }
+    } catch (err) {
+      this.o.log.warn('release.play_record_failed', 'Play 호출 기록을 남기지 못했습니다.', { err });
+    }
+  }
+
+  private interrupted(ctx: JobContext): JobResult | null {
+    const k = ctx.abortKind();
+    return k ? { status: 'interrupted', reason: k === 'cancel' ? 'cancel' : 'stop' } : null;
+  }
+
+  private async runDeploy(ctx: JobContext): Promise<JobResult> {
+    const ticket = getTicket(this.repo, ctx.job.ticketId);
+    const project = ticket ? getProject(this.repo, ticket.projectId) : undefined;
+    const rel = ticket ? getRelease(this.repo, ticket.id) : undefined;
+    if (!ticket || !project || !rel) return this.fail('티켓·프로젝트·릴리즈 기록을 찾을 수 없음');
+    const config = parseConfig(rel.configJson);
+    const packageName = config.deploy.packageName;
+    const versionCode = config.versionCode;
+    const track = config.track as PlayTrackName | null;
+    if (config.deploy.target !== 'google_play' || !packageName || versionCode === null || !track) {
+      return this.fail('Google Play 배포 설정(앱 ID·versionCode·트랙)이 없습니다');
+    }
+    const art = artifactTarget(rel);
+    const fileName = art ? this.artifactFile(art.relDir) : null;
+    if (!art || !fileName) return this.fail('보관한 산출물을 찾을 수 없습니다');
+    const abs = path.join(this.o.dataRoot, art.relDir, fileName);
+    const mapping = path.join(this.o.dataRoot, art.relDir, 'mapping.txt');
+
+    // 1단계: 승인 확인, 산출물 SHA-256 재확인
+    const first = this.approvalGuard(ticket, project, rel, config, '배포');
+    if (first) {
+      this.failComment(ticket.id, first, '');
+      return this.fail(first);
+    }
+    if (!this.o.play) return this.fail('Google Play 어댑터가 설정되지 않았습니다');
+    let play: GooglePlayClient;
+    try {
+      play = this.o.play(project, (c) => this.recordPlayCall(ctx, c));
+    } catch (err) {
+      const msg = `Play 서비스 계정을 준비하지 못했습니다: ${(err as Error).message}`;
+      this.failComment(ticket.id, msg, '');
+      return this.fail(msg);
+    }
+    const guard = (stage: string): string | null => {
+      const cur = getRelease(this.repo, ticket.id) ?? rel;
+      return this.approvalGuard(ticket, project, cur, config, stage);
+    };
+    const values = (draft: boolean): ReturnType<typeof trackValues> =>
+      trackValues({
+        track,
+        versionCode,
+        versionName: config.versionName,
+        percent: config.userFraction,
+        releaseNotes: config.releaseNotes,
+        draft,
+      });
+    const guideCtx = { packageName, versionCode, track };
+    const manual = (id: Parameters<typeof manualGuide>[0], detail?: string): JobResult => {
+      this.pending.set(ctx.job.id, {
+        kind: 'manual',
+        guide: manualGuide(id, { ...guideCtx, ...(detail ? { detail } : {}) }),
+      });
+      return { status: 'succeeded' };
+    };
+    const failWith = (message: string): JobResult => {
+      this.failComment(ticket.id, message, '');
+      return this.fail(message);
+    };
+
+    // 재실행은 항상 원격 조회부터(8.4절)
+    const wanted = values(false).release.status;
+    const remote = await play.queryRemote({ versionCode, track, expectedStatus: wanted });
+    if (remote.state === 'unknown') {
+      const f = classifyDeployFailure(remote.errorKind ?? 'other', remote.reason ?? '');
+      if (f.kind === 'manual') return manual(f.guideId, f.detail);
+      return failWith(
+        `Play 원격 상태를 조회하지 못해 자동으로 다시 올리지 않습니다. 콘솔에서 확인한 뒤 "재시도"하세요.\n${f.message}`,
+      );
+    }
+    if (remote.bundleSha256 && remote.bundleSha256 !== art.sha256) {
+      return failWith(
+        `같은 versionCode(${versionCode})의 다른 산출물이 Play에 있습니다. "취소" 후 더 큰 versionCode로 새 릴리즈 티켓을 만드세요.`,
+      );
+    }
+    if (remote.state === 'present') return this.markVerified(ctx, rel, track, versionCode, remote);
+
+    // 2~7단계. `partial`(번들은 있고 트랙에 없음)이면 5단계부터, `absent`면 2단계부터.
+    let editId: string | null = null;
+    let committed = false;
+    let draft = false;
+    let review = false;
+    try {
+      const stop0 = this.interrupted(ctx);
+      if (stop0) return stop0;
+      editId = await play.insertEdit();
+      updateRelease(this.repo, ticket.id, { remoteRef: editId });
+      if (remote.state === 'absent') {
+        const g = guard('번들 업로드');
+        if (g) return failWith(g);
+        updateRelease(this.repo, ticket.id, { deployState: 'uploading' });
+        const bundle = await play.uploadBundle(editId, abs);
+        if (bundle.versionCode !== versionCode || bundle.sha256 !== art.sha256) {
+          await play.deleteEdit(editId);
+          return failWith(
+            `업로드 응답이 보관 값과 다릅니다(versionCode ${bundle.versionCode}, SHA-256 ${bundle.sha256.slice(0, 12)}…). 올린 번들을 확인한 뒤 "취소"하고 새 릴리즈를 만드세요.`,
+          );
+        }
+        if (fs.existsSync(mapping)) await play.uploadDeobfuscation(editId, versionCode, mapping);
+      }
+      updateRelease(this.repo, ticket.id, { deployState: 'uploaded' });
+      const gTrack = guard('트랙 변경');
+      if (gTrack) return failWith(gTrack);
+      try {
+        await play.updateTrack(editId, track, values(false).release);
+      } catch (err) {
+        if (!(err instanceof PlayApiError) || err.kind !== 'draft_only') throw err;
+        draft = true;
+        await play.updateTrack(editId, track, values(true).release);
+      }
+      await play.validate(editId);
+      const gCommit = guard('edit commit');
+      if (gCommit) return failWith(gCommit);
+      const stop1 = this.interrupted(ctx);
+      if (stop1) return stop1;
+      committed = true; // commit 요청을 보낸 뒤에는 결과가 불확실해도 edit을 지우지 않는다.
+      try {
+        await play.commit(editId);
+      } catch (err) {
+        if (!(err instanceof PlayApiError)) throw err;
+        if (err.kind === 'not_sendable') {
+          review = true;
+          await play.commit(editId, { changesNotSentForReview: true });
+        } else if (err.kind === 'draft_only' && !draft) {
+          draft = true;
+          committed = false;
+          await play.updateTrack(editId, track, values(true).release);
+          committed = true;
+          await play.commit(editId);
+        } else if (!err.retryable) {
+          committed = false;
+          throw err;
+        }
+        // 네트워크·5xx·429: commit은 자동 반복하지 않고 아래 조회로 판정한다.
+      }
+    } catch (err) {
+      if (editId && !committed) await play.deleteEdit(editId);
+      if (err instanceof PlayApiError) {
+        if (err.kind === 'version_conflict') {
+          return failWith(
+            `versionCode ${versionCode}가 이미 사용되었습니다. 원격 상태를 확인한 뒤 "재시도"하거나, 다른 산출물이면 "취소" 후 더 큰 versionCode로 새 릴리즈를 만드세요.\n${err.message}`,
+          );
+        }
+        const f = classifyDeployFailure(err.kind, err.message);
+        return f.kind === 'manual' ? manual(f.guideId, f.detail) : failWith(f.message);
+      }
+      return failWith(`Play 배포 중 예기치 않은 오류: ${(err as Error).message}`);
+    }
+
+    // 8.4절: commit 직후 조회, 실패하면 30초·2분·10분 뒤 다시
+    const expected = values(draft).release.status;
+    let seen: RemoteQuery | null = null;
+    for (const delay of [0, ...(this.o.verifyDelaysMs ?? DEFAULT_VERIFY_DELAYS_MS)]) {
+      if (delay > 0) await (this.o.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))))(delay);
+      const q = await play.queryRemote({ versionCode, track, expectedStatus: expected });
+      if (q.state === 'present') {
+        seen = q;
+        break;
+      }
+    }
+    if (!seen) {
+      updateRelease(this.repo, ticket.id, { deployState: 'unknown' });
+      return manual('G-VERIFY');
+    }
+    const result = this.markVerified(ctx, rel, track, versionCode, seen);
+    if (draft || review) {
+      // 반영은 되었지만 사람이 콘솔에서 이어 가야 한다(8.3절): 완료 후 알림은 수동 단계로.
+      return manual(draft ? 'G-DRAFT' : 'G-REVIEW');
+    }
+    return result;
+  }
+
+  private markVerified(
+    ctx: JobContext,
+    rel: ReleaseRow,
+    track: string,
+    versionCode: number,
+    q: RemoteQuery,
+  ): JobResult {
+    const fraction = q.userFraction ?? (q.status === 'completed' ? 1 : null);
+    updateRelease(this.repo, rel.ticketId, {
+      deployState: 'verified',
+      verifiedAt: this.repo.clock.now(),
+      rolloutStatus: q.status ?? null,
+      userFraction: fraction,
+    });
+    this.pending.set(ctx.job.id, {
+      kind: 'deployed',
+      track,
+      versionCode,
+      status: q.status ?? 'completed',
+      fraction,
+    });
+    return { status: 'succeeded' };
+  }
+
+  private async onDeployed(
+    ticket: TicketRow,
+    o: Extract<Outcome, { kind: 'deployed' }>,
+  ): Promise<void> {
+    const rel = getRelease(this.repo, ticket.id);
+    if (!rel) return;
+    const config = parseConfig(rel.configJson);
+    const valid = checkReleaseApproval(this.repo, ticket.id, {
+      tagCommitSha: rel.tagCommitSha,
+      versionName: config.versionName,
+      artifactSha256: rel.artifactSha256,
+    }).ok;
+    const row = this.moveOn(
+      ticket.id,
+      { type: 'deploy_verified' },
+      () => ({ releaseApprovalValid: valid }),
+      (r) =>
+        this.core.systemComment(
+          r,
+          ticket.id,
+          [
+            `Google Play \`${o.track}\` 트랙에 versionCode ${o.versionCode}가 반영된 것을 API로 확인했습니다(상태 ${o.status}${o.fraction !== null ? `, 비율 ${o.fraction}` : ''}).`,
+            '이것은 "API 상 트랙에 반영됨"을 뜻하며 심사 통과와 스토어 노출 완료를 뜻하지 않습니다.',
+          ].join('\n'),
+          'progress',
+        ),
+    );
+    if (row?.status === 'done') await this.cleanupBranch(row);
+  }
+
+  /** T-REL-10: 사람이 해야 하는 단계. 가이드 5개 절을 코멘트와 `release_manual_steps`에 남긴다. */
+  private onManualStep(ticket: TicketRow, guide: ManualGuide): void {
+    this.apply(ticket.id, { type: 'manual_step_required' }, undefined, (r, row) => {
+      createReleaseManualStep(r, {
+        ticketId: row.id,
+        guideId: guide.guideId,
+        instructions: guide.instructions,
+        verifyHint: guide.verifyHint,
+      });
+      this.core.systemComment(
+        r,
+        row.id,
+        `## [수동 단계 ${guide.guideId}] ${guide.title}\n\n${guide.instructions}\n\n확인 방법(서버): ${guide.verifyHint}`,
+        'note',
+      );
+    });
   }
 
   // ───────── 산출물 보관 기간(10 6절) ─────────

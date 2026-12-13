@@ -37,6 +37,12 @@ import type { ExecutorMap } from './engine/job-runner.js';
 import { TicketCore } from './workflows/ticket-core.js';
 import { ReleaseFlow } from './workflows/release-flow.js';
 import { ExecFileToolRunner } from './adapters/deploy/tool-runner.js';
+import { GooglePlayClient } from './adapters/deploy/google-play.js';
+import {
+  ServiceAccountError,
+  loadServiceAccount,
+  resolveServiceAccountFile,
+} from './adapters/deploy/play-credentials.js';
 import { IssueFlow } from './workflows/issue-flow.js';
 import { SpecFlow } from './workflows/spec/generate.js';
 import { PausedWorktrees, ProjectGitMutex } from './engine/git/index.js';
@@ -290,6 +296,32 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
         log: serverLog.module('workflows'),
         bundletoolJar: env.BUNDLETOOL_JAR ?? null,
         baseEnv: process.env,
+        // 9.3절: 서비스 계정 키는 서버 프로세스 안에서만 읽는다(`~/.config/devserver/` 아래만 허용).
+        play: (project, onCall) => {
+          const file = resolveServiceAccountFile({
+            homeDir,
+            slug: project.slug,
+            envFile: env.PLAY_SERVICE_ACCOUNT_FILE,
+          });
+          if (!file) {
+            throw new ServiceAccountError(
+              'missing',
+              'Play 서비스 계정 키가 설정되지 않았습니다(9.4절).',
+            );
+          }
+          const packageName = String(
+            loadEffectiveSettings(
+              repo,
+              { dataRoot: env.DATA_ROOT, homeDir },
+              { projectId: project.id },
+            ).values['deploy.packageName'] ?? '',
+          );
+          return new GooglePlayClient({
+            serviceAccount: loadServiceAccount(file, homeDir),
+            packageName,
+            onCall,
+          });
+        },
       });
       const issueHooks = flow?.hooks();
       const specHooks = specFlow?.hooks();
@@ -298,15 +330,25 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
         issueHooks && specHooks
           ? {
               onJobEnded: (...a: Parameters<NonNullable<typeof issueHooks.onJobEnded>>) => {
-                if (ReleaseFlow.owns(a[0].kind)) releaseHooks.onJobEnded?.(...a);
+                if (releaseFlow.ownsJob(a[0])) releaseHooks.onJobEnded?.(...a);
                 else (SpecFlow.owns(a[0].kind) ? specHooks : issueHooks).onJobEnded?.(...a);
               },
             }
           : {
               onJobEnded: (...a: Parameters<NonNullable<typeof releaseHooks.onJobEnded>>) => {
-                if (ReleaseFlow.owns(a[0].kind)) releaseHooks.onJobEnded?.(...a);
+                if (releaseFlow.ownsJob(a[0])) releaseHooks.onJobEnded?.(...a);
               },
             };
+      // `merge` 작업 종류는 일반 티켓과 같이 쓰므로 릴리즈 티켓만 `ReleaseFlow`로 보낸다(10 7.2절).
+      const issueMerge = flow?.executors().merge;
+      const mergeExecutor: ExecutorMap = {
+        merge: {
+          execute: (ctx) =>
+            releaseFlow.isReleaseTicket(ctx.job.ticketId) || !issueMerge
+              ? releaseFlow.mergeExecutor().execute(ctx)
+              : issueMerge.execute(ctx),
+        },
+      };
       supervisor = new QueueSupervisor({
         repo,
         onShutdown: () => scriptLocks.releaseAll(),
@@ -325,6 +367,7 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
           ...flow?.executors(),
           ...specFlow?.executors(),
           ...releaseFlow.executors(),
+          ...mergeExecutor,
           ...o.executors,
         },
         runnerHooks: { ...bridge.runnerHooks, ...flowHooks },
