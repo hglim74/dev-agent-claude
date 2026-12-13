@@ -131,7 +131,7 @@ async function crashWhileRunning(
   await s.stop();
 }
 
-describe('RT-1 강제 종료 복구 (지점당 3회)', () => {
+describe('RT-1 강제 종료 복구 (지점당 3회) [FR-ENG-1~15]', () => {
   it.each([1, 2, 3])(
     '구현·계획 run 중 SIGKILL %i회차: 중복 run·작업 0건, 미완료 작업 재개',
     async (round) => {
@@ -171,7 +171,7 @@ describe('RT-1 강제 종료 복구 (지점당 3회)', () => {
   );
 });
 
-describe('RT-2 정상 종료 (SIGTERM)', () => {
+describe('RT-2 정상 종료 (SIGTERM) [FR-ENG-1~15]', () => {
   it('run 2개 실행 중 정상 종료: 30초 이내에 끝나고 재시도 횟수는 그대로다', async () => {
     const clock = new FakeClock();
     const ids = new SequentialIdGen();
@@ -214,7 +214,7 @@ async function stopWithGrace(s: RunningServer, clock: FakeClock): Promise<void> 
   await stopping;
 }
 
-describe('RT-3 연속 중단', () => {
+describe('RT-3 연속 중단 [FR-ENG-1~15]', () => {
   it('같은 작업을 3회 중단하면 action/interrupted로 멈추고 4번째 자동 run은 없다', async () => {
     const clock = new FakeClock();
     const ids = new SequentialIdGen();

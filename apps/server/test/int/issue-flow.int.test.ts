@@ -262,7 +262,7 @@ const plan = {
 
 const impl = { outcome: 'completed', summary: '구현했습니다.', data: {} };
 
-describe('이슈 처리 흐름(05 5절)', { timeout: 60_000 }, () => {
+describe('이슈 처리 흐름(05 5절) [FR-WF-1·2·7·10~14]', { timeout: 60_000 }, () => {
   it('분석(no_change) → 계획 → 하위 티켓 구현 → 머지 → 브랜치 삭제 → done (ACC-WF-2)', async () => {
     await withEnv(async (e) => {
       e.scenario([

@@ -199,7 +199,7 @@ function multipart(
 
 const PNG = Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.alloc(32, 1)]);
 
-describe('티켓 생성·조회(12 5.1·5.2절)', () => {
+describe('티켓 생성·조회(12 5.1·5.2절) [FR-TKT-1~9·11~17]', () => {
   it('인증 없이는 401이고, 생성하면 키 SHOP-1부터 번호가 붙고 시스템 코멘트와 작업이 한 번에 만들어진다', () =>
     withEnv(async (e) => {
       const anon = new Client(e.s);
@@ -363,7 +363,7 @@ describe('티켓 생성·조회(12 5.1·5.2절)', () => {
     }));
 });
 
-describe('티켓 변경·관계·하위 티켓', () => {
+describe('티켓 변경·관계·하위 티켓 [FR-TKT-1~9·11~17]', () => {
   it('PATCH: If-Match 없으면 428, 다르면 412, 맞으면 200과 이력, 고정 필드는 400 immutable_field', () =>
     withEnv(async (e) => {
       const t = await mkTicket(e);
@@ -566,7 +566,7 @@ describe('티켓 변경·관계·하위 티켓', () => {
     }));
 });
 
-describe('티켓 동작(12 5.3절)', () => {
+describe('티켓 동작(12 5.3절) [FR-TKT-1~9·11~17]', () => {
   it('expected가 다르면 409 state_conflict(current 포함), 허용되지 않는 동작은 409 action_not_allowed', () =>
     withEnv(async (e) => {
       const t = await mkTicket(e);
@@ -662,7 +662,7 @@ describe('티켓 동작(12 5.3절)', () => {
     }));
 });
 
-describe('코멘트·첨부(12 5.2·6절)', () => {
+describe('코멘트·첨부(12 5.2·6절) [FR-TKT-1~9·11~17]', () => {
   it('note 작성·수정·삭제: If-Match, 이전 본문 보존, 삭제는 빈 본문 자리 표시, AI·시스템·answer는 403', () =>
     withEnv(async (e) => {
       const t = await mkTicket(e);
@@ -895,7 +895,7 @@ describe('코멘트·첨부(12 5.2·6절)', () => {
     }));
 });
 
-describe('질문 답변(12 6절, ERR-DUP-1·6·7)', () => {
+describe('질문 답변(12 6절, ERR-DUP-1·6·7) [FR-TKT-1~9·11~17]', () => {
   /** 질문을 낸 상태의 `new_dev` 티켓을 시드한다(AI run은 이후 단계에서 만든다). */
   function seedQuestion(e: Env, mode: 'ask' | 'pause' = 'ask') {
     const t = createTicket(e.repo, {
@@ -1041,7 +1041,7 @@ describe('질문 답변(12 6절, ERR-DUP-1·6·7)', () => {
     }));
 });
 
-describe('승인·반려(12 7절, ERR-DUP-3·4)', () => {
+describe('승인·반려(12 7절, ERR-DUP-3·4) [FR-TKT-1~9·11~17]', () => {
   function seedApproval(e: Env, kind: 'spec' | 'release' = 'spec') {
     const t = createTicket(e.repo, {
       projectId: e.projectId,

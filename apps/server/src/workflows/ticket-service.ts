@@ -312,7 +312,7 @@ export class TicketService {
     const outbox = new Outbox();
     try {
       const row = this.core.tx((r) => {
-        const t = createTicket(r, {
+        let t = createTicket(r, {
           projectId: project.id,
           type: input.type,
           title: input.title,
@@ -322,7 +322,7 @@ export class TicketService {
           createdBy: userId,
         });
         if (input.stopAfterPlan || input.alwaysApproveSpec) {
-          updateTicket(r, t.id, {
+          t = updateTicket(r, t.id, {
             stopAfterPlan: input.stopAfterPlan ? 1 : 0,
             alwaysApproveSpec: input.alwaysApproveSpec ? 1 : 0,
           });

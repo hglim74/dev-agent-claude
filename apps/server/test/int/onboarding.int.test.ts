@@ -297,7 +297,7 @@ const initOk = [
   },
 ];
 
-describe('온보딩 마법사(03 4절, 12 4.2절)', () => {
+describe('온보딩 마법사(03 4절, 12 4.2절) [FR-PRJ-1~19]', () => {
   it('1단계: setup 프로젝트와 설정 티켓을 만들고, 중복 slug·접두어·비어 있지 않은 폴더를 거부한다', () =>
     withEnv(async (e) => {
       const r = await e.c.post('/onboarding', BASIC);

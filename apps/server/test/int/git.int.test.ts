@@ -74,7 +74,7 @@ const input = (e: Env, over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-describe('git CLI 어댑터 (GP-2)', () => {
+describe('git CLI 어댑터 (GP-2) [FR-GIT-1·2·4~11·13·15~17]', () => {
   it('금지 명령은 실행 전에 거부한다', () => {
     for (const a of [
       ['push', '--force', 'origin', 'x'],
@@ -99,7 +99,7 @@ describe('git CLI 어댑터 (GP-2)', () => {
   });
 });
 
-describe('worktree 생성·재생성 (09 4.1·4.2절)', () => {
+describe('worktree 생성·재생성 (09 4.1·4.2절) [FR-GIT-1·2·4~11·13·15~17]', () => {
   let e: Env;
   beforeEach(async () => {
     e = await setup();
@@ -313,7 +313,7 @@ describe('worktree 생성·재생성 (09 4.1·4.2절)', () => {
   });
 });
 
-describe('서버 commit (09 3.2절·4.2절)', () => {
+describe('서버 commit (09 3.2절·4.2절) [FR-GIT-1·2·4~11·13·15~17]', () => {
   let e: Env;
   let wt: string;
   beforeEach(async () => {
@@ -459,7 +459,7 @@ describe('서버 commit (09 3.2절·4.2절)', () => {
   });
 });
 
-describe('순수 함수', () => {
+describe('순수 함수 [FR-GIT-1·2·4~11·13·15~17]', () => {
   it('parseStatusZ: 이름 변경은 옛 경로도 돌려준다', () => {
     expect(parseStatusZ('R  new.txt\0old.txt\0?? u.txt\0 M m.txt\0').map((x) => x.path)).toEqual([
       'new.txt',

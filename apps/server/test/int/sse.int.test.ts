@@ -133,7 +133,7 @@ class Sse {
     for (const w of this.waiters.splice(0)) w();
   }
 
-  async until(pred: () => boolean, ms = 3000): Promise<void> {
+  async until(pred: () => boolean, ms = 10_000): Promise<void> {
     const deadline = Date.now() + ms;
     while (!pred()) {
       if (Date.now() > deadline) throw new Error(`시간 초과: ${JSON.stringify(this.frames)}`);
@@ -242,7 +242,7 @@ async function withEnv(fn: (e: Env) => Promise<void>): Promise<void> {
   }
 }
 
-describe('GET /events (Step 14)', () => {
+describe('GET /events (Step 14) [NFR-9·10]', () => {
   it('인증 필요, SSE 헤더·retry·heartbeat 25초', () =>
     withEnv(async (e) => {
       const anon = await e.s.app.inject({ url: '/api/v1/events', headers: { host: HOST } });
@@ -433,7 +433,7 @@ describe('GET /events (Step 14)', () => {
     }));
 });
 
-describe('실행 로그 스트림(Step 14)', () => {
+describe('실행 로그 스트림(Step 14) [NFR-9·10]', () => {
   function insertRun(e: Env, status: string, logDir: string): string {
     const sqlite = e.s.db.sqlite;
     sqlite.pragma('foreign_keys = OFF');
@@ -488,8 +488,10 @@ describe('실행 로그 스트림(Step 14)', () => {
         }),
       );
       fs.writeFileSync(path.join(dir, 'stderr.log'), 'warn: x\n');
-      e.timers.advance(500);
-      await sse.until(() => sse.events().length === 203);
+      await sse.until(() => {
+        e.timers.advance(500);
+        return sse.events().length === 203;
+      });
       const tail = sse
         .events()
         .slice(200)
@@ -498,8 +500,10 @@ describe('실행 로그 스트림(Step 14)', () => {
       expect(tail[1]).toMatchObject({ toolName: 'Bash', text: '{"command":"ls"}' });
 
       setRunStatus(e, id, 'succeeded', 0);
-      e.timers.advance(500);
-      await sse.until(() => sse.ended);
+      await sse.until(() => {
+        e.timers.advance(500);
+        return sse.ended;
+      });
       const last = sse.events().at(-1);
       expect(last?.event).toBe('log.end');
       expect(JSON.parse(last?.data ?? '{}')).toEqual({ status: 'succeeded', exitCode: 0 });

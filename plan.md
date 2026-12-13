@@ -79,7 +79,7 @@
 - [x] Step 38: 백업·복원과 devserver CLI·deploy 파일
 - [x] Step 39: Playwright E2E와 M1 수용 시험
 - [x] Step 40: M1 게이트 판정과 인수 문서
-- [ ] Step 40a: M1 커버리지 분기 기준 충족과 추적 보완 (M1 게이트 선행)
+- [x] Step 40a: M1 커버리지 분기 기준 충족과 추적 보완 (M1 게이트 선행)
 
 ### M2 spec 관리·신규 개발
 - [ ] Step 41: spec 색인·트리·렌더링·버전·diff

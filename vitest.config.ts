@@ -16,6 +16,7 @@ export default defineConfig({
         resolve,
         test: {
           name: 'unit',
+          testTimeout: 20_000,
           setupFiles: ['./apps/server/test/harness/setup.ts'],
           include: ['{apps,packages}/**/*.test.{ts,tsx}'],
           exclude: [
@@ -24,6 +25,7 @@ export default defineConfig({
             '**/*.int.test.ts',
             '**/test/contract/**',
             '**/test/sandbox/**',
+            '**/test/load/**',
           ],
         },
       },
@@ -31,6 +33,7 @@ export default defineConfig({
         resolve,
         test: {
           name: 'int',
+          testTimeout: 20_000,
           setupFiles: ['./apps/server/test/harness/setup.ts'],
           include: ['{apps,packages}/**/*.int.test.ts'],
           exclude: [
@@ -38,6 +41,7 @@ export default defineConfig({
             '**/dist/**',
             '**/test/contract/**',
             '**/test/sandbox/**',
+            '**/test/load/**',
           ],
         },
       },

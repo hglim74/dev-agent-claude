@@ -97,7 +97,7 @@ const OKCTX: WorkflowContext = {
   subtaskStartable: true,
 };
 
-describe('공통 전이 T-C-01~12', () => {
+describe('공통 전이 T-C-01~12 [FR-TKT-1~9·FR-WF-1·2]', () => {
   it('T-C-01·02 결정 질문', () => {
     run(
       ND('spec_writing'),
@@ -471,7 +471,7 @@ describe('공통 전이 T-C-01~12', () => {
   });
 });
 
-describe('신규 개발 T-NEW-01~14', () => {
+describe('신규 개발 T-NEW-01~14 [FR-TKT-1~9·FR-WF-1·2]', () => {
   it('정상 흐름 전체', () => {
     run(ND('open'), { type: 'assign' }, OKCTX, {
       rule: 'T-NEW-01',
@@ -738,7 +738,7 @@ describe('신규 개발 T-NEW-01~14', () => {
   });
 });
 
-describe('이슈 T-ISS-01~17', () => {
+describe('이슈 T-ISS-01~17 [FR-TKT-1~9·FR-WF-1·2]', () => {
   it('분석 판정 분기', () => {
     run(IS('open'), { type: 'assign' }, OKCTX, { rule: 'T-ISS-01', status: 'analyzing' });
     run(
@@ -889,7 +889,7 @@ describe('이슈 T-ISS-01~17', () => {
   });
 });
 
-describe('추가 개발 T-ENH-01~18', () => {
+describe('추가 개발 T-ENH-01~18 [FR-TKT-1~9·FR-WF-1·2]', () => {
   it('전이 전체', () => {
     run(EN('open'), { type: 'assign' }, OKCTX, { rule: 'T-ENH-01', status: 'analyzing' });
     run(
@@ -1022,7 +1022,7 @@ describe('추가 개발 T-ENH-01~18', () => {
   });
 });
 
-describe('릴리즈 T-REL-01~12', () => {
+describe('릴리즈 T-REL-01~12 [FR-TKT-1~9·FR-WF-1·2]', () => {
   it('정상 흐름', () => {
     run(RL('open'), { type: 'assign' }, OKCTX, { rule: 'T-REL-01', status: 'versioning' });
     rejects(RL('open'), { type: 'assign' }, {}, 'guard', 'dependencies_not_done');
@@ -1165,7 +1165,7 @@ describe('릴리즈 T-REL-01~12', () => {
   });
 });
 
-describe('하위·설정 티켓', () => {
+describe('하위·설정 티켓 [FR-TKT-1~9·FR-WF-1·2]', () => {
   it('T-SUB-01~03', () => {
     run(SB('open'), { type: 'assign' }, OKCTX, { rule: 'T-SUB-01', status: 'implementing' });
     rejects(SB('open'), { type: 'assign' }, {}, 'guard', 'not_startable');
@@ -1248,7 +1248,7 @@ describe('하위·설정 티켓', () => {
   });
 });
 
-describe('applyState T-APL-01~12', () => {
+describe('applyState T-APL-01~12 [FR-TKT-1~9·FR-WF-1·2]', () => {
   const ticket = {
     type: 'issue',
     origin: 'system',
@@ -1337,7 +1337,7 @@ describe('applyState T-APL-01~12', () => {
   });
 });
 
-describe('종료 상태·생성 검사·칸반', () => {
+describe('종료 상태·생성 검사·칸반 [FR-TKT-1~9·FR-WF-1·2]', () => {
   it('done·canceled는 어떤 사건도 거부', () => {
     for (const type of TICKET_TYPES) {
       for (const status of ['done', 'canceled'] as const) {
@@ -1496,7 +1496,7 @@ const EVENT_SAMPLES: WorkflowEvent[] = [
   { type: 'wizard_cancel' },
 ];
 
-describe('전수 검사(유형×상태×대기×사건×맥락)', () => {
+describe('전수 검사(유형×상태×대기×사건×맥락) [FR-TKT-1~9·FR-WF-1·2]', () => {
   it('허용되는 모든 전이는 다이어그램 간선 안이고 waitingFor/holdReason이 일관된다', () => {
     const ctxs: WorkflowContext[] = [
       {},
@@ -1570,7 +1570,7 @@ describe('전수 검사(유형×상태×대기×사건×맥락)', () => {
   });
 });
 
-describe('05 전이 ID 전수', () => {
+describe('05 전이 ID 전수 [FR-TKT-1~9·FR-WF-1·2]', () => {
   it('spec 05의 모든 T-* 전이 ID를 1건 이상 시험했다', () => {
     const doc = readFileSync(
       fileURLToPath(new URL('../../../../spec/requirements/05-workflows.md', import.meta.url)),

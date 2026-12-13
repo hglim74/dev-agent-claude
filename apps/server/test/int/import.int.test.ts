@@ -344,7 +344,7 @@ const importBody = (dir: string, over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-describe('기존 프로젝트 import(03 6절, 12 4.3절)', () => {
+describe('기존 프로젝트 import(03 6절, 12 4.3절) [FR-PRJ-1~19]', () => {
   it('자동 감지는 읽기 전용이고 6.3절 항목을 채운다(ND-1)', () =>
     withEnv(async (e) => {
       const dir = mkLegacy(e, 'legacy');

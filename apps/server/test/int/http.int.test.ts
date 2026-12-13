@@ -95,7 +95,7 @@ async function boot(
 
 const post = { origin: ORIGIN, host: 'dev.example.test' };
 
-describe('HTTP 골격(Step 10)', () => {
+describe('HTTP 골격(Step 10) [SEC-1~33]', () => {
   it('127.0.0.1에 바인딩하고 /healthz가 ok를 돌려 준다(실제 소켓)', async () => {
     const s = await boot();
     try {

@@ -51,7 +51,7 @@ async function setup() {
   return { h, deps, ctx, project, parent, child };
 }
 
-describe('유효 설정 계산(DB)', () => {
+describe('유효 설정 계산(DB) [FR-PRJ-5]', () => {
   it('전역→프로젝트→상위 티켓→하위 티켓 순으로 병합하고 행 삭제로 상속에 복귀한다', async () => {
     const { deps, ctx, project, parent, child } = await setup();
     setSetting(deps, { scope: 'global' }, 'maxTurns.step', 25);
@@ -99,7 +99,7 @@ describe('유효 설정 계산(DB)', () => {
   });
 });
 
-describe('설정 변경 검사', () => {
+describe('설정 변경 검사 [FR-PRJ-5]', () => {
   it('유효한 변경은 통과하고 병합 결과를 돌려준다', async () => {
     const { deps, ctx, project } = await setup();
     const r = proposeLayerChange(

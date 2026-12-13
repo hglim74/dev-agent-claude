@@ -103,7 +103,7 @@ function seed(s: RunningServer, clock: FakeClock, ids: SequentialIdGen) {
   return { repo, project, ticket };
 }
 
-describe('큐·스케줄러 (서버 기동)', () => {
+describe('큐·스케줄러 (서버 기동) [FR-ENG·FR-SCH-1~3·6~12]', () => {
   it('등록된 작업을 5초 안에 배정해 실행기로 넘기고, 끝나면 반영한다', async () => {
     const clock = new FakeClock();
     const ids = new SequentialIdGen();
@@ -152,7 +152,7 @@ describe('큐·스케줄러 (서버 기동)', () => {
   });
 });
 
-describe('자원 일시정지·재개 (TS-RES, 서버 기동)', () => {
+describe('자원 일시정지·재개 (TS-RES, 서버 기동) [FR-ENG·FR-SCH-1~3·6~12]', () => {
   it('메모리 부족이 15초 지속되면 1개를 정지하고(waitingFor=resource, 시스템 코멘트), 회복되면 재시도 횟수 없이 재개한다', async () => {
     const clock = new FakeClock();
     const ids = new SequentialIdGen();
@@ -247,7 +247,7 @@ describe('자원 일시정지·재개 (TS-RES, 서버 기동)', () => {
   });
 });
 
-describe('기동 복구 (TS-RST 일부)', () => {
+describe('기동 복구 (TS-RST 일부) [FR-ENG·FR-SCH-1~3·6~12]', () => {
   it('서버가 죽어 running으로 남은 run을 중단됨으로 돌리고 작업을 맨 앞으로 다시 배정한다', async () => {
     const clock = new FakeClock();
     const ids = new SequentialIdGen();

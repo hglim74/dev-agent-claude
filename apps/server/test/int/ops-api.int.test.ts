@@ -94,7 +94,7 @@ function seedRun(withFiles = true) {
   return { p, t, job, run: run!, dir };
 }
 
-describe('실행 기록 API(12 11.1절)', () => {
+describe('실행 기록 API(12 11.1절) [NFR-1~14·18~20]', () => {
   it('run 목록·상세·원본 로그(마스킹·gzip 해제·410)', async () => {
     const { t, run } = seedRun();
     const list = (await call('GET', `/runs?ticketId=${t.key}`)).json<any>();
@@ -140,7 +140,7 @@ describe('실행 기록 API(12 11.1절)', () => {
   });
 });
 
-describe('대시보드·응답 대기(04 9·10절)', () => {
+describe('대시보드·응답 대기(04 9·10절) [NFR-1~14·18~20]', () => {
   it('내 응답 대기는 우선순위 → 오래된 순, 대시보드 지표', async () => {
     const p = kit.project();
     const a = kit.ticket(p.id, { title: 'a' });
@@ -175,7 +175,7 @@ describe('대시보드·응답 대기(04 9·10절)', () => {
   });
 });
 
-describe('시스템 상태(12 11.3절)', () => {
+describe('시스템 상태(12 11.3절) [NFR-1~14·18~20]', () => {
   it('상태 조회·다시 확인·배정 일시정지/재개', async () => {
     const s = (await call('GET', '/system/status')).json<any>();
     expect(s.dispatchPaused).toBe(false);
@@ -195,7 +195,7 @@ describe('시스템 상태(12 11.3절)', () => {
   });
 });
 
-describe('서버 로그·진단·프론트 오류(14 3절)', () => {
+describe('서버 로그·진단·프론트 오류(14 3절) [NFR-1~14·18~20]', () => {
   const today = () => new Date(kit.clock.now()).toISOString().slice(0, 10).replaceAll('-', '');
   function writeLog(file: string, lines: object[]) {
     fs.writeFileSync(
@@ -297,7 +297,7 @@ describe('서버 로그·진단·프론트 오류(14 3절)', () => {
   });
 });
 
-describe('로그 보존·로테이션(14 3.1·3.2절)', () => {
+describe('로그 보존·로테이션(14 3.1·3.2절) [NFR-1~14·18~20]', () => {
   it('날짜 지난 서버 로그 gzip, 보존 기간 지난 로그 삭제, 합계 한도 초과 시 오래된 run 로그부터 삭제', async () => {
     const now = kit.clock.now();
     const dayName = (ms: number) => new Date(ms).toISOString().slice(0, 10).replaceAll('-', '');

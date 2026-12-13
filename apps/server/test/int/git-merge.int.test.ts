@@ -142,7 +142,7 @@ const mergeInput = (e: Env, t: T, over: Partial<MergeInput> = {}): MergeInput =>
 const parents = (cwd: string, rev: string): string[] =>
   git(cwd, 'rev-list', '--parents', '-n', '1', rev).trim().split(' ').slice(1);
 
-describe('머지 전 조건과 직접 머지 (09 5.1·5.2절)', () => {
+describe('머지 전 조건과 직접 머지 (09 5.1·5.2절) [FR-GIT-1·2·4~11·13·15~17]', () => {
   let e: Env;
   beforeEach(async () => {
     e = await setup();
@@ -376,7 +376,7 @@ describe('머지 전 조건과 직접 머지 (09 5.1·5.2절)', () => {
   });
 });
 
-describe('<기본>의 외부 변경 (09 5.4절)', () => {
+describe('<기본>의 외부 변경 (09 5.4절) [FR-GIT-1·2·4~11·13·15~17]', () => {
   let e: Env;
   let other: string;
   const tipInput = (over = {}) => ({
@@ -444,7 +444,7 @@ describe('<기본>의 외부 변경 (09 5.4절)', () => {
   });
 });
 
-describe('push와 실패 처리 (09 6절)', () => {
+describe('push와 실패 처리 (09 6절) [FR-GIT-1·2·4~11·13·15~17]', () => {
   let e: Env;
   beforeEach(async () => {
     e = await setup();
@@ -583,7 +583,7 @@ describe('push와 실패 처리 (09 6절)', () => {
   });
 });
 
-describe('브랜치 삭제와 보존 (09 7절)', () => {
+describe('브랜치 삭제와 보존 (09 7절) [FR-GIT-1·2·4~11·13·15~17]', () => {
   let e: Env;
   beforeEach(async () => {
     e = await setup();
@@ -757,7 +757,7 @@ describe('브랜치 삭제와 보존 (09 7절)', () => {
   });
 });
 
-describe('중단 복구 (09 12절)', () => {
+describe('중단 복구 (09 12절) [FR-GIT-1·2·4~11·13·15~17]', () => {
   let e: Env;
   beforeEach(async () => {
     e = await setup();
@@ -824,7 +824,7 @@ describe('중단 복구 (09 12절)', () => {
   });
 });
 
-describe('gh 어댑터와 GitHub 연동 (09 10절)', () => {
+describe('gh 어댑터와 GitHub 연동 (09 10절) [FR-GIT-1·2·4~11·13·15~17]', () => {
   it('금지 명령·토큰 URL·원격 URL 해석', () => {
     expect(forbiddenGhUsage(['pr', 'merge', '1', '--admin'])).not.toBeNull();
     expect(forbiddenGhUsage(['pr', 'merge', '1', '--squash'])).not.toBeNull();

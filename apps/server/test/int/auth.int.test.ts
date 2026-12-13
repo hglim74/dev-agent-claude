@@ -171,7 +171,7 @@ const actions = (c: Ctx): string[] =>
     }[]
   ).map((r) => `${r.action}:${r.result}`);
 
-describe('인증(Step 11)', () => {
+describe('인증(Step 11) [SEC-1~33·37]', () => {
   it('계정이 없으면 로그인을 포함한 모든 API가 503 setup_required이고 생성 명령을 안내한다(SEC-1)', async () => {
     const c = await boot(false);
     try {
@@ -852,7 +852,7 @@ describe('인증(Step 11)', () => {
   });
 });
 
-describe('인증 경계 사례', () => {
+describe('인증 경계 사례 [SEC-1~33·37]', () => {
   it('User-Agent가 없는 로그인도 세션이 만들어지고, 세션 활성 여부를 조회할 수 있다', async () => {
     const c = await boot();
     try {
@@ -981,7 +981,7 @@ describe('인증 경계 사례', () => {
   });
 });
 
-describe('devserver admin CLI(SEC-1·7)', () => {
+describe('devserver admin CLI(SEC-1·7) [SEC-1~33·37]', () => {
   function makeIo(inputs: string[]): { io: AdminIo; out: string[]; err: string[] } {
     const out: string[] = [];
     const err: string[] = [];

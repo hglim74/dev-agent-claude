@@ -46,7 +46,7 @@ function adapter(env: Record<string, string>, clock = new FakeClock()): ClaudeCl
   });
 }
 
-describe('ClaudeCliAdapter + 가짜 claude', () => {
+describe('ClaudeCliAdapter + 가짜 claude [FR-ENG-1~15]', () => {
   it('프롬프트를 stdin으로 보내고 stream-json을 파싱·저장하며 PID를 알린다', async () => {
     const { dir, env, req } = scene([
       {

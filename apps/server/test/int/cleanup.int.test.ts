@@ -25,7 +25,7 @@ import { nullLog } from '../harness/queue-kit.js';
 
 import { age, git, put, scene } from '../harness/cleanup-kit.js';
 
-describe('정리 대상 판정과 자동 삭제(20 4절)', () => {
+describe('정리 대상 판정과 자동 삭제(20 4절) [FR-CLN-1~4·6~9]', () => {
   it('A6 캐시를 지워 목표(20GB)에 닿으면 A7·A8은 실행하지 않는다', async () => {
     const s = await scene();
     const gradle = path.join(s.home, '.gradle', 'caches');
@@ -328,7 +328,7 @@ describe('정리 대상 판정과 자동 삭제(20 4절)', () => {
   });
 });
 
-describe('후보 수집·승인(20 5절, ST-9)', () => {
+describe('후보 수집·승인(20 5절, ST-9) [FR-CLN-1~4·6~9]', () => {
   const bigFile = (s: Awaited<ReturnType<typeof scene>>, name = 'movie.bin'): string => {
     const f = path.join(s.home, 'Videos', name);
     fs.mkdirSync(path.dirname(f), { recursive: true });
@@ -515,7 +515,7 @@ describe('후보 수집·승인(20 5절, ST-9)', () => {
   });
 });
 
-describe('안전 삭제·경합·복구(20 7절)', () => {
+describe('안전 삭제·경합·복구(20 7절) [FR-CLN-1~4·6~9]', () => {
   it('삭제 중에는 프로젝트 잠금이 걸려 있고(배정 보류) 끝나면 풀린다', async () => {
     const s = await scene();
     const p = s.mkProject('lk', false);
@@ -713,7 +713,7 @@ describe('안전 삭제·경합·복구(20 7절)', () => {
   });
 });
 
-describe('회차 시작·종료·알림(20 2·8절)', () => {
+describe('회차 시작·종료·알림(20 2·8절) [FR-CLN-1~4·6~9]', () => {
   it('D가 startGb 이상이면 자동 회차를 시작하지 않고, 미만이면 시작한다(회차는 동시에 1개)', async () => {
     const s = await scene();
     s.disk.freeGb = () => 16;
