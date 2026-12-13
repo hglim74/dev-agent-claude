@@ -86,7 +86,7 @@
 - [x] Step 42: spec 생성 4단계와 승인·반려
 - [x] Step 43: spec 편집·복원·외부 수정과 spec·승인 화면
 - [x] Step 44: 신규 개발 흐름과 설치·사용 가이드
-- [ ] Step 45: 구현 계획 역할·하위 티켓 병렬·merge_sub
+- [x] Step 45: 구현 계획 역할·하위 티켓 병렬·merge_sub
 - [ ] Step 46: M2 게이트 판정과 test:live 준비
 
 ### M3 워크플로우 확장·자가 수정

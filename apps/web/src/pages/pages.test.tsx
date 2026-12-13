@@ -356,6 +356,21 @@ describe('티켓 상세 (S-07)', () => {
     expect(screen.queryByRole('button', { name: '일시정지' })).not.toBeInTheDocument();
   });
 
+  it('하위 티켓 역할은 관리자가 바꾸고 If-Match와 함께 PATCH한다(18 4.4절, ACC-AGT-2)', async () => {
+    const user = userEvent.setup();
+    const { calls } = renderApp('/t/SHOP-12', {
+      ...base(
+        ticket({ type: 'subtask', status: 'open', persona: 'devops' as never, etag: 'W/"1"' }),
+      ),
+      'PATCH /tickets/SHOP-12': () => ({ body: { ticket: {}, appliesFromNextRun: false } }),
+    });
+    const select = await screen.findByRole('combobox', { name: '담당 역할' });
+    await user.selectOptions(select, 'impl_database');
+    const patch = calls.find((c) => c.method === 'PATCH' && c.path === '/tickets/SHOP-12')!;
+    expect(patch.body).toEqual({ persona: 'impl_database' });
+    expect(patch.headers['If-Match']).toBe('W/"1"');
+  });
+
   it('동작은 expected 상태와 Idempotency-Key를 보내고, 충돌이면 자동 재전송하지 않는다', async () => {
     const user = userEvent.setup();
     let hits = 0;

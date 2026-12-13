@@ -399,3 +399,102 @@ describe('이슈 처리 흐름(05 5절) [FR-WF-1·2·7·10~14]', { timeout: 60_0
     });
   });
 });
+
+// Step 45: 하위 티켓 병렬·`merge_sub`(TS-PAR, ERR-PAR-1, ACC-AGT-1).
+describe(
+  '하위 티켓 병렬 실행과 merge_sub 충돌 해결 (19 4절, 09 5.3절)',
+  { timeout: 60_000 },
+  () => {
+    const parallelPlan = {
+      outcome: 'completed',
+      summary: '독립된 두 항목입니다.',
+      data: {
+        items: [
+          {
+            seq: 1,
+            title: '로그인 예외 처리',
+            detail: 'src/a.txt를 만든다.',
+            dependsOn: [],
+            role: 'impl_backend',
+            changeFiles: ['src/login.txt'],
+          },
+          {
+            seq: 2,
+            title: '화면 문구',
+            detail: 'src/a.txt를 만든다.',
+            dependsOn: [],
+            role: 'impl_frontend',
+            changeFiles: ['src/ui.txt'],
+          },
+        ],
+      },
+    };
+
+    it('같은 파일을 고친 하위 티켓은 두 번째 머지가 충돌 → 같은 하위 티켓의 해결 run → 재검증 → 머지 (ERR-PAR-1)', async () => {
+      await withEnv(async (e) => {
+        e.scenario([
+          { match: { jobKind: 'analyze' }, result: e.out('analyze', analysis('no_change')) },
+          { match: { jobKind: 'impl_plan' }, result: e.out('plan', parallelPlan) },
+          {
+            match: { jobKind: 'implement' },
+            writeFiles: { 'src/a.txt': 'one\n' },
+            delayMs: 400,
+            result: e.out('impl1', impl),
+          },
+          {
+            match: { jobKind: 'implement' },
+            writeFiles: { 'src/a.txt': 'two\n' },
+            delayMs: 400,
+            result: e.out('impl2', impl),
+          },
+          {
+            // 세 번째 호출 = 충돌을 낸 하위 티켓의 해결 run
+            match: { jobKind: 'implement' },
+            writeFiles: { 'src/a.txt': 'one\ntwo\n' },
+            result: e.out('impl3', impl),
+          },
+        ]);
+        const t = e.mkTicket();
+        await e.until(() => getTicket(e.repo, t.id)?.status === 'done', '티켓 done');
+        expect(e.callKinds()).toEqual([
+          'analyze',
+          'impl_plan',
+          'implement',
+          'implement',
+          'implement',
+        ]);
+
+        const subs = listSubtasks(e.repo, t.id);
+        expect(subs.map((s) => s.status)).toEqual(['done', 'done']);
+        // 충돌을 낸 쪽: error 코멘트(파일·먼저 머지한 티켓), 해결 후 횟수 초기화, changeFiles에 실제 변경 파일 추가
+        const conflicted = subs.find((s) =>
+          listComments(e.repo, s.id).some(
+            (c) => c.kind === 'error' && c.body.includes('src/a.txt'),
+          ),
+        );
+        expect(conflicted).toBeDefined();
+        const errBody = listComments(e.repo, (conflicted as TicketRow).id).find(
+          (c) => c.kind === 'error',
+        )?.body;
+        const other = subs.find((s) => s.id !== (conflicted as TicketRow).id) as TicketRow;
+        expect(errBody).toContain(other.key);
+        const fresh = getTicket(e.repo, (conflicted as TicketRow).id) as TicketRow;
+        expect(JSON.parse(fresh.changeFilesJson ?? '[]')).toContain('src/a.txt');
+        // 같은 하위 티켓에서 implement run이 2번(구현 + 해결), 역할은 유지
+        const runs = listRunsByTicket(e.repo, fresh.id);
+        expect(runs).toHaveLength(2);
+        expect(runs.every((r) => r.persona === fresh.persona)).toBe(true);
+        // 모든 run의 persona는 비어 있지 않다(ACC-AGT-1)
+        for (const s of subs) {
+          for (const r of listRunsByTicket(e.repo, s.id)) expect(r.persona).toBeTruthy();
+        }
+        // 기본 브랜치에는 해결된 내용만 반영되고 충돌 표시가 없다
+        expect(git(e.dir, 'show', 'main:src/a.txt')).toBe('one\ntwo\n');
+        // 하위 머지 commit 2건(Ticket trailer)이 상위 브랜치 이력에 남았다가 기본 브랜치로 들어갔다
+        const log = git(e.dir, 'log', '--format=%B', 'main');
+        expect(log).toContain(`Ticket: ${other.key}`);
+        expect(log).toContain(`Ticket: ${(conflicted as TicketRow).key}`);
+      });
+    });
+  },
+);

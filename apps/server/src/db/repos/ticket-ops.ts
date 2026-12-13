@@ -182,6 +182,7 @@ export interface TicketPatch {
   requestChangedAt?: number | null;
   stepsSinceConfirm?: number;
   ackedAt?: number | null;
+  autoFixCount?: number;
   grade?: TicketRow['grade'];
 }
 

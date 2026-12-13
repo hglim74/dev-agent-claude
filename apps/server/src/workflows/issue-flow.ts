@@ -16,6 +16,7 @@ import type { EffectiveSettings } from '../config/merge.js';
 import {
   createAiSession,
   createComment,
+  enqueueJob,
   finishRun,
   getProject,
   getTicket,
@@ -25,12 +26,13 @@ import {
   markDecisionCommitted,
   startRun,
   touchAiSession,
+  updateTicket,
   type JobRow,
   type ProjectRow,
   type RepoDeps,
   type TicketRow,
 } from '../db/repos/index.js';
-import { getActiveJobForTicket, updateTicketBranch, getTicketBranch } from '../db/repos/index.js';
+import { getActiveJobForTicket, getTicketBranch } from '../db/repos/index.js';
 import { checkChangeScope } from '../engine/change-scope.js';
 import {
   buildAnswerResumePrompt,
@@ -41,16 +43,21 @@ import {
 import {
   buildCommitMessage,
   commitWorktree,
+  conflictsResolved,
   createTicketWorktree,
   deleteMergedChildBranch,
   deleteMergedTicketBranch,
+  mergeSubIntoParent,
   mergeTicketIntoDefault,
   parseStatusZ,
+  prepareResolveMerge,
   pushDefaultBranch,
+  pushTicketBranch,
   type CheckOutcome,
   type GitContext,
 } from '../engine/git/index.js';
-import { hasOrigin } from '../engine/git/util.js';
+import { hasOrigin, operationInProgress } from '../engine/git/util.js';
+import { assignPersona } from '../engine/persona/index.js';
 import { decideNext, type RetryDecision } from '../engine/retry.js';
 import { checkKindSpecific, judgeRun, shouldRunVerify, type JudgeResult } from '../engine/judge.js';
 import type {
@@ -113,7 +120,37 @@ type Outcome =
       update: 'updated' | 'not_needed';
       reason: string;
     }
-  | { kind: 'merge'; mergeSha: string; pushFailed: string | null; noChanges: boolean };
+  | { kind: 'merge'; mergeSha: string; pushFailed: string | null; noChanges: boolean }
+  | { kind: 'merge_sub'; mergeSha: string; resumed: boolean; pushWarning: string | null }
+  | {
+      kind: 'merge_sub_resolve';
+      reason: 'conflict' | 'verify_failed';
+      files: string[];
+      logTail: string;
+      actualFiles: string[];
+      earlierKeys: string[];
+    };
+
+/** 해결 run을 부탁하는 `implement` 작업의 payload(09 5.3절) */
+interface ResolvePayload {
+  resolve: {
+    reason: 'conflict' | 'verify_failed';
+    files: string[];
+    logTail: string;
+    parentKey: string;
+    earlierKeys: string[];
+  };
+}
+
+function parseResolvePayload(job: JobRow): ResolvePayload['resolve'] | null {
+  if (!job.payloadJson) return null;
+  try {
+    const v = (JSON.parse(job.payloadJson) as Partial<ResolvePayload>).resolve;
+    return v && typeof v === 'object' ? v : null;
+  } catch {
+    return null;
+  }
+}
 
 interface AnalyzeData {
   causeSummary: string;
@@ -129,6 +166,11 @@ function tail(s: string): string {
   return s.length > TAIL_MAX ? s.slice(s.length - TAIL_MAX) : s;
 }
 
+function tailLines(s: string, n: number): string {
+  const lines = s.split('\n');
+  return lines.length > n ? lines.slice(lines.length - n).join('\n') : s;
+}
+
 function str(v: unknown): string {
   return typeof v === 'string' ? v : '';
 }
@@ -137,6 +179,10 @@ export class IssueFlow {
   private readonly core: TicketCore;
   private readonly repo: RepoDeps;
   private readonly pending = new Map<string, Outcome>();
+  private readonly wtInflight = new Map<
+    string,
+    Promise<{ ok: true; path: string } | { ok: false; message: string }>
+  >();
   private readonly tasks = new Set<Promise<void>>();
 
   constructor(private readonly o: IssueFlowOptions) {
@@ -153,6 +199,7 @@ export class IssueFlow {
       implement: ai('implement'),
       guide: ai('guide'),
       merge: { execute: (ctx) => this.runMerge(ctx) },
+      merge_sub: { execute: (ctx) => this.runMergeSub(ctx) },
     };
   }
 
@@ -230,7 +277,25 @@ export class IssueFlow {
     return { status: 'failed', retriesLeft, summary };
   }
 
-  private async ensureWorktree(
+  /**
+   * 같은 티켓의 worktree 준비는 한 번에 하나만 한다. 병렬 하위 티켓이 동시에 상위 worktree를 만들려 해도
+   * 먼저 시작한 준비를 함께 기다려 "브랜치가 이미 있음"으로 실패하지 않는다(19 4.1절).
+   */
+  private ensureWorktree(
+    ticket: TicketRow,
+    project: ProjectRow,
+    eff: EffectiveSettings,
+  ): Promise<{ ok: true; path: string } | { ok: false; message: string }> {
+    const running = this.wtInflight.get(ticket.id);
+    if (running) return running;
+    const p = this.ensureWorktreeOnce(ticket, project, eff).finally(() =>
+      this.wtInflight.delete(ticket.id),
+    );
+    this.wtInflight.set(ticket.id, p);
+    return p;
+  }
+
+  private async ensureWorktreeOnce(
     ticket: TicketRow,
     project: ProjectRow,
     eff: EffectiveSettings,
@@ -388,6 +453,36 @@ export class IssueFlow {
       cwd = wt.path;
     }
 
+    // 09 5.3절: 하위 티켓의 해결 run — 상위 브랜치를 `--no-commit`으로 가져온 상태를 서버가 먼저 만든다.
+    let resolveMode = false;
+    let resolveInfo = '';
+    if (kind === 'implement' && ticket.type === 'subtask' && ticket.parentId) {
+      const payload = parseResolvePayload(job);
+      const inMerge =
+        (await operationInProgress(this.o.gitCtx.git, cwd, fs.existsSync)) === 'MERGE_HEAD';
+      const parent = getTicket(repo, ticket.parentId);
+      if ((payload || inMerge) && parent) {
+        const prep = await prepareResolveMerge(this.o.gitCtx, {
+          worktreePath: cwd,
+          targetKey: parent.key,
+        });
+        if (!prep.ok) return this.fail(prep.message);
+        resolveMode = true;
+        const files = prep.conflictFiles.length > 0 ? prep.conflictFiles : (payload?.files ?? []);
+        resolveInfo = [
+          `머지 해결 작업: 상위 브랜치 ticket/${parent.key}를 이 작업 폴더에 머지한 상태다.`,
+          payload?.reason === 'verify_failed'
+            ? '충돌은 없었지만 합친 결과의 verifyCommand가 실패했다. 아래 로그를 보고 고친다.'
+            : `충돌 파일: ${files.length > 0 ? files.join(', ') : '(없음)'}. 충돌 표시(<<<<<<<, =======, >>>>>>>)를 모두 없애고 양쪽의 변경 의도를 함께 살린다.`,
+          payload?.earlierKeys.length ? `먼저 머지한 티켓: ${payload.earlierKeys.join(', ')}` : '',
+          payload?.logTail ? `실패 로그 끝부분:\n${payload.logTail}` : '',
+          '`.git`에는 쓸 수 없다. commit은 서버가 만든다.',
+        ]
+          .filter((l) => l !== '')
+          .join('\n');
+      }
+    }
+
     const persona = (job.persona ?? 'impl_general') as Persona;
     const configured = String(eff.values['onConflict'] ?? 'ask') as OnConflict;
     const onConflict = effectiveOnConflict(kind, configured, ticket.origin === 'system');
@@ -431,7 +526,8 @@ export class IssueFlow {
             selfIncident: ticket.origin === 'system',
             decisionsPath,
             verifyCommand,
-            inputMaterials: this.materials(kind, ticket, project),
+            inputMaterials:
+              this.materials(kind, ticket, project) + (resolveInfo ? `\n\n${resolveInfo}` : ''),
             ...(this.o.personaDir ? { personaDir: this.o.personaDir } : {}),
           });
     if (answer && resume && !readOnly) {
@@ -536,7 +632,7 @@ export class IssueFlow {
       const kindCheck = checkKindSpecific({
         kind,
         ticketType: ticket.type,
-        hasChanges: changed.length > 0,
+        hasChanges: changed.length > 0 || resolveMode,
         noChangeReason,
         ...(kind === 'guide' ? { guideUpdate, ...guideDocFacts(cwd) } : {}),
       });
@@ -569,19 +665,31 @@ export class IssueFlow {
         outOfScope.length === 0 &&
         kindCheck.ok &&
         (!verify.ran || verify.exitCode === 0);
-      if (willCommit) {
+      // 5.3절 4번: 충돌 표시·미해결 경로가 남았으면 commit하지 않고 실패로 판정한다.
+      let unresolved: string | null = null;
+      if (willCommit && resolveMode) {
+        const chk = await conflictsResolved(this.o.gitCtx, cwd);
+        if (!chk.ok) unresolved = chk.message;
+      }
+      if (willCommit && unresolved) {
+        commit = { ok: false, message: unresolved };
+      } else if (willCommit) {
         const branch = getTicketBranch(repo, ticket.id);
         const c = await commitWorktree(this.o.gitCtx, {
           projectId: project.id,
           worktreePath: cwd,
           ...(branch ? { expectedBranch: branch.branchName } : {}),
           message: buildCommitMessage({
-            kind: kind === 'guide' ? 'guide' : 'implement_feat',
+            kind: resolveMode
+              ? 'merge_parent_into_sub'
+              : kind === 'guide'
+                ? 'guide'
+                : 'implement_feat',
             summary: kind === 'guide' ? `${ticket.title} 설치·사용 가이드` : ticket.title,
             ticketKey: ticket.key,
             runId: run.id,
           }),
-          allowEmpty: kind === 'implement' && changed.length === 0,
+          allowEmpty: kind === 'implement' && (changed.length === 0 || resolveMode),
           ticketId: ticket.id,
           runId: run.id,
           origin: 'server',
@@ -832,11 +940,15 @@ export class IssueFlow {
       case 'impl_plan':
         return this.onPlanned(ticket, outcome);
       case 'implement':
-        return this.onImplemented(ticket, outcome);
+        return this.onImplemented(ticket);
       case 'guide':
         return this.onGuided(ticket, outcome);
       case 'merge':
         return this.onMerged(ticket, outcome);
+      case 'merge_sub':
+        return this.onSubMerged(ticket, outcome);
+      case 'merge_sub_resolve':
+        return this.onSubResolve(ticket, outcome);
     }
   }
 
@@ -897,64 +1009,181 @@ export class IssueFlow {
     );
   }
 
-  private async onImplemented(
-    ticket: TicketRow,
-    o: Extract<Outcome, { kind: 'implement' }>,
-  ): Promise<void> {
+  /** 09 4.3절: 하위 구현이 끝나면 `merge_sub` 작업을 등록한다. 머지가 끝나기 전에는 `implementing`이다. */
+  private onImplemented(ticket: TicketRow): void {
     if (ticket.type !== 'subtask' || !ticket.parentId) return;
-    const parent = getTicket(this.repo, ticket.parentId);
+    this.core.tx((r) => {
+      if (getActiveJobForTicket(r, ticket.id)) return;
+      enqueueJob(r, {
+        projectId: ticket.projectId,
+        ticketId: ticket.id,
+        kind: 'merge_sub',
+        resource: 'other',
+      });
+    });
+  }
+
+  // ───────── merge_sub(하위 → 상위) ─────────
+
+  private async runMergeSub(ctx: JobContext): Promise<JobResult> {
+    const { repo } = this;
+    const job = ctx.job;
+    const child = getTicket(repo, job.ticketId);
+    const parent = child?.parentId ? getTicket(repo, child.parentId) : undefined;
+    const project = child ? getProject(repo, child.projectId) : undefined;
+    if (!child || !parent || !project) return this.fail('티켓 또는 프로젝트를 찾을 수 없음');
+    const eff = this.settings(project, child);
+    const parentWt = await this.ensureWorktree(parent, project, eff);
+    if (!parentWt.ok) return this.fail(`상위 worktree 준비 실패: ${parentWt.message}`);
+    const childBranch = getTicketBranch(repo, child.id);
+    if (!childBranch) return this.fail('하위 브랜치 기록이 없음');
+    const git = this.o.gitCtx.git;
+    const verifyCommand = String(eff.values['verifyCommand'] ?? '').trim();
+    const timeout = this.timeoutMs(eff);
+    const maxRetries = Number(eff.values['maxRetries'] ?? 2);
+
+    const res = await mergeSubIntoParent(this.o.gitCtx, {
+      projectId: project.id,
+      projectDir: project.folderPath,
+      parentWorktree: parentWt.path,
+      parentKey: parent.key,
+      parentId: parent.id,
+      childKey: child.key,
+      childId: child.id,
+      message: buildCommitMessage({
+        kind: 'merge_sub',
+        summary: child.title,
+        ticketKey: child.key,
+      }),
+      ...(verifyCommand !== ''
+        ? {
+            runVerify: async (dir: string): Promise<CheckOutcome> => {
+              const r = await this.runCommand(ctx, dir, verifyCommand, timeout);
+              return r.code === 0 && !r.timedOut
+                ? { ok: true }
+                : { ok: false, logTail: tailLines(r.tail, 200) };
+            },
+          }
+        : {}),
+    });
+    if (ctx.abortKind()) {
+      return { status: 'interrupted', reason: ctx.abortKind() === 'cancel' ? 'cancel' : 'stop' };
+    }
+    if (res.ok) {
+      let pushWarning: string | null = null;
+      if (!res.resumed) {
+        const remote = await hasOrigin(git, project.folderPath);
+        const push = await pushTicketBranch(this.o.gitCtx, {
+          remote,
+          cwd: project.folderPath,
+          ticketKey: parent.key,
+          ticketId: parent.id,
+        });
+        if (!push.ok) pushWarning = push.message;
+      }
+      this.pending.set(job.id, {
+        kind: 'merge_sub',
+        mergeSha: res.mergeSha,
+        resumed: res.resumed,
+        pushWarning,
+      });
+      return { status: 'succeeded' };
+    }
+    if (res.reason === 'conflict' || res.reason === 'verify_failed') {
+      // 19 4.4절: 자동 해결 횟수가 maxRetries를 넘으면 T-C-06.
+      const next = child.autoFixCount + 1;
+      if (next > maxRetries) {
+        return this.fail(
+          `머지 해결을 ${maxRetries}회 시도했으나 실패했습니다(${res.reason}). ${res.message}${
+            res.files ? `\n파일: ${res.files.join(', ')}` : ''
+          }${res.logTail ? `\n${res.logTail}` : ''}`,
+        );
+      }
+      const actual = (
+        await git.run(
+          parentWt.path,
+          [
+            'diff',
+            '--name-only',
+            `refs/heads/ticket/${parent.key}...refs/heads/${childBranch.branchName}`,
+          ],
+          { allowFailure: true },
+        )
+      ).stdout
+        .split('\n')
+        .filter(Boolean);
+      const earlier = await this.earlierMergedKeys(parentWt.path, parent.key, child.key);
+      this.pending.set(job.id, {
+        kind: 'merge_sub_resolve',
+        reason: res.reason,
+        files: res.files ?? [],
+        logTail: res.logTail ?? '',
+        actualFiles: actual,
+        earlierKeys: earlier,
+      });
+      return { status: 'succeeded' };
+    }
+    // precondition·parent_moving·paused·git_error: 자동 해결 대상이 아니다.
+    return this.fail(
+      `${res.message}${res.files ? `\n파일: ${res.files.join(', ')}` : ''}`,
+      res.reason === 'git_error' && job.retryCount < maxRetries,
+    );
+  }
+
+  /** 상위 브랜치에 먼저 머지된 하위 티켓 키(최신순, 최대 5개) */
+  private async earlierMergedKeys(
+    cwd: string,
+    parentKey: string,
+    childKey: string,
+  ): Promise<string[]> {
+    const r = await this.o.gitCtx.git.run(
+      cwd,
+      ['log', '-n', '30', '--merges', '--format=%B%x01', `refs/heads/ticket/${parentKey}`],
+      { allowFailure: true },
+    );
+    const keys: string[] = [];
+    for (const rec of r.stdout.split('\x01')) {
+      const m = /^Ticket: (\S+)$/m.exec(rec);
+      if (m && m[1] !== childKey && !keys.includes(m[1]!)) keys.push(m[1]!);
+      if (keys.length >= 5) break;
+    }
+    return keys;
+  }
+
+  /** merge_sub 성공: 하위 티켓을 `done`으로 바꾸고 하위 브랜치를 정리한다(4.3절 5·6단계). */
+  private async onSubMerged(
+    ticket: TicketRow,
+    o: Extract<Outcome, { kind: 'merge_sub' }>,
+  ): Promise<void> {
+    const parent = ticket.parentId ? getTicket(this.repo, ticket.parentId) : undefined;
     const project = parent ? getProject(this.repo, parent.projectId) : undefined;
     if (!parent || !project) return;
-    const git = this.o.gitCtx.git;
     const childBranch = getTicketBranch(this.repo, ticket.id);
-    const parentBranch = getTicketBranch(this.repo, parent.id);
-    if (!childBranch || !parentBranch?.worktreePath) {
-      this.apply(ticket.id, { type: 'run_failed', retriesLeft: false });
-      return;
-    }
-    // 04 4.3절: 하위 브랜치를 상위 브랜치에 `--no-ff`로 합친다(상위 worktree, 프로젝트별 직렬 구간).
-    const merged = await this.o.gitCtx.mutex.run(project.id, async () => {
-      const parentWt = parentBranch.worktreePath as string;
-      const r = await git.run(
-        parentWt,
-        [
-          'merge',
-          '--no-ff',
-          '-m',
-          buildCommitMessage({
-            kind: 'merge_sub',
-            summary: ticket.title,
-            ticketKey: ticket.key,
-          }),
-          childBranch.branchName,
-        ],
-        { allowFailure: true },
-      );
-      if (r.code !== 0) {
-        await git.run(parentWt, ['merge', '--abort'], { allowFailure: true });
-        return { ok: false as const, message: `${r.stderr}\n${r.stdout}`.trim().slice(0, 500) };
-      }
-      const sha = (await git.run(parentWt, ['rev-parse', 'HEAD'])).stdout.trim();
-      updateTicketBranch(this.repo, parent.id, { headCommit: sha });
-      return { ok: true as const, sha };
-    });
-    if (!merged.ok) {
-      this.apply(ticket.id, { type: 'run_failed', retriesLeft: false }, undefined, (r) =>
-        this.core.systemComment(
-          r,
-          ticket.id,
-          `상위 브랜치 머지에 실패했습니다: ${merged.message}`,
-          'error',
-        ),
-      );
-      return;
-    }
     const done = this.apply(
       ticket.id,
       { type: 'subtask_done', verifyPassed: true, mergedToParent: true },
       undefined,
       (r) => {
-        markPlanItemDone(r, ticket.id, o.commitSha);
+        markPlanItemDone(r, ticket.id, childBranch?.headCommit ?? null);
+        updateTicket(r, ticket.id, { autoFixCount: 0 });
+        if (o.resumed) {
+          createComment(r, {
+            ticketId: ticket.id,
+            author: 'system',
+            kind: 'progress',
+            body: '머지를 이어서 진행합니다.',
+            source: 'server',
+          });
+        }
+        if (o.pushWarning) {
+          createComment(r, {
+            ticketId: parent.id,
+            author: 'system',
+            kind: 'note',
+            body: `상위 브랜치를 원격에 push하지 못했습니다: ${o.pushWarning}`,
+            source: 'server',
+          });
+        }
         createComment(r, {
           ticketId: parent.id,
           author: 'system',
@@ -965,15 +1194,73 @@ export class IssueFlow {
       },
     );
     if (!done) return;
-    await deleteMergedChildBranch(this.o.gitCtx, {
+    const del = await deleteMergedChildBranch(this.o.gitCtx, {
       projectDir: project.folderPath,
-      worktreePath: childBranch.worktreePath,
+      worktreePath: childBranch?.worktreePath ?? null,
       childKey: ticket.key,
       parentKey: parent.key,
       childId: ticket.id,
       childDone: true,
     });
+    if (!del.ok) {
+      this.core.tx((r) =>
+        this.core.systemComment(
+          r,
+          ticket.id,
+          `하위 브랜치를 삭제하지 못해 보존합니다: ${del.message}`,
+          'note',
+        ),
+      );
+    }
     this.maybeFinishChildren(parent.id);
+  }
+
+  /** merge_sub 충돌·검증 실패: `error` 코멘트, 횟수·`changeFiles` 갱신, 같은 하위 티켓의 해결 run 등록(5.3절). */
+  private onSubResolve(
+    ticket: TicketRow,
+    o: Extract<Outcome, { kind: 'merge_sub_resolve' }>,
+  ): void {
+    const parent = ticket.parentId ? getTicket(this.repo, ticket.parentId) : undefined;
+    if (!parent) return;
+    this.core.tx((r) => {
+      const cur = getTicket(r, ticket.id);
+      if (!cur) return;
+      const merged = new Set<string>(JSON.parse(cur.changeFilesJson ?? '[]') as string[]);
+      for (const f of [...o.actualFiles, ...o.files]) merged.add(f);
+      updateTicket(r, ticket.id, {
+        autoFixCount: cur.autoFixCount + 1,
+        changeFilesJson: JSON.stringify([...merged]),
+      });
+      createComment(r, {
+        ticketId: ticket.id,
+        author: 'system',
+        kind: 'error',
+        body:
+          o.reason === 'conflict'
+            ? `상위 브랜치 머지 충돌: ${o.files.join(', ')}${
+                o.earlierKeys.length > 0 ? `\n먼저 머지한 티켓: ${o.earlierKeys.join(', ')}` : ''
+              }\n충돌 해결 작업을 이어서 실행합니다.`
+            : `상위 브랜치와 합친 결과의 verifyCommand가 실패했습니다.\n${o.logTail}\n수정 작업을 이어서 실행합니다.`,
+        source: 'server',
+      });
+      const payload: ResolvePayload = {
+        resolve: {
+          reason: o.reason,
+          files: o.files,
+          logTail: o.logTail,
+          parentKey: parent.key,
+          earlierKeys: o.earlierKeys,
+        },
+      };
+      enqueueJob(r, {
+        projectId: cur.projectId,
+        ticketId: cur.id,
+        kind: 'implement',
+        resource: 'ai',
+        persona: assignPersona('implement', { ticketPersona: cur.persona }),
+        payload,
+      });
+    });
   }
 
   /** 8.3절: 모든 하위 티켓이 끝났으면 상위를 `merging`으로 넘기고 머지 작업을 등록한다. */

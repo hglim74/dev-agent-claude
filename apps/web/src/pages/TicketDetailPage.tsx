@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { ReactNode } from 'react';
 import { Link, useParams } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { STATUS_LABELS, isTerminalStatus, personaLabel } from '@devserver/shared';
+import { STATUS_LABELS, SUBTASK_PERSONAS, isTerminalStatus, personaLabel } from '@devserver/shared';
 import type { TicketAction } from '@devserver/shared';
 import { isApiError } from '../api/errors';
 import { qk } from '../api/query-keys';
@@ -270,6 +270,51 @@ function TabPanel(props: { tab: Tab; ticket: Ticket }): ReactNode {
   );
 }
 
+/** 18 4.4절: 관리자는 하위 티켓의 역할만 바꾼다. 다음 run부터 새 역할·새 세션으로 실행된다. */
+function PersonaSelect(props: { ticket: Ticket }): ReactNode {
+  const { ticket: t } = props;
+  const { client } = useSession();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const change = async (value: string): Promise<void> => {
+    if (value === t.persona) return;
+    setBusy(true);
+    try {
+      await client.patch(
+        `/tickets/${encodeURIComponent(t.key)}`,
+        { persona: value },
+        { ifMatch: t.etag },
+      );
+      toast.success(ko.ticketDetail.personaChanged);
+      void qc.invalidateQueries({ queryKey: qk.ticket(t.key) });
+      void qc.invalidateQueries({ queryKey: ['comment'] });
+    } catch (e) {
+      toast.error(isApiError(e) ? e.message : ko.states.networkError);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <select
+        aria-label={ko.ticketDetail.persona}
+        value={t.persona ?? ''}
+        disabled={busy}
+        onChange={(e) => void change(e.target.value)}
+      >
+        {t.persona ? null : <option value="">{ko.tickets.none}</option>}
+        {SUBTASK_PERSONAS.map((p) => (
+          <option key={p} value={p}>
+            {personaLabel(p)}
+          </option>
+        ))}
+      </select>{' '}
+      <small>{ko.ticketDetail.personaHint}</small>
+    </>
+  );
+}
+
 function Props(props: { ticket: Ticket }): ReactNode {
   const { ticket: t } = props;
   const rows: [string, ReactNode][] = [
@@ -300,7 +345,18 @@ function Props(props: { ticket: Ticket }): ReactNode {
     [ko.ticketDetail.origin, ko.tickets.origin[t.origin] ?? t.origin],
   ];
   if (t.type === 'subtask') {
-    rows.push([ko.ticketDetail.persona, t.persona ? personaLabel(t.persona) : ko.tickets.none]);
+    rows.push([
+      ko.ticketDetail.persona,
+      isTerminalStatus(t.status) ? (
+        t.persona ? (
+          personaLabel(t.persona)
+        ) : (
+          ko.tickets.none
+        )
+      ) : (
+        <PersonaSelect key="persona" ticket={t} />
+      ),
+    ]);
     rows.push([ko.ticketDetail.changeFiles, t.changeFiles?.join(', ') ?? ko.ticketDetail.unknown]);
   }
   rows.push(

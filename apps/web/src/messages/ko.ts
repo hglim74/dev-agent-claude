@@ -497,6 +497,8 @@ export const ko = {
     updated: '수정',
     origin: '생성 주체',
     persona: '담당 역할',
+    personaChanged: '역할을 바꿨습니다. 다음 실행부터 적용됩니다.',
+    personaHint: '다음 실행부터 새 역할·새 세션으로 진행합니다.',
     changeFiles: '변경 파일',
     unknown: '알 수 없음 — 순서대로 실행',
     tabs: {

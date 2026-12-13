@@ -712,3 +712,22 @@ export function listActiveJobsByProject(deps: RepoDeps, projectId: string): JobR
     .orderBy(asc(jobs.createdAt), asc(jobs.id))
     .all();
 }
+
+/** 18 4.4절: 관리자가 하위 티켓 역할을 바꾸면 아직 시작하지 않은 작업의 역할도 바꾼다(실행 중인 run은 그대로, 다음 run부터 적용). */
+export function setQueuedJobPersona(
+  deps: RepoDeps,
+  ticketId: string,
+  persona: JobRow['persona'],
+): number {
+  return deps.db
+    .update(jobs)
+    .set({ persona })
+    .where(
+      and(
+        eq(jobs.ticketId, ticketId),
+        eq(jobs.resource, 'ai'),
+        or(eq(jobs.state, 'queued'), eq(jobs.state, 'waiting')),
+      ),
+    )
+    .run().changes;
+}

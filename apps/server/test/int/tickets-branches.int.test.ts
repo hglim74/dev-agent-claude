@@ -306,6 +306,12 @@ describe('티켓 변경 분기', () => {
       });
       expect(ok.statusCode, ok.body).toBe(200);
       expect(ok.json().ticket.changeFiles).toEqual(['a.ts']);
+      // 18 4.4절: 역할 변경은 system 코멘트 1건(ACC-AGT-2)
+      const roleNotes = e.s.db.sqlite
+        .prepare(`SELECT body FROM comments WHERE ticket_id = ? AND body LIKE '역할 변경:%'`)
+        .all(sub.id) as { body: string }[];
+      expect(roleNotes).toHaveLength(1);
+      expect(roleNotes[0]?.body).toContain('(관리자)');
       expect((await patch(e, sub.key, { changeFiles: null })).json().ticket.changeFiles).toBeNull();
       expect((await patch(e, sub.key, { persona: 'impl_backend' })).statusCode).toBe(200);
       setCols(e, sub.id, { status: 'implementing' });

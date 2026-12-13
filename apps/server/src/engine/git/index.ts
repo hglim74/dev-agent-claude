@@ -9,3 +9,4 @@ export * from './merge.js';
 export * from './push.js';
 export * from './branch-cleanup.js';
 export * from './recovery.js';
+export * from './merge-sub.js';

@@ -1,4 +1,5 @@
 import {
+  type Persona,
   IMMUTABLE_TICKET_FIELDS,
   KANBAN_COLUMNS,
   SUBTASK_PERSONAS,
@@ -43,7 +44,9 @@ import {
   type TicketFilter,
   type TicketPatch,
   type TicketRow,
+  setQueuedJobPersona,
 } from '../db/repos/index.js';
+import { roleChangeComment } from '../engine/persona/index.js';
 import { AttachmentStore, type IncomingFile } from './attachment-store.js';
 import {
   ticketExtras,
@@ -520,6 +523,15 @@ export class TicketService {
             if (labelsChanged) setLabels(r, ticket.id, patch.labels!);
             const touched =
               labelsChanged && Object.keys(d).length === 0 ? updateTicket(r, ticket.id, {}) : t;
+            if (d.persona !== undefined) {
+              setQueuedJobPersona(r, ticket.id, d.persona);
+              this.core.systemComment(
+                r,
+                ticket.id,
+                roleChangeComment(ticket.persona as Persona | null, d.persona as Persona),
+                'note',
+              );
+            }
             for (const c of changes) {
               appendTicketEvent(r, {
                 ticketId: ticket.id,
