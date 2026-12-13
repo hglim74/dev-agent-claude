@@ -66,7 +66,7 @@ describe('앱 골격', () => {
     const dlg = await screen.findByRole('dialog', { name: '프로젝트를 선택해 주세요' });
     await user.click(within(dlg).getByRole('button', { name: 'shop-app' }));
     expect(await screen.findByRole('heading', { name: 'spec 문서' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /대시보드/ })).toHaveAttribute('href', '/p/shop');
+    expect(within(nav).getByRole('link', { name: /대시보드/ })).toHaveAttribute('href', '/p/shop');
   });
 
   it('검색창이 티켓키면 상세로 이동한다', async () => {

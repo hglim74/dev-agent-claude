@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNull, ne } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, like, ne } from 'drizzle-orm';
 import {
   gitCommits,
   specApprovals,
@@ -201,4 +201,54 @@ export function listActiveSpecApprovals(deps: RepoDeps, projectId: string): Spec
     .from(specApprovals)
     .where(and(eq(specApprovals.projectId, projectId), isNull(specApprovals.supersededAt)))
     .all();
+}
+
+export function getCommit(
+  deps: RepoDeps,
+  projectId: string,
+  sha: string,
+): GitCommitRow | undefined {
+  return deps.db
+    .select()
+    .from(gitCommits)
+    .where(and(eq(gitCommits.projectId, projectId), eq(gitCommits.sha, sha)))
+    .get();
+}
+
+/** 해시 접두어(16진수 7자 이상)로 찾은 기록 */
+export function findCommitsByPrefix(
+  deps: RepoDeps,
+  projectId: string,
+  prefix: string,
+): GitCommitRow[] {
+  return deps.db
+    .select()
+    .from(gitCommits)
+    .where(
+      and(eq(gitCommits.projectId, projectId), like(gitCommits.sha, `${prefix.toLowerCase()}%`)),
+    )
+    .limit(5)
+    .all();
+}
+
+/** "티켓 없음" commit을 티켓에 연결한다(06 7.2절, DB에만 저장). 이미 연결돼 있으면 false */
+export function linkCommitToTicket(
+  deps: RepoDeps,
+  projectId: string,
+  sha: string,
+  ticketId: string,
+): boolean {
+  return (
+    deps.db
+      .update(gitCommits)
+      .set({ ticketId, linkSource: 'manual' })
+      .where(
+        and(
+          eq(gitCommits.projectId, projectId),
+          eq(gitCommits.sha, sha),
+          isNull(gitCommits.ticketId),
+        ),
+      )
+      .run().changes === 1
+  );
 }

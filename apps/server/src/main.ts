@@ -435,6 +435,7 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
         systemRepoPath: env.SYSTEM_REPO_PATH,
         releaseDir,
         env,
+        specSyncMs: 5 * 60_000,
         ...(o.ai ? { ai: o.ai } : {}),
       },
       ...(o.sseTimers ? { sseTimers: o.sseTimers } : {}),

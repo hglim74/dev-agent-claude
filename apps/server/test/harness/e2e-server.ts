@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -27,7 +28,14 @@ import {
   getTicket,
   updateTicket,
   setSetting,
+  recordCommit,
+  upsertTicketBranch,
 } from '../../src/db/repos/index.js';
+import { SystemGitCli } from '../../src/adapters/git/git-cli.js';
+import {
+  collectSpecTargets,
+  createSpecApprovalRequest,
+} from '../../src/workflows/spec/approval.js';
 import { Masker, collectServerEnvSecrets } from '../../src/config/index.js';
 import { createAdminAccount } from '../../src/http/auth/account.js';
 import { totpCode } from '../../src/http/auth/totp.js';
@@ -308,6 +316,122 @@ async function main(): Promise<void> {
       });
       touch(getTicket(repo, t.id)!);
       return { approvalId: a.id, commitSha: a.commitSha };
+    },
+    /** spec 문서가 있는 git 저장소를 프로젝트 폴더에 만든다(ACC-SPEC-1·2). */
+    specRepo: (b) => {
+      const dir = path.join(projectsDir, String(b.project));
+      const git = (...a: string[]): string =>
+        execFileSync(
+          'git',
+          ['-C', dir, '-c', 'user.name=e2e', '-c', 'user.email=e2e@example.invalid', ...a],
+          {
+            encoding: 'utf8',
+          },
+        );
+      git('init', '-q', '-b', 'main');
+      git('config', 'user.name', 'e2e');
+      git('config', 'user.email', 'e2e@example.invalid');
+      fs.mkdirSync(path.join(dir, 'spec'), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'spec/README.md'), '# 색인\n\n- `spec/auth.md`\n');
+      fs.writeFileSync(
+        path.join(dir, 'spec/auth.md'),
+        '# 인증\n\n로그인 5회 실패 시 잠금\n\n```mermaid\ngraph TD; A-->B;\n```\n',
+      );
+      git('add', '-A');
+      git('commit', '-q', '-m', 'docs(spec): 초기 문서\n\nSpec-Action: write\n');
+      return { head: git('rev-parse', 'HEAD').trim() };
+    },
+    /** 승인 대기 `new_dev` 티켓과 worktree·브랜치 변경·승인 요청을 만든다. */
+    specTicket: async (b) => {
+      const p = server.db.sqlite
+        .prepare('SELECT id, folder_path AS dir FROM projects WHERE slug = ?')
+        .get(b.project) as { id: string; dir: string } | undefined;
+      if (!p) throw new Error(`프로젝트 없음: ${b.project}`);
+      let t = createTicket(repo, {
+        projectId: p.id,
+        type: 'new_dev',
+        title: b.title ?? '새 기능',
+        origin: 'admin',
+      });
+      t = updateTicket(repo, t.id, { status: 'spec_approval', waitingFor: 'approval' });
+      const wt = path.join(root, 'worktrees', `${b.project}-${t.key}`);
+      const g = (cwd: string, ...a: string[]): string =>
+        execFileSync(
+          'git',
+          ['-C', cwd, '-c', 'user.name=e2e', '-c', 'user.email=e2e@example.invalid', ...a],
+          {
+            encoding: 'utf8',
+          },
+        );
+      g(p.dir, 'worktree', 'add', '-q', '-b', `ticket/${t.key}`, wt, 'main');
+      const base = g(wt, 'rev-parse', 'HEAD').trim();
+      fs.writeFileSync(
+        path.join(wt, 'spec/auth.md'),
+        '# 인증\n\n로그인 3회 실패 시 잠금\n\n```mermaid\ngraph TD; A-->B;\n```\n',
+      );
+      g(wt, 'add', '-A');
+      g(
+        wt,
+        'commit',
+        '-q',
+        '-m',
+        `docs(spec): 잠금 횟수 변경 [${t.key}]\n\nTicket: ${t.key}\nSpec-Action: write\n`,
+      );
+      const head = g(wt, 'rev-parse', 'HEAD').trim();
+      upsertTicketBranch(repo, {
+        ticketId: t.id,
+        branchName: `ticket/${t.key}`,
+        worktreePath: wt,
+        baseCommit: base,
+        headCommit: head,
+        state: 'active',
+      });
+      const tg = await collectSpecTargets(new SystemGitCli(), wt, 'main');
+      const ap = createSpecApprovalRequest(repo, t, {
+        commitSha: tg.commitSha,
+        targets: tg.targets,
+      });
+      touch(getTicket(repo, t.id)!);
+      return { key: t.key, id: t.id, approvalId: ap.id, commitSha: tg.commitSha };
+    },
+    /** 티켓의 수정을 기본 브랜치에 반영한 것처럼 commit한다(ACC-SPEC-2). */
+    specMerge: (b) => {
+      const t = need(b.ticket);
+      const p = server.db.sqlite
+        .prepare('SELECT folder_path AS dir FROM projects WHERE id = ?')
+        .get(t.projectId) as {
+        dir: string;
+      };
+      fs.writeFileSync(path.join(p.dir, String(b.path)), String(b.content));
+      const g = (...a: string[]): string =>
+        execFileSync(
+          'git',
+          ['-C', p.dir, '-c', 'user.name=e2e', '-c', 'user.email=e2e@example.invalid', ...a],
+          {
+            encoding: 'utf8',
+          },
+        );
+      g('add', '-A');
+      g(
+        'commit',
+        '-q',
+        '-m',
+        `docs(spec): ${b.summary} [${t.key}]\n\nTicket: ${t.key}\nSpec-Action: write\n`,
+      );
+      const sha = g('rev-parse', 'HEAD').trim();
+      recordCommit(repo, {
+        projectId: t.projectId,
+        sha,
+        ticketId: t.id,
+        runId: null,
+        linkSource: 'server',
+        origin: 'server',
+        isMerge: 0,
+        onDefaultBranch: 1,
+        subject: `docs(spec): ${b.summary} [${t.key}]`,
+        committedAt: clock.now(),
+      });
+      return { sha };
     },
     /** 끝난 run 1건과 원본 로그 파일을 만든다(ACC-LOG-1·2, ACC-TKT-2). */
     run: (b) => {

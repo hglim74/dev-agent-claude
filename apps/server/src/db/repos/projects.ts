@@ -228,3 +228,20 @@ export function setProjectRemote(
     .where(eq(projects.id, id))
     .run();
 }
+
+/** 외부 수정 감지 결과(06 10절): 마지막 동기화 commit·시각·실패 사유 */
+export function setProjectSync(
+  deps: RepoDeps,
+  id: string,
+  v: { lastSyncedCommit?: string | null; syncError: string | null },
+): void {
+  deps.db
+    .update(projects)
+    .set({
+      syncedAt: deps.clock.now(),
+      syncError: v.syncError,
+      ...(v.lastSyncedCommit !== undefined ? { lastSyncedCommit: v.lastSyncedCommit } : {}),
+    })
+    .where(eq(projects.id, id))
+    .run();
+}

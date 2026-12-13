@@ -1503,3 +1503,193 @@ input[type='checkbox'] {
     padding: 8px 0;
   }
 }
+
+/* spec 문서·편집·이력·diff·승인 (S-09, S-14~16) */
+.spec-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  align-items: center;
+  margin-bottom: 0.75rem;
+}
+.spec-layout {
+  display: grid;
+  grid-template-columns: 280px minmax(0, 1fr);
+  gap: 1rem;
+}
+.spec-tree {
+  overflow: auto;
+  max-height: 75vh;
+}
+.spec-tree-list {
+  margin: 0;
+  padding-inline-start: 0.75rem;
+}
+.spec-tree-item {
+  display: block;
+  width: 100%;
+  text-align: start;
+  background: none;
+  border: 0;
+  padding: 0.35rem 0.25rem;
+  cursor: pointer;
+  color: inherit;
+}
+.spec-tree-item[aria-current='page'] {
+  font-weight: 700;
+  background: var(--surface-2, rgba(127, 127, 127, 0.15));
+}
+.spec-doc-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 240px;
+  gap: 1rem;
+}
+.spec-doc .markdown {
+  overflow-wrap: anywhere;
+}
+.spec-doc .markdown table,
+.spec-doc .markdown pre {
+  display: block;
+  overflow-x: auto;
+  max-width: 100%;
+}
+.spec-side {
+  font-size: 0.9rem;
+}
+.spec-comment.resolved {
+  opacity: 0.6;
+}
+.spec-status-approved {
+  background: #d6f0dc;
+  color: #14532d;
+}
+.spec-status-deprecated {
+  background: #e5e7eb;
+  color: #374151;
+}
+.broken-link {
+  color: #b91c1c;
+  text-decoration: line-through;
+}
+.spec-editor {
+  width: 100%;
+  min-height: 55vh;
+  font-family: ui-monospace, monospace;
+}
+.spec-edit-panes {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1rem;
+}
+.spec-edit-panes > [hidden] {
+  display: block !important;
+}
+.spec-conflict-cols {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1rem;
+}
+.spec-edit-tabs {
+  display: none;
+}
+.diff-file {
+  border: 1px solid rgba(127, 127, 127, 0.4);
+  margin-bottom: 0.75rem;
+}
+.diff-file-head {
+  width: 100%;
+  text-align: start;
+  background: rgba(127, 127, 127, 0.12);
+  border: 0;
+  padding: 0.4rem 0.6rem;
+  cursor: pointer;
+  color: inherit;
+}
+.diff-line {
+  display: flex;
+  gap: 0.5rem;
+  font-family: ui-monospace, monospace;
+  font-size: 0.85rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.diff-add {
+  background: rgba(34, 197, 94, 0.18);
+}
+.diff-del {
+  background: rgba(239, 68, 68, 0.18);
+}
+.diff-hunk,
+.diff-meta {
+  color: #6b7280;
+}
+.diff-no {
+  min-width: 3rem;
+  text-align: end;
+  background: none;
+  border: 0;
+  color: inherit;
+  opacity: 0.7;
+  cursor: pointer;
+}
+.diff-no:disabled {
+  cursor: default;
+}
+.diff-split {
+  display: block;
+}
+.diff-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+.approval-body {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  gap: 1rem;
+}
+.approval-actions {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: end;
+  justify-content: flex-end;
+  padding: 0.75rem 0;
+  background: var(--bg, #fff);
+}
+@media (max-width: 1023px) {
+  .spec-doc-body,
+  .approval-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 767px) {
+  .spec-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .spec-edit-tabs {
+    display: flex;
+  }
+  .spec-edit-panes,
+  .spec-conflict-cols {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .spec-edit-panes > [hidden] {
+    display: none !important;
+  }
+  .diff-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .approval-actions {
+    position: fixed;
+    inset-inline: 0;
+    bottom: 0;
+    padding-inline: 1rem;
+    background: var(--bg, #fff);
+    border-top: 1px solid rgba(127, 127, 127, 0.4);
+  }
+  .approval {
+    padding-bottom: 6rem;
+  }
+}

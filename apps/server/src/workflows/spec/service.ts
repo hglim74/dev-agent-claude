@@ -4,6 +4,8 @@ import { loadEffectiveSettings } from '../../config/effective.js';
 import type { RepoDeps } from '../../db/repos/deps.js';
 import {
   findTicketByKey,
+  getComment,
+  listAnchorsByPath,
   findTicketByKeyAnywhere,
   getTicket,
   listActiveSpecApprovals,
@@ -95,6 +97,29 @@ const SPEC_ACTIONS: ReadonlySet<string> = new Set([
   'restore',
   'external',
 ]);
+
+/** 06 4.3절: 웹 편집이 가능한 티켓 상태 */
+export function specEditability(
+  ticket: { status: string; waitingFor: string } | null,
+  category: SpecDocument['category'],
+  atCommit = false,
+): { editable: boolean; reason: string | null } {
+  if (atCommit) return { editable: false, reason: '과거 버전은 편집할 수 없습니다.' };
+  if (!ticket) return { editable: false, reason: '기본 브랜치는 직접 편집할 수 없습니다. 수정 요청을 사용하세요.' };
+  if (category === 'decisions' || category === 'asset') {
+    return { editable: false, reason: '이 파일은 웹에서 편집할 수 없습니다.' };
+  }
+  const { status, waitingFor } = ticket;
+  const answering = waitingFor === 'answer' || waitingFor === 'action';
+  const ok =
+    category === 'guide'
+      ? (status === 'documenting' && answering) || status === 'spec_approval'
+      : status === 'spec_approval' ||
+        ((status === 'spec_writing' || status === 'spec_review') && answering);
+  return ok
+    ? { editable: true, reason: null }
+    : { editable: false, reason: '지금 티켓 상태에서는 편집할 수 없습니다. 수정 요청을 사용하세요.' };
+}
 
 export class SpecService {
   private readonly blobs = new Map<string, string>();
@@ -431,21 +456,25 @@ export class SpecService {
   // ---- 파일 ----
 
   private editability(c: RefCtx, doc: SpecDocument, atCommit: boolean): { editable: boolean; reason: string | null } {
-    if (atCommit) return { editable: false, reason: '과거 버전은 편집할 수 없습니다.' };
-    if (!c.ticket) return { editable: false, reason: '기본 브랜치는 직접 편집할 수 없습니다. 수정 요청을 사용하세요.' };
-    if (doc.category === 'decisions' || doc.category === 'asset') {
-      return { editable: false, reason: '이 파일은 웹에서 편집할 수 없습니다.' };
-    }
-    const { status, waitingFor } = c.ticket;
-    const answering = waitingFor === 'answer' || waitingFor === 'action';
-    const ok =
-      doc.category === 'guide'
-        ? (status === 'documenting' && answering) || status === 'spec_approval'
-        : status === 'spec_approval' ||
-          ((status === 'spec_writing' || status === 'spec_review') && answering);
-    return ok
-      ? { editable: true, reason: null }
-      : { editable: false, reason: '지금 티켓 상태에서는 편집할 수 없습니다. 수정 요청을 사용하세요.' };
+    return specEditability(c.ticket, doc.category, atCommit);
+  }
+
+  /** 한 문서의 현재 색인 항목(없으면 null). 편집 직후 버전·승인 상태를 응답에 담는다. */
+  async documentAt(projectRef: string, ref: string, path: string): Promise<SpecDocument | null> {
+    const c = await this.refCtx(projectRef, ref);
+    return (await this.documents(c, false)).find((d) => d.path === path) ?? null;
+  }
+
+  /** 프로젝트 폴더(기본 브랜치)의 미커밋 변경 경로(06 10절) */
+  async uncommittedPaths(projectRef: string): Promise<string[]> {
+    const c = await this.refCtx(projectRef);
+    return [...(await this.uncommitted(c))].sort();
+  }
+
+  /** 비종료 요청 티켓 중 이 경로를 바꾼 티켓 키 */
+  async revisingKeys(projectRef: string, path: string): Promise<string[]> {
+    const c = await this.refCtx(projectRef);
+    return (await this.revisingTickets(c)).filter((r) => r.paths.has(path)).map((r) => r.key);
   }
 
   private async locate(
@@ -515,9 +544,39 @@ export class SpecService {
       commitSha: l.rev,
       editable: ed.editable,
       notEditableReason: ed.reason,
-      anchors: [] as unknown[],
+      anchors: this.anchorsOf(l.c, l.path, content),
       ...(rendered ? { rendered } : {}),
     };
+  }
+
+  /** 06 4.4절: 이 문서에 붙은 검토 코멘트(그 브랜치 티켓의 것). 인용한 줄이 바뀌었으면 `stale` */
+  private anchorsOf(c: RefCtx, path: string, content: string) {
+    if (!c.ticket) return [];
+    const ticketId = c.ticket.id;
+    const lines = content.split('\n');
+    const out = [];
+    for (const a of listAnchorsByPath(this.o.repo, path)) {
+      const cm = getComment(this.o.repo, a.commentId);
+      if (!cm || cm.ticketId !== ticketId || cm.deletedAt !== null) continue;
+      const quoteGone = a.quote !== null && a.quote !== '' && !content.includes(a.quote);
+      const rangeGone =
+        a.lineStart !== null && a.lineStart > lines.length;
+      out.push({
+        commentId: cm.id,
+        ticketKey: c.ticket.key,
+        body: cm.body,
+        path: a.path,
+        commitSha: a.commitSha,
+        heading: a.heading,
+        lineStart: a.lineStart,
+        lineEnd: a.lineEnd,
+        quote: a.quote,
+        resolvedAt: a.resolvedAt,
+        stale: quoteGone || rangeGone,
+        createdAt: cm.createdAt,
+      });
+    }
+    return out;
   }
 
   async raw(projectRef: string, q: { path: string; ref?: string; commit?: string }) {

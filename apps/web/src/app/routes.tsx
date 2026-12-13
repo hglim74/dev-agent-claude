@@ -22,6 +22,10 @@ import { AccountPage } from '../pages/AccountPage';
 import { SystemPage } from '../pages/SystemPage';
 import { ResourcesPage } from '../pages/ResourcesPage';
 import { CleanupPage } from '../pages/CleanupPage';
+import { ApprovalPage } from '../pages/ApprovalPage';
+import { SpecPage } from '../pages/SpecPage';
+import { SpecEditPage } from '../pages/SpecEditPage';
+import { SpecDiffPage, SpecHistoryPage } from '../pages/SpecHistoryPage';
 import type { EventSourceFactory } from '../api/sse';
 
 // 13 2.2절 라우트. 화면은 pages/에 있고, 나머지 화면은 이후 단계 전까지 자리 표시 화면이다.
@@ -32,12 +36,6 @@ interface PlaceholderRoute {
 }
 
 export const PLACEHOLDER_ROUTES: PlaceholderRoute[] = [
-  { path: '/t/:t/approvals/:id', title: '승인' },
-  { path: '/p/:p/spec', title: 'spec 문서' },
-  { path: '/t/:t/spec/edit', title: 'spec 편집' },
-  { path: '/p/:p/spec/history', title: 'spec 이력' },
-  { path: '/p/:p/spec/diff', title: 'spec diff' },
-  { path: '/t/:t/diff', title: 'spec diff' },
   { path: '/p/:p/releases', title: '릴리즈' },
   { path: '/p/:p/releases/new', title: '릴리즈 만들기' },
   { path: '/incidents', title: '자가 장애' },
@@ -105,6 +103,12 @@ export function AppRoutes(props: { createEventSource?: EventSourceFactory }): Re
         <Route path="/system" element={<SystemPage />} />
         <Route path="/system/resources" element={<ResourcesPage />} />
         <Route path="/system/cleanup" element={<CleanupPage />} />
+        <Route path="/t/:t/approvals/:id" element={<ApprovalPage />} />
+        <Route path="/p/:p/spec" element={<SpecPage />} />
+        <Route path="/t/:t/spec/edit" element={<SpecEditPage />} />
+        <Route path="/p/:p/spec/history" element={<SpecHistoryPage />} />
+        <Route path="/p/:p/spec/diff" element={<SpecDiffPage />} />
+        <Route path="/t/:t/diff" element={<SpecDiffPage />} />
         {PLACEHOLDER_ROUTES.map((r) => (
           <Route key={r.path} path={r.path} element={<PlaceholderPage title={r.title} />} />
         ))}

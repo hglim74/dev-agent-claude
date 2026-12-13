@@ -212,6 +212,14 @@ export class ApiClient {
     return this.request<T>('POST', path, { ...o, form });
   }
 
+  putForm<T>(
+    path: string,
+    form: FormData,
+    o: Omit<RequestOptions, 'form' | 'body'> = {},
+  ): Promise<T> {
+    return this.request<T>('PUT', path, { ...o, form });
+  }
+
   put<T>(path: string, body?: unknown, o: Omit<RequestOptions, 'body'> = {}): Promise<T> {
     return this.request<T>('PUT', path, { ...o, body });
   }

@@ -30,6 +30,7 @@ import { registerOnboardingRoutes } from './onboarding.js';
 import { registerImportRoutes } from './import.js';
 import { registerSpecRoutes } from './spec.js';
 import { SpecService } from '../../workflows/spec/service.js';
+import { SpecEditService } from '../../workflows/spec/edit.js';
 import { ImportService } from '../../workflows/import.js';
 
 export interface TicketApiDeps {
@@ -87,6 +88,8 @@ export interface ProjectApiOptions {
   env: Partial<ServerEnv>;
   masterKey?: Buffer;
   masker?: Masker;
+  /** 외부 수정 5분 주기 감지 간격(ms). 없으면 주기 감지를 켜지 않는다(06 10절). */
+  specSyncMs?: number;
   /** `claude_init` 실행기(없으면 3단계는 `503`) */
   ai?: AiAdapter;
 }
@@ -98,6 +101,7 @@ export interface ProjectApi {
   settings: SettingsService;
   secrets: SecretService | null;
   spec: SpecService;
+  specEdit: SpecEditService;
 }
 
 /** 12 4.1·4.4절 엔드포인트(프로젝트·설정·비밀정보)를 `/api/v1` 아래에 등록한다. */
@@ -179,6 +183,18 @@ export function registerProjectApi(
   if (secrets) registerSecretRoutes(api, { secrets, projects, clientIpHeader: d.clientIpHeader });
   registerImportRoutes(api, importer, projects, { clientIpHeader: d.clientIpHeader });
   const spec = new SpecService({ repo: d.repo, git: o.git, projects, ctx });
-  registerSpecRoutes(api, spec);
-  return { projects, settings, secrets, onboarding, importer, spec };
+  const specEdit = new SpecEditService({
+    repo: d.repo,
+    git: o.git,
+    projects,
+    spec,
+    ctx,
+    lockProbe: o.lockProbe,
+  });
+  if (o.specSyncMs) {
+    const stop = specEdit.startPeriodic(o.specSyncMs);
+    api.addHook('onClose', async () => stop());
+  }
+  registerSpecRoutes(api, spec, { edit: specEdit, clientIpHeader: d.clientIpHeader });
+  return { projects, settings, secrets, onboarding, importer, spec, specEdit };
 }
