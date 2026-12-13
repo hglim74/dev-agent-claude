@@ -55,7 +55,7 @@ import type {
 } from '../../engine/job-runner.js';
 import type { LimitCoordinator } from '../../engine/limit-wait.js';
 import { detectLimit } from '../../engine/limit-detect.js';
-import { readAiOutput, specImpactFlags, type ContractError } from '../../engine/output-contract.js';
+import { readAiOutput, type ContractError } from '../../engine/output-contract.js';
 import { assignPersona } from '../../engine/persona/assign.js';
 import { decideNext } from '../../engine/retry.js';
 import type { ModuleLogger } from '../../logging/index.js';
@@ -68,6 +68,12 @@ import {
 import type { WorkflowEvent } from '../events.js';
 import { Outbox, type TicketCore } from '../ticket-core.js';
 import type { WorkflowContext } from '../types.js';
+import {
+  collectSpecDiffFacts,
+  decisionsAddedSince,
+  judgeSpecApproval,
+  specMergeBase,
+} from './approval-judge.js';
 import { collectSpecTargets, createSpecApprovalRequest } from './approval.js';
 import { orderSpecPlan, validateSpecPlanGraph } from './plan.js';
 
@@ -981,18 +987,34 @@ export class SpecFlow {
     const defaultBranch = String(eff.values['git.defaultBranch'] ?? 'main');
     const t = await collectSpecTargets(this.o.gitCtx.git, cwd, defaultBranch);
 
-    // 05 9절: `new_dev`는 항상, `issue`·`enhancement`는 spec 영향 판정(9.2절)이나 반려 이력이 있으면 요청한다.
+    // 05 9절: `new_dev`는 항상, `issue`·`enhancement`는 9.2절 기준(APC-1~7)으로 판정한다.
     const impacts = [...(this.carried.get(ticket.id) ?? []), ...o.impacts];
     this.carried.delete(ticket.id);
-    const flags = specImpactFlags(impacts);
-    const diffRemains = t.targets.length > 0;
+    const mandatory = TICKET_TYPES_APPROVAL_MANDATORY.includes(cur.type);
+    const git = this.o.gitCtx.git;
+    const base = await specMergeBase(git, cwd, defaultBranch);
+    const facts = base
+      ? await collectSpecDiffFacts(git, cwd, base, 'HEAD')
+      : { files: [], changedLines: 0, addedReqIds: [], removedReqIds: [] };
+    const configured = String(eff.values['onConflict'] ?? 'ask') as 'ask' | 'pause' | 'auto';
+    const autoDecided =
+      !mandatory &&
+      base !== null &&
+      effectiveOnConflict('spec_doc', configured, cur.origin === 'system') === 'auto' &&
+      (await decisionsAddedSince(git, cwd, base));
+    const judged = judgeSpecApproval({
+      facts,
+      impacts,
+      autoDecided,
+      alwaysApprove: cur.alwaysApproveSpec === 1,
+    });
+    // 반려 이력(`specRejected`)이 있으면 재작업 결과도 사람이 다시 본다(05 10.1절).
     const approvalRequired =
-      TICKET_TYPES_APPROVAL_MANDATORY.includes(cur.type) ||
-      (diffRemains &&
-        (flags.userBehaviorChanged ||
-          flags.sensitiveChange ||
-          cur.specRejected === 1 ||
-          t.targets.some((x) => x.blobSha === null)));
+      mandatory ||
+      judged.required ||
+      (facts.files.length > 0 && cur.specRejected === 1) ||
+      t.targets.some((x) => x.blobSha === null);
+    const criteria = judged.criteria;
     this.apply(
       ticket.id,
       { type: 'review_done', approvalRequired, reviewsSkipped: o.skipped },
@@ -1010,8 +1032,18 @@ export class SpecFlow {
           createSpecApprovalRequest(r, ticket, {
             commitSha: t.commitSha,
             targets: t.targets,
+            ...(criteria.length > 0 ? { criteria } : {}),
           });
         } else {
+          // T-ISS-07: 승인을 생략하면 근거를 `system` 코멘트로 남긴다(변경이 있었을 때만).
+          if (!mandatory && facts.files.length > 0) {
+            this.core.systemComment(
+              r,
+              ticket.id,
+              `승인 생략: spec 변경(${facts.files.length}개 문서, ${facts.changedLines}줄)이 05 9.2절의 어느 기준(APC-1~7)에도 해당하지 않아 승인을 요청하지 않았습니다.`,
+              'note',
+            );
+          }
           this.registerNext(r, row);
         }
       },

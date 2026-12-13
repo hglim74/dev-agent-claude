@@ -6,7 +6,7 @@ export const ISSUE_SPEC: DevFlowSpec = {
   analysis: true,
   documenting: false,
   mandatoryApproval: false,
-  // 17 8절·05 Step 12: issue의 spec 변경 흐름은 M3(Step 47)에서 지원한다. 그 전에는 안내 후 사람에게 넘긴다.
+  // 17 8절: issue의 spec 변경 흐름은 M3(Step 47)부터 지원한다(그 전 마일스톤으로 주입하면 안내 후 사람에게 넘긴다).
   specChangeSince: 'M3',
   guideAllowsNotNeeded: false,
   ids: {

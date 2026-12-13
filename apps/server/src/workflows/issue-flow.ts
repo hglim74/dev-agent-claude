@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { enhancementGuideMaterials } from './enhancement-flow.js';
 import {
   aiOutputJsonSchema,
   normalizeImplPlan,
@@ -8,6 +9,13 @@ import {
   type AiOutputEnvelope,
   type Persona,
 } from '@devserver/shared';
+import {
+  collectSpecDiffFacts,
+  decisionsAddedSince,
+  isApprovalSpecPath,
+  judgeSpecApproval,
+} from './spec/approval-judge.js';
+import { collectSpecTargets, createSpecApprovalRequest } from './spec/approval.js';
 import type { AiAdapter } from '../adapters/ai/claude-adapter.js';
 import { buildClaudeEnv } from '../adapters/ai/build-claude-args.js';
 import type { Spawner } from '../adapters/process/spawn.js';
@@ -120,6 +128,7 @@ type Outcome =
       update: 'updated' | 'not_needed';
       reason: string;
     }
+  | { kind: 'children_check' }
   | { kind: 'merge'; mergeSha: string; pushFailed: string | null; noChanges: boolean }
   | { kind: 'merge_sub'; mergeSha: string; resumed: boolean; pushWarning: string | null }
   | {
@@ -196,7 +205,7 @@ export class IssueFlow {
     return {
       analyze: ai('analyze'),
       impl_plan: ai('impl_plan'),
-      implement: ai('implement'),
+      implement: { execute: (ctx) => this.runImplement(ctx) },
       guide: ai('guide'),
       merge: { execute: (ctx) => this.runMerge(ctx) },
       merge_sub: { execute: (ctx) => this.runMergeSub(ctx) },
@@ -398,7 +407,11 @@ export class IssueFlow {
   // ───────── AI run(analyze · impl_plan · implement) ─────────
 
   private materials(kind: AiKind, ticket: TicketRow, project: ProjectRow): string {
-    if (kind === 'guide') return guideMaterials(this.repo, ticket);
+    if (kind === 'guide') {
+      return ticket.type === 'enhancement'
+        ? enhancementGuideMaterials(this.repo, ticket)
+        : guideMaterials(this.repo, ticket);
+    }
     const parts: string[] = [`작업 유형: ${kind}`];
     parts.push(`티켓: ${ticket.key} (${ticket.type}) ${ticket.title}`);
     if (ticket.description.trim()) parts.push(`설명:\n${ticket.description}`);
@@ -426,6 +439,26 @@ export class IssueFlow {
       parts.push(`프로젝트 스택: ${project.stack}`);
     }
     return parts.join('\n\n');
+  }
+
+  /**
+   * `implement` 작업. 하위 티켓은 AI 구현 run이다. 상위 티켓의 `implement` 작업은 구현 중 spec 변경 승인(T-*-12)에서
+   * `implementing`으로 돌아올 때 등록되는 "이어가기" 작업이라 AI를 부르지 않고 하위 완료 여부만 다시 확인한다.
+   */
+  private async runImplement(ctx: JobContext): Promise<JobResult> {
+    const ticket = getTicket(this.repo, ctx.job.ticketId);
+    if (ticket && ticket.type !== 'subtask' && ticket.status === 'implementing') {
+      this.pending.set(ctx.job.id, { kind: 'children_check' });
+      return { status: 'succeeded' };
+    }
+    return this.runAi(ctx, 'implement');
+  }
+
+  private readonly subImpacts = new Map<string, unknown[]>();
+  private rememberSubImpact(ticketId: string, impact: unknown): void {
+    const a = this.subImpacts.get(ticketId) ?? [];
+    a.push(impact);
+    this.subImpacts.set(ticketId, a);
   }
 
   private async runAi(ctx: JobContext, kind: AiKind): Promise<JobResult> {
@@ -623,10 +656,19 @@ export class IssueFlow {
       }
 
       const output =
-        s.sawResult && !s.isError ? readAiOutput(kind, s, { ticketType: ticket.type }) : null;
+        s.sawResult && !s.isError
+          ? readAiOutput(kind, s, {
+              ticketType: ticket.type,
+              // 08 6.2절: 구현 run이 spec/을 바꿨으면 specImpact(APC-4·5)가 필요하다.
+              specChanged: changed.some(isApprovalSpecPath),
+            })
+          : null;
       const data = output?.ok
         ? (output.value.data as Record<string, unknown> | undefined)
         : undefined;
+      if (kind === 'implement' && output?.ok && changed.some(isApprovalSpecPath)) {
+        this.rememberSubImpact(ticket.id, data?.['specImpact']);
+      }
       const noChangeReason = str(data?.['noChangeReason']);
       const guideUpdate = data?.['guideUpdate'] === 'not_needed' ? 'not_needed' : 'updated';
       const kindCheck = checkKindSpecific({
@@ -943,6 +985,8 @@ export class IssueFlow {
         return this.onImplemented(ticket);
       case 'guide':
         return this.onGuided(ticket, outcome);
+      case 'children_check':
+        return this.maybeFinishChildren(ticket.id);
       case 'merge':
         return this.onMerged(ticket, outcome);
       case 'merge_sub':
@@ -1212,7 +1256,67 @@ export class IssueFlow {
         ),
       );
     }
+    if (await this.requestSpecApprovalAfterSubMerge(parent, ticket, o.mergeSha)) return;
     this.maybeFinishChildren(parent.id);
+  }
+
+  /**
+   * 05 9.2절·19 4.3절: 하위 티켓을 상위에 머지한 결과(`P..M`)에서 spec이 바뀌었고 승인 기준에 해당하면
+   * 상위를 `spec_approval`로 보낸다(T-NEW-09·T-ISS-12·T-ENH-12). 승인 전에는 다음 단계로 넘어가지 않는다.
+   * 승인 요청을 만들었으면 true.
+   */
+  private async requestSpecApprovalAfterSubMerge(
+    parent: TicketRow,
+    child: TicketRow,
+    mergeSha: string,
+  ): Promise<boolean> {
+    const cur = getTicket(this.repo, parent.id);
+    if (!cur || !['implementing', 'documenting'].includes(cur.status)) return false;
+    const wt = getTicketBranch(this.repo, parent.id)?.worktreePath;
+    const project = getProject(this.repo, parent.projectId);
+    if (!wt || !project) return false;
+    const git = this.o.gitCtx.git;
+    const p = (
+      await git.run(wt, ['rev-parse', `${mergeSha}^1`], { allowFailure: true })
+    ).stdout.trim();
+    if (!p) return false;
+    const facts = await collectSpecDiffFacts(git, wt, p, mergeSha);
+    const impacts = this.subImpacts.get(child.id) ?? [];
+    this.subImpacts.delete(child.id);
+    if (facts.files.length === 0) return false;
+    const eff = this.settings(project, cur);
+    const configured = String(eff.values['onConflict'] ?? 'ask') as 'ask' | 'pause' | 'auto';
+    const autoDecided =
+      effectiveOnConflict('implement', configured, cur.origin === 'system') === 'auto' &&
+      (await decisionsAddedSince(git, wt, p, mergeSha));
+    const judged = judgeSpecApproval({
+      facts,
+      impacts,
+      autoDecided,
+      alwaysApprove: cur.alwaysApproveSpec === 1,
+    });
+    if (!judged.required) {
+      this.core.tx((r) =>
+        this.core.systemComment(
+          r,
+          parent.id,
+          `승인 생략: ${child.key}의 spec 변경(${facts.files.length}개 문서, ${facts.changedLines}줄)이 05 9.2절의 어느 기준(APC-1~7)에도 해당하지 않습니다.`,
+          'note',
+        ),
+      );
+      return false;
+    }
+    const defaultBranch = String(eff.values['git.defaultBranch'] ?? 'main');
+    const t = await collectSpecTargets(git, wt, defaultBranch);
+    const applied = this.apply(parent.id, { type: 'spec_changed' }, undefined, (r) => {
+      createSpecApprovalRequest(r, parent, {
+        commitSha: t.commitSha,
+        targets: t.targets,
+        returnStatus: cur.status as 'implementing' | 'documenting',
+        criteria: judged.criteria,
+      });
+    });
+    return Boolean(applied);
   }
 
   /** merge_sub 충돌·검증 실패: `error` 코멘트, 횟수·`changeFiles` 갱신, 같은 하위 티켓의 해결 run 등록(5.3절). */

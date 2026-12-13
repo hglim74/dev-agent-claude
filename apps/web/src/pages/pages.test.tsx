@@ -288,7 +288,7 @@ describe('티켓 생성 (S-06)', () => {
   it('지원하지 않는 유형은 비활성이고, 제목이 없으면 보내지 않는다', async () => {
     const user = userEvent.setup();
     const { calls } = renderApp('/p/shop/tickets/new', PROJECTS);
-    expect(await screen.findByRole('radio', { name: /추가 개발/ })).toBeDisabled();
+    expect(await screen.findByRole('radio', { name: /추가 개발/ })).toBeEnabled();
     expect(screen.getByRole('radio', { name: /신규 개발/ })).toBeEnabled();
     expect(screen.getByRole('radio', { name: /신규 개발/ })).toBeChecked();
     await user.click(screen.getByRole('button', { name: '티켓 만들기' }));

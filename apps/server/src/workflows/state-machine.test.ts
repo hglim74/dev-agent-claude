@@ -782,13 +782,21 @@ describe('이슈 T-ISS-01~17 [FR-TKT-1~9·FR-WF-1·2]', () => {
     rejects(ND('analyzing'), { type: 'analysis_result', verdict: 'no_change' }, {}, 'not_allowed');
     rejects(IS('planning'), { type: 'analysis_result', verdict: 'no_change' }, {}, 'not_allowed');
   });
-  it('M3 전 issue의 change_needed는 waitingFor=action + 안내 코멘트', () => {
-    for (const ctx of [{}, { milestone: 'M1' as const }, { milestone: 'M2' as const }]) {
+  it('M3 전 마일스톤이면 issue의 change_needed는 waitingFor=action + 안내 코멘트', () => {
+    for (const ctx of [{ milestone: 'M1' as const }, { milestone: 'M2' as const }]) {
       run(IS('analyzing'), { type: 'analysis_result', verdict: 'change_needed' }, ctx, {
         rule: 'T-ISS-02',
         waiting: 'action',
         hold: 'failed',
         effects: ['comment'],
+      });
+    }
+  });
+  it('M3부터(기본값 포함) issue의 change_needed는 spec_writing으로 간다(T-ISS-02)', () => {
+    for (const ctx of [{}, { milestone: 'M3' as const }]) {
+      run(IS('analyzing'), { type: 'analysis_result', verdict: 'change_needed' }, ctx, {
+        rule: 'T-ISS-02',
+        status: 'spec_writing',
       });
     }
   });

@@ -67,7 +67,7 @@ describe('ticket-types', () => {
     expect(isTicketTypeSupported('new_dev', 'M1')).toBe(false);
     expect(isTicketTypeSupported('release', 'M3')).toBe(false);
     expect(isTicketTypeSupported('release', 'M4')).toBe(true);
-    expect(CURRENT_MILESTONE).toBe('M2');
+    expect(CURRENT_MILESTONE).toBe('M3');
   });
 });
 

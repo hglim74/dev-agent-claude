@@ -11,6 +11,7 @@ import {
   type SpecApprovalRow,
   type TicketRow,
 } from '../../db/repos/index.js';
+import { describeCriteria, type ApcId } from './approval-judge.js';
 
 // 06 8절(FR-SPEC-11): 승인 상태는 파일이 아니라 "경로 + blob 해시" 내용에 대한 기록이다.
 // 이 모듈은 승인 요청 대상 계산, 요청 생성, 승인 시 기록, 재승인·승계, 무효화를 맡는다.
@@ -72,6 +73,8 @@ export function createSpecApprovalRequest(
     targets: readonly SpecApprovalTarget[];
     returnStatus?: ApprovalRow['returnStatus'];
     runId?: string | null;
+    /** 05 9.2절: 해당한 조건부 승인 기준 ID */
+    criteria?: readonly ApcId[];
   },
 ): ApprovalRow {
   const list = input.targets.map((t) => `- ${t.path}${t.blobSha === null ? ' (삭제)' : ''}`);
@@ -79,6 +82,9 @@ export function createSpecApprovalRequest(
     `spec 승인을 요청합니다(${input.commitSha.slice(0, 8)}).`,
     input.targets.length > 0 ? `대상 문서 ${input.targets.length}개:` : '대상 문서가 없습니다.',
     ...list,
+    ...(input.criteria && input.criteria.length > 0
+      ? [`승인이 필요한 이유: ${describeCriteria(input.criteria)}`]
+      : []),
   ].join('\n');
   const { comment } = createComment(r, {
     ticketId: ticket.id,
@@ -91,6 +97,7 @@ export function createSpecApprovalRequest(
       approvalKind: 'spec',
       commitSha: input.commitSha,
       paths: input.targets.map((t) => t.path),
+      ...(input.criteria && input.criteria.length > 0 ? { criteria: [...input.criteria] } : {}),
     },
   });
   return createApproval(r, {

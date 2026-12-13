@@ -414,7 +414,7 @@ export class TicketCore {
 const EFFECT_COMMENT: Record<string, string> = {
   spec_rejected: 'spec이 반려되어 다시 작성합니다. 반려 사유는 다음 run의 프롬프트에 포함됩니다.',
   release_rejected: '릴리즈 승인이 반려되었습니다. 입력을 확인하고 "다시 시작"하세요.',
-  approval_skipped: '설정에 따라 승인 요청을 생략하고 계획 단계로 넘어갑니다.',
+  approval_skipped: '승인 요청을 생략하고 계획 단계로 넘어갑니다.',
   failed: '작업이 실패했습니다. 로그를 확인한 뒤 "재시도" 또는 "취소"하세요.',
   push_failed: '원격 저장소 push에 실패했습니다. 인증·네트워크를 확인한 뒤 "재시도"하세요.',
   release_target_changed: '대상이 변경되어 승인 요청을 만료했습니다.',

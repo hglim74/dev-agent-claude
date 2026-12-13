@@ -46,7 +46,7 @@ export function isTicketTypeSupported(type: TicketType, milestone: Milestone): b
 }
 
 /** 이 서버 빌드가 지원하는 마일스톤. 구현이 진행되며 올린다. */
-export const CURRENT_MILESTONE: Milestone = 'M2';
+export const CURRENT_MILESTONE: Milestone = 'M3';
 
 export const SPEC_VERDICTS = ['change_needed', 'no_change', 'no_action'] as const;
 export type SpecVerdict = (typeof SPEC_VERDICTS)[number];
