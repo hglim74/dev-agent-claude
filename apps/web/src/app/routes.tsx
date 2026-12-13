@@ -4,7 +4,6 @@ import { LoginPage } from '../auth/LoginPage';
 import { loginPathFor } from '../auth/safe-next';
 import { useSession } from '../auth/session';
 import { NotFoundPage, PlaceholderPage, Skeleton, ErrorState } from '../components/states';
-import { ko } from '../messages/ko';
 import { AppShell } from './AppShell';
 import { ConnectionProvider } from './connection';
 import { KanbanPage } from '../pages/KanbanPage';
@@ -18,6 +17,11 @@ import { ProjectsPage } from '../pages/ProjectsPage';
 import { ImportPage, NewProjectPage, SetupWizardPage } from '../pages/WizardPages';
 import { GlobalSettingsPage, ProjectSettingsPage } from '../pages/SettingsPage';
 import { AuditLogPage, DeliveryLogPage, ProjectLogsPage } from '../pages/LogsPage';
+import { NotificationsPage } from '../pages/NotificationsPage';
+import { AccountPage } from '../pages/AccountPage';
+import { SystemPage } from '../pages/SystemPage';
+import { ResourcesPage } from '../pages/ResourcesPage';
+import { CleanupPage } from '../pages/CleanupPage';
 import type { EventSourceFactory } from '../api/sse';
 
 // 13 2.2절 라우트. 화면은 pages/에 있고, 나머지 화면은 이후 단계 전까지 자리 표시 화면이다.
@@ -36,11 +40,6 @@ export const PLACEHOLDER_ROUTES: PlaceholderRoute[] = [
   { path: '/t/:t/diff', title: 'spec diff' },
   { path: '/p/:p/releases', title: '릴리즈' },
   { path: '/p/:p/releases/new', title: '릴리즈 만들기' },
-  { path: '/notifications', title: ko.nav.notifications },
-  { path: '/account', title: ko.nav.accountSecurity },
-  { path: '/system', title: ko.nav.system },
-  { path: '/system/resources', title: '자원·병렬 실행' },
-  { path: '/system/cleanup', title: '디스크 정리' },
   { path: '/incidents', title: '자가 장애' },
   { path: '/t/:t/apply', title: '운영 반영' },
 ];
@@ -101,6 +100,11 @@ export function AppRoutes(props: { createEventSource?: EventSourceFactory }): Re
         <Route path="/projects/:p/setup" element={<SetupWizardPage />} />
         <Route path="/p/:p/settings" element={<ProjectSettingsPage />} />
         <Route path="/settings" element={<GlobalSettingsPage />} />
+        <Route path="/notifications" element={<NotificationsPage />} />
+        <Route path="/account" element={<AccountPage />} />
+        <Route path="/system" element={<SystemPage />} />
+        <Route path="/system/resources" element={<ResourcesPage />} />
+        <Route path="/system/cleanup" element={<CleanupPage />} />
         {PLACEHOLDER_ROUTES.map((r) => (
           <Route key={r.path} path={r.path} element={<PlaceholderPage title={r.title} />} />
         ))}

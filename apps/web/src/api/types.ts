@@ -534,3 +534,144 @@ export interface SecretStatus {
   certSha256: string | null;
   updatedAt: number | null;
 }
+
+// ── 알림·계정·시스템·자원·디스크 정리(12 11절) ───────────────
+
+export interface NotificationItem {
+  id: string;
+  event: string;
+  projectId: string | null;
+  ticketId: string | null;
+  ticketKey: string | null;
+  commentId: string | null;
+  title: string;
+  link: string;
+  readAt: number | null;
+  createdAt: number;
+}
+
+export interface PushSubscriptionItem {
+  id: string;
+  deviceLabel: string | null;
+  createdAt: number;
+  lastSuccessAt: number | null;
+}
+
+export interface AuthSession {
+  id: string;
+  userAgent: string | null;
+  ip: string | null;
+  createdAt: number;
+  lastSeenAt: number;
+  expiresAt: number;
+  current: boolean;
+}
+
+export type HelperState = 'ok' | 'not_installed' | 'error';
+
+export interface SystemStatusFull extends SystemStatus {
+  aiBlocked: { reason: string; since: number } | null;
+  running: { ai: number; build: number };
+  max: { ai: number; build: number };
+  queued: number;
+  tools: { name: string; ok: boolean; version?: string | null; message?: string | null }[];
+  helpers: { rootd: HelperState; updater: HelperState; monitor: HelperState };
+  version: { tag: string | null; commit: string | null };
+  warnings: { code: string; message: string }[];
+  lastBackup: { at: number; ok: boolean; sizeBytes: number } | null;
+  checkedAt: number | null;
+}
+
+export interface ResourceSnapshot {
+  sampledAt: number | null;
+  memory: {
+    availableGiB: number | null;
+    effectiveGiB: number | null;
+    assign: number;
+    pause: number;
+    emergency: number;
+    resume: number;
+  };
+  load: { value: number | null; cpuCount: number; assign: number; pause: number; resume: number };
+  disk: { freeGb: number | null; blocked: boolean; assign: number; pause: number; resume: number };
+  slots: { ai: { running: number; max: number }; build: { running: number; max: number } };
+  paused: {
+    ticketKey: string;
+    jobId: string;
+    ticketId: string;
+    pause: {
+      cause: string | null;
+      detail: { value: number; threshold: number } | null;
+      stage: string | null;
+      pausedAt: number | null;
+      pauseCount: number;
+      promotedAt: number | null;
+    };
+  }[];
+  queuedByReason: Record<string, number>;
+}
+
+export interface CleanupRunRecord {
+  id: string;
+  triggerKind: string;
+  autoDelete: boolean;
+  startFreeGb: number | null;
+  endFreeGb: number | null;
+  targetGb: number | null;
+  freedBytes: number;
+  result: string | null;
+  scannedAt: number | null;
+  scanPartial: boolean;
+  startedAt: number;
+  endedAt: number | null;
+}
+
+export interface CleanupItemRecord {
+  id: string;
+  runId: string;
+  rule: string;
+  path: string;
+  projectId: string | null;
+  sizeBytes: number;
+  modifiedAt: number | null;
+  inode: number | null;
+  state: string;
+  reason: string | null;
+  approvedBy: string | null;
+  approvedAt: number | null;
+  removable: boolean;
+  impact: string;
+}
+
+export interface CleanupStatus {
+  freeGb: number | null;
+  startGb: number;
+  targetGb: number;
+  autoDelete: boolean;
+  currentRun: CleanupRunRecord | null;
+  lastRun: CleanupRunRecord | null;
+  nextAutoAt: number | null;
+  candidates: { count: number; totalBytes: number; scannedAt: number | null; partial: boolean };
+  rootd: HelperState | string;
+}
+
+export interface CleanupCandidates {
+  runId: string | null;
+  scannedAt: number | null;
+  expiresAt: number | null;
+  partial: boolean;
+  items: CleanupItemRecord[];
+}
+
+export interface CleanupPreview {
+  computedAt: number;
+  estimatedBytes: number;
+  items: {
+    rule: string;
+    path: string;
+    projectId: string | null;
+    sizeBytes: number;
+    willDelete: boolean;
+    skipReason: string | null;
+  }[];
+}

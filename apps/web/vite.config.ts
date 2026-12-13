@@ -37,6 +37,8 @@ export default defineConfig({
         // API·상태 점검은 앱 셸 대체 응답 대상이 아니다.
         navigateFallbackDenylist: [/^\/api\//, /^\/healthz/],
         runtimeCaching: [],
+        // 13 7절: 푸시 표시·알림 클릭 이동은 public/push-sw.js가 맡는다.
+        importScripts: ['/push-sw.js'],
         cleanupOutdatedCaches: true,
       },
     }),

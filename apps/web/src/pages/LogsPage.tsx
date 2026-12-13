@@ -60,7 +60,11 @@ function PeriodSelect(props: { value: PeriodKey; onChange: (v: PeriodKey) => voi
   );
 }
 
-function LoadMore(props: { hasNext: boolean; fetching: boolean; onMore: () => void }): ReactNode {
+export function LoadMore(props: {
+  hasNext: boolean;
+  fetching: boolean;
+  onMore: () => void;
+}): ReactNode {
   if (!props.hasNext) return null;
   return (
     <button type="button" className="btn" disabled={props.fetching} onClick={props.onMore}>

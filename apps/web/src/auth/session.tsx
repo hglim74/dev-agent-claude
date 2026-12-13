@@ -12,6 +12,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import type { ApiClient } from '../api/client';
 import { isApiError } from '../api/errors';
 import { qk } from '../api/query-keys';
+import { disablePush } from '../lib/push';
 import type { SessionInfo } from '../api/types';
 
 // 세션 상태: `GET /session`이 진실의 원천이고 `csrfToken`을 클라이언트에 건넨다(13 4절 4항).
@@ -95,6 +96,8 @@ export function SessionProvider(props: { client: ApiClient; children: ReactNode 
 
   const logout = useCallback(async () => {
     try {
+      // 13 7절: 로그아웃하면 이 기기의 푸시 구독을 지운다(세션이 있을 때 먼저 서버 구독을 삭제).
+      await disablePush(client);
       await client.post<void>('/auth/logout');
     } finally {
       // 4절 7항: 로그아웃하면 임시 저장을 모두 지운다.

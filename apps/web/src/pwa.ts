@@ -8,6 +8,13 @@ let needed = false;
 
 export function initPwa(): void {
   if (updateSW || !('serviceWorker' in navigator)) return;
+  // 알림 클릭 때 서비스 워커가 직접 이동하지 못하면 메시지로 경로를 보낸다(같은 출처 경로만).
+  navigator.serviceWorker.addEventListener('message', (ev: MessageEvent) => {
+    const d = ev.data as { type?: unknown; link?: unknown } | null;
+    if (d?.type === 'navigate' && typeof d.link === 'string' && /^\/(?![/\\])/.test(d.link)) {
+      window.location.assign(d.link);
+    }
+  });
   updateSW = registerSW({
     onNeedRefresh() {
       needed = true;

@@ -1407,3 +1407,99 @@ input[type='checkbox'] {
     z-index: 1;
   }
 }
+
+/* ── 알림·계정·시스템·자원·디스크 정리(Step 37) ─────────────── */
+.card {
+  border: 1px solid var(--border, #d0d7de);
+  border-radius: 8px;
+  padding: 12px 16px;
+  margin: 12px 0;
+}
+.btn-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin: 8px 0;
+}
+.switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+}
+.notif-list .notif {
+  border-bottom: 1px solid var(--border, #d0d7de);
+}
+.notif-btn {
+  all: unset;
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 12px 4px;
+  min-height: 44px;
+  cursor: pointer;
+}
+.notif-unread .notif-btn {
+  font-weight: 600;
+}
+.system-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0;
+}
+.resource-tiles {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.resource-value {
+  font-size: 1.4rem;
+  margin: 4px 0;
+}
+.level-pause {
+  color: #b42318;
+}
+.level-assign {
+  color: #b54708;
+}
+.resource-row {
+  padding: 8px 0;
+}
+.cleanup-table .path-cell {
+  word-break: break-all;
+}
+.cleanup-bar {
+  position: sticky;
+  bottom: 0;
+  padding: 8px 0;
+  background: var(--bg, #fff);
+}
+.path-list {
+  max-height: 40vh;
+  overflow: auto;
+  word-break: break-all;
+}
+.recovery-codes {
+  columns: 2;
+}
+@media (max-width: 767px) {
+  .resource-tiles {
+    grid-template-columns: 1fr;
+  }
+  .cleanup-table thead {
+    position: absolute;
+    left: -9999px;
+  }
+  .cleanup-table,
+  .cleanup-table tbody,
+  .cleanup-table tr,
+  .cleanup-table td {
+    display: block;
+  }
+  .cleanup-table tr {
+    border-bottom: 1px solid var(--border, #d0d7de);
+    padding: 8px 0;
+  }
+}
