@@ -83,7 +83,7 @@
 
 ### M2 spec 관리·신규 개발
 - [x] Step 41: spec 색인·트리·렌더링·버전·diff
-- [ ] Step 42: spec 생성 4단계와 승인·반려
+- [x] Step 42: spec 생성 4단계와 승인·반려
 - [ ] Step 43: spec 편집·복원·외부 수정과 spec·승인 화면
 - [ ] Step 44: 신규 개발 흐름과 설치·사용 가이드
 - [ ] Step 45: 구현 계획 역할·하위 티켓 병렬·merge_sub

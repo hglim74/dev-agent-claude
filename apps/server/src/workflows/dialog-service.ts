@@ -1,3 +1,4 @@
+import { recordSpecApprovals } from './spec/approval.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { AnswerRequest } from '@devserver/shared';
@@ -523,6 +524,7 @@ export class DialogService {
       ) {
         throw svcError('already_decided', '이미 처리된 승인 요청입니다.');
       }
+      if (a0.kind === 'spec') recordSpecApprovals(r, a0, t.projectId, userId);
       this.advanceAfterDecision(r, t, a0, 'approve', userId, outbox);
     });
     this.core.flush(outbox);
@@ -628,7 +630,9 @@ export class DialogService {
         : decision === 'approve'
           ? ({ type: 'release_approve' } as const)
           : ({ type: 'release_reject', note: reason } as const);
-    this.core.applyTransition(r, t, event, ctx, { userId, outbox });
+    const res = this.core.applyTransition(r, t, event, ctx, { userId, outbox });
+    // 05 4절: spec 승인(→ `planning`)·반려(→ `spec_writing`) 뒤 다음 단계 작업을 등록한다.
+    if (a.kind === 'spec' && res.row.waitingFor === 'none') this.core.ensureJob(r, res.row);
   }
 
   // ---------------- 첨부 ----------------

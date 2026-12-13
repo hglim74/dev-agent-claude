@@ -36,6 +36,7 @@ import type { ResourceStatusProvider } from './resources/monitor.js';
 import type { ExecutorMap } from './engine/job-runner.js';
 import { TicketCore } from './workflows/ticket-core.js';
 import { IssueFlow } from './workflows/issue-flow.js';
+import { SpecFlow } from './workflows/spec/generate.js';
 import { PausedWorktrees, ProjectGitMutex } from './engine/git/index.js';
 import { createQueueBridge, createScriptLockHooks } from './workflows/queue-bridge.js';
 import {
@@ -248,6 +249,27 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
             limits: () => (supervisor as QueueSupervisor).limitCoordinator,
           })
         : null;
+      // 06 5절: spec 생성 4단계(문서 계획→문서별 작성→충돌 검사→최적화)와 승인 요청 생성.
+      const specFlow = o.ai
+        ? new SpecFlow({
+            core,
+            ai: o.ai,
+            gitCtx: { git, mutex: new ProjectGitMutex(), paused: new PausedWorktrees(), repo },
+            dataRoot: env.DATA_ROOT,
+            homeDir,
+            log: serverLog.module('workflows'),
+            limits: () => (supervisor as QueueSupervisor).limitCoordinator,
+          })
+        : null;
+      const issueHooks = flow?.hooks();
+      const specHooks = specFlow?.hooks();
+      const flowHooks =
+        issueHooks && specHooks
+          ? {
+              onJobEnded: (...a: Parameters<NonNullable<typeof issueHooks.onJobEnded>>) =>
+                (SpecFlow.owns(a[0].kind) ? specHooks : issueHooks).onJobEnded?.(...a),
+            }
+          : {};
       supervisor = new QueueSupervisor({
         repo,
         onShutdown: () => scriptLocks.releaseAll(),
@@ -262,8 +284,8 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
         log: queueLog,
         procs,
         bus,
-        executors: { ...flow?.executors(), ...o.executors },
-        runnerHooks: { ...bridge.runnerHooks, ...flow?.hooks() },
+        executors: { ...flow?.executors(), ...specFlow?.executors(), ...o.executors },
+        runnerHooks: { ...bridge.runnerHooks, ...flowHooks },
         recoveryHooks: bridge.recoveryHooks,
         graceMs: o.graceMs,
       });
