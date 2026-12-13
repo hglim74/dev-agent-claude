@@ -300,10 +300,14 @@ describe('티켓 생성·조회(12 5.1·5.2절) [FR-TKT-1~9·11~17]', () => {
       });
       const c = new Client(s);
       await c.login(clock);
-      const r = await c.post('/projects/shop/tickets', { type: 'new_dev', title: 'x' });
+      // M2: `new_dev`는 허용, `enhancement`(M3)는 아직 거부한다.
+      const r = await c.post('/projects/shop/tickets', { type: 'enhancement', title: 'x' });
       expect(r.statusCode).toBe(422);
       expect(
         (await c.post('/projects/shop/tickets', { type: 'issue', title: 'x' })).statusCode,
+      ).toBe(201);
+      expect(
+        (await c.post('/projects/shop/tickets', { type: 'new_dev', title: 'x' })).statusCode,
       ).toBe(201);
     } finally {
       await s.stop();

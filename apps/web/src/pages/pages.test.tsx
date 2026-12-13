@@ -288,8 +288,9 @@ describe('티켓 생성 (S-06)', () => {
   it('지원하지 않는 유형은 비활성이고, 제목이 없으면 보내지 않는다', async () => {
     const user = userEvent.setup();
     const { calls } = renderApp('/p/shop/tickets/new', PROJECTS);
-    expect(await screen.findByRole('radio', { name: /신규 개발/ })).toBeDisabled();
-    expect(screen.getByRole('radio', { name: /이슈/ })).toBeChecked();
+    expect(await screen.findByRole('radio', { name: /추가 개발/ })).toBeDisabled();
+    expect(screen.getByRole('radio', { name: /신규 개발/ })).toBeEnabled();
+    expect(screen.getByRole('radio', { name: /신규 개발/ })).toBeChecked();
     await user.click(screen.getByRole('button', { name: '티켓 만들기' }));
     expect(await screen.findByText(/제목을 입력해 주세요/)).toBeInTheDocument();
     expect(calls.some((c) => c.method === 'POST')).toBe(false);
@@ -308,7 +309,7 @@ describe('티켓 생성 (S-06)', () => {
     await user.click(screen.getByRole('button', { name: '티켓 만들기' }));
     expect(await screen.findByText('설명입니다', {}, { timeout: 4000 })).toBeInTheDocument();
     const post = calls.find((c) => c.method === 'POST')!;
-    expect(post.body).toMatchObject({ type: 'issue', title: '새 티켓', priority: 'medium' });
+    expect(post.body).toMatchObject({ type: 'new_dev', title: '새 티켓', priority: 'medium' });
     expect(post.headers['Idempotency-Key']).toBeTruthy();
     expect(await screen.findByText('SHOP-15를 만들었습니다')).toBeInTheDocument();
   });

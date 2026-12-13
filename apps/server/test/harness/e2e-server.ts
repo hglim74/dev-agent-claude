@@ -250,6 +250,11 @@ async function main(): Promise<void> {
       const t = updateTicket(repo, cur.id, {
         ...(b.status ? { status: b.status } : {}),
         ...(b.waitingFor ? { waitingFor: b.waitingFor } : {}),
+        ...(b.status === 'done'
+          ? { resolution: 'completed' as const, completedAt: clock.now() }
+          : b.status === 'canceled'
+            ? { resolution: 'canceled' as const, completedAt: clock.now() }
+            : {}),
       });
       touch(t);
       return { ok: true };

@@ -72,6 +72,7 @@ import {
   type OnConflict,
 } from '../prompts/index.js';
 import type { WorkflowEvent } from './events.js';
+import { guideDocFacts, guideMaterials } from './new-dev-flow.js';
 import { createPlanAndSubtasks, markPlanItemDone } from './subtask.js';
 import { Outbox, type TicketCore } from './ticket-core.js';
 import type { WorkflowContext } from './types.js';
@@ -82,7 +83,7 @@ import type { WorkflowContext } from './types.js';
 // 실행기(`execute`)는 run을 돌리고 판정까지만 하고, 티켓 전이는 작업이 `jobs`에 반영된 직후(`onJobEnded`)에 한다 —
 // 그래야 다음 작업 등록(`ensureJob`)이 아직 `running`인 현재 작업과 겹치지 않는다.
 
-type AiKind = Extract<AiJobKind, 'analyze' | 'impl_plan' | 'implement'>;
+type AiKind = Extract<AiJobKind, 'analyze' | 'impl_plan' | 'implement' | 'guide'>;
 
 export interface IssueFlowOptions {
   core: TicketCore;
@@ -105,6 +106,13 @@ type Outcome =
   | { kind: 'analyze'; runId: string; data: AnalyzeData; summary: string }
   | { kind: 'impl_plan'; runId: string; data: unknown; summary: string }
   | { kind: 'implement'; runId: string; summary: string; commitSha: string | null }
+  | {
+      kind: 'guide';
+      runId: string;
+      summary: string;
+      update: 'updated' | 'not_needed';
+      reason: string;
+    }
   | { kind: 'merge'; mergeSha: string; pushFailed: string | null; noChanges: boolean };
 
 interface AnalyzeData {
@@ -143,6 +151,7 @@ export class IssueFlow {
       analyze: ai('analyze'),
       impl_plan: ai('impl_plan'),
       implement: ai('implement'),
+      guide: ai('guide'),
       merge: { execute: (ctx) => this.runMerge(ctx) },
     };
   }
@@ -324,6 +333,7 @@ export class IssueFlow {
   // ───────── AI run(analyze · impl_plan · implement) ─────────
 
   private materials(kind: AiKind, ticket: TicketRow, project: ProjectRow): string {
+    if (kind === 'guide') return guideMaterials(this.repo, ticket);
     const parts: string[] = [`작업 유형: ${kind}`];
     parts.push(`티켓: ${ticket.key} (${ticket.type}) ${ticket.title}`);
     if (ticket.description.trim()) parts.push(`설명:\n${ticket.description}`);
@@ -516,15 +526,19 @@ export class IssueFlow {
         }
       }
 
-      const output = s.sawResult && !s.isError ? readAiOutput(kind, s) : null;
+      const output =
+        s.sawResult && !s.isError ? readAiOutput(kind, s, { ticketType: ticket.type }) : null;
       const data = output?.ok
         ? (output.value.data as Record<string, unknown> | undefined)
         : undefined;
       const noChangeReason = str(data?.['noChangeReason']);
+      const guideUpdate = data?.['guideUpdate'] === 'not_needed' ? 'not_needed' : 'updated';
       const kindCheck = checkKindSpecific({
         kind,
+        ticketType: ticket.type,
         hasChanges: changed.length > 0,
         noChangeReason,
+        ...(kind === 'guide' ? { guideUpdate, ...guideDocFacts(cwd) } : {}),
       });
 
       // 검증 명령(7.2절): implement는 항상, 변경이 없으면 건너뛴다(변경 없음 사유 인정 시).
@@ -545,11 +559,11 @@ export class IssueFlow {
         verifyTail = v.tail;
       }
 
-      // commit(구현만): 서버가 한다(INH-03).
+      // commit(구현·가이드): 서버가 한다(INH-03).
       let commit: { ok: boolean; message?: string } = { ok: true };
       let commitSha: string | null = null;
       const willCommit =
-        kind === 'implement' &&
+        (kind === 'implement' || (kind === 'guide' && changed.length > 0)) &&
         output?.ok === true &&
         output.value.outcome === 'completed' &&
         outOfScope.length === 0 &&
@@ -562,12 +576,12 @@ export class IssueFlow {
           worktreePath: cwd,
           ...(branch ? { expectedBranch: branch.branchName } : {}),
           message: buildCommitMessage({
-            kind: 'implement_feat',
-            summary: ticket.title,
+            kind: kind === 'guide' ? 'guide' : 'implement_feat',
+            summary: kind === 'guide' ? `${ticket.title} 설치·사용 가이드` : ticket.title,
             ticketKey: ticket.key,
             runId: run.id,
           }),
-          allowEmpty: changed.length === 0,
+          allowEmpty: kind === 'implement' && changed.length === 0,
           ticketId: ticket.id,
           runId: run.id,
           origin: 'server',
@@ -691,7 +705,15 @@ export class IssueFlow {
               ? { kind, runId: run.id, data: env.data as AnalyzeData, summary: env.summary }
               : kind === 'impl_plan'
                 ? { kind, runId: run.id, data: env.data, summary: env.summary }
-                : { kind, runId: run.id, summary: env.summary, commitSha };
+                : kind === 'guide'
+                  ? {
+                      kind,
+                      runId: run.id,
+                      summary: env.summary,
+                      update: guideUpdate,
+                      reason: str(data?.['reason']),
+                    }
+                  : { kind, runId: run.id, summary: env.summary, commitSha };
           break;
         }
       }
@@ -811,6 +833,8 @@ export class IssueFlow {
         return this.onPlanned(ticket, outcome);
       case 'implement':
         return this.onImplemented(ticket, outcome);
+      case 'guide':
+        return this.onGuided(ticket, outcome);
       case 'merge':
         return this.onMerged(ticket, outcome);
     }
@@ -968,6 +992,30 @@ export class IssueFlow {
         };
       },
       (r, row) => this.registerNext(r, row),
+    );
+  }
+
+  /** 05 4절 T-NEW-11: 가이드 작성이 끝나면 `merging`으로 넘기고 머지 작업을 등록한다. */
+  private onGuided(ticket: TicketRow, o: Extract<Outcome, { kind: 'guide' }>): void {
+    this.apply(
+      ticket.id,
+      {
+        type: 'guide_done',
+        docsUpdated: o.update === 'updated',
+        ...(o.update === 'not_needed' ? { notNeededReason: o.reason } : {}),
+      },
+      undefined,
+      (r, row) => {
+        this.core.systemComment(
+          r,
+          ticket.id,
+          o.update === 'updated'
+            ? '설치·사용 가이드(docs/install.md, docs/usage.md)를 작성했습니다.'
+            : `가이드 갱신이 필요 없다고 판단했습니다: ${o.reason}`,
+          'progress',
+        );
+        this.registerNext(r, row);
+      },
     );
   }
 

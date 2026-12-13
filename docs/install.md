@@ -16,6 +16,8 @@
 | 8 | 명령 | `devserver admin backup` | `devserver admin restore-check <백업 폴더>`가 `integrity_check ok` |
 | 9 | 사람 | 5.11절 점검(재부팅·강제 종료·외부 접속·포트 검사·시험 프로젝트) | |
 
+설치 뒤 신규 개발을 시작하는 방법은 `docs/usage.md`를 본다.
+
 ## 백업·복구 (14 7절)
 
 - DB: UTC 0·6·12·18시, SQLite online backup. 첨부·산출물·git bundle: 매일 18:00 UTC. 위치 `backup.dir`(기본 `<dataRoot>/backups/`).

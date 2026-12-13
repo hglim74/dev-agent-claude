@@ -20,6 +20,7 @@ import {
   getLatestDecisionRequest,
   getOpenDecisionRequest,
   getPendingApproval,
+  hasApproved,
   getProject,
   getTicket,
   listDependents,
@@ -208,6 +209,8 @@ export class TicketCore {
       noActiveRuns: job?.state !== 'running' && kids.every((k) => !isRunning(r, k.id)),
       childActionWaiting: kids.some((k) => k.waitingFor === 'action'),
       hasPendingApproval: getPendingApproval(r, t.id) !== undefined,
+      // 05 9.1절: `new_dev`는 승인 기록 없이 `planning`을 벗어날 수 없다.
+      specApprovalValid: hasApproved(r, t.id, 'spec'),
       autoFixCount: t.autoFixCount,
       // Git·배포 단계(Step 18~)가 채우기 전까지는 "해당 없음"(안전한 쪽이 아니라 사용자를 막지 않는 쪽).
       mergeApplied: false,
