@@ -87,7 +87,7 @@
 - [x] Step 43: spec 편집·복원·외부 수정과 spec·승인 화면
 - [x] Step 44: 신규 개발 흐름과 설치·사용 가이드
 - [x] Step 45: 구현 계획 역할·하위 티켓 병렬·merge_sub
-- [ ] Step 46: M2 게이트 판정과 test:live 준비
+- [x] Step 46: M2 게이트 판정과 test:live 준비
 
 ### M3 워크플로우 확장·자가 수정
 - [ ] Step 47: 이슈의 spec 변경과 추가 개발 흐름
