@@ -353,7 +353,7 @@ task/
 
 위의 Bash 스크립트 3개와 별개로, 이 저장소에는 `spec/`(시작 문서 `spec/README.md`)에 정의된 **티켓 중심 개발 자동화 웹서버**가 있습니다. Node.js 22 단일 프로세스 서버(`apps/server`), React PWA(`apps/web`), 공용 타입(`packages/shared`), 운영 파일(`deploy/`)로 이루어진 npm workspaces 구조입니다. 위 Bash 스크립트는 루트에 그대로 남아 있고, 서버가 장애일 때 이어서 쓰는 대체 수단입니다(`docs/migration.md`).
 
-설치·운영은 `docs/install.md`, 사용법은 `docs/usage.md`, 마일스톤별 인수 결과는 `docs/acceptance/`를 보세요.
+설치는 대화형 설치 스크립트 `./install_devserver.bash`(단계별로 설정값을 묻고 값을 얻는 방법을 안내), 설치·운영 설명은 `docs/install.md`, 사용법은 `docs/usage.md`, 마일스톤별 인수 결과는 `docs/acceptance/`를 보세요.
 
 ## 개발·검증 명령
 

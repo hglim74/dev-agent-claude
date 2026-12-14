@@ -84,4 +84,5 @@ This one is a supervisor, not a prompt-building orchestrator — it never constr
 - 기본 검증은 `npm run verify`(lint + typecheck + `test:unit` + `test:int`). 모든 변경 뒤에 통과해야 한다. 그 밖에 `npm run build`, `npm run test:e2e`(Playwright), `npm run test:load`(부하, `seed:load` 데이터 사용), `test:sandbox`·`test:contract`·`test:live`가 있다(명령 목록은 `README.md`).
 - 시험은 실제 외부 호출·호스트 파일 삭제를 하지 않는다: 가짜 `claude`·`gh` 실행 파일, bare 저장소, 가짜 HTTP 서버를 쓰고 `Clock`·`ResourceProbe`·`DiskProbe`·`IdGen`을 주입한다(`apps/server/test/harness/`의 NB-1~8 가드). 새 시험도 이 하네스를 쓴다.
 - 의존 방향은 `http`→`workflows`→`queue`·`engine`→`adapters`·`db`. 외부 spawn·HTTP는 `adapters/`에서만, 인자 배열로 실행한다. UI 문자열은 `apps/web/src/messages/ko.ts`(한국어).
+- 호스트 설치는 루트의 `install_devserver.bash`(대화형, 15단계, `--dry-run`/`--list`/`--from-step`/`--only`)가 spec 15 5·6절을 따라 진행한다. `deploy/` 템플릿(계정 `hennylim`·`dev.devcarrot26.com`·`8720` 기준)을 `render_template`으로 치환하므로, 템플릿에 새 하드코딩 값을 넣으면 그 함수도 함께 고친다. `devserver init` 옵션이나 `server.env` 키가 바뀌면 `step_server_init`도 맞춘다.
 - 마일스톤 게이트와 판정 결과는 `docs/acceptance/M1~M4.md`, 구현 중 내린 판단은 `decisions.md`에 한 줄씩 남긴다.
