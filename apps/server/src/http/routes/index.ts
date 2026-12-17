@@ -9,6 +9,7 @@ import {
   MAX_ATTACHMENTS_PER_TARGET,
 } from '../../workflows/attachment-store.js';
 import { TicketService } from '../../workflows/ticket-service.js';
+import type { ExplainJob } from '../../workflows/dto.js';
 import { registerApprovalRoutes } from './approvals.js';
 import type { ReleaseFlow } from '../../workflows/release-flow.js';
 import { registerReleaseRoutes } from './releases.js';
@@ -47,6 +48,8 @@ export interface TicketApiDeps {
   applyReady?: () => void;
   /** 릴리즈 API(12 9절). 없으면 등록하지 않는다. */
   release?: ReleaseFlow;
+  /** 티켓 상세 `queue.blockedBy`를 실제 사유로 채우는 조회(스케줄러) */
+  explainJob?: ExplainJob;
 }
 
 export interface TicketApi {
@@ -74,6 +77,7 @@ export async function registerTicketApi(
     dataRoot: d.dataRoot,
     ...(d.git ? { git: d.git } : {}),
     ...(d.milestone ? { milestone: d.milestone } : {}),
+    ...(d.explainJob ? { explainJob: d.explainJob } : {}),
   });
   const dialog = new DialogService(tickets);
   registerTicketRoutes(api, tickets);

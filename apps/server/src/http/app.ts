@@ -12,6 +12,7 @@ import { AuthService, type AuthOptions } from './auth/service.js';
 import { registerIdempotency } from './idempotency.js';
 import type { ReleaseFlow } from '../workflows/release-flow.js';
 import { registerProjectApi, registerTicketApi, type ProjectApiOptions } from './routes/index.js';
+import type { ExplainJob } from '../workflows/dto.js';
 import { registerSystemResourcesRoute } from './routes/system-resources.js';
 import { registerCleanupRoutes } from './routes/cleanup.js';
 import { registerIncidentRoutes, type IncidentRouteDeps } from './routes/incidents.js';
@@ -58,6 +59,8 @@ export interface AppDeps {
   extraHosts?: string[];
   /** 릴리즈 API(12 9절) */
   release?: ReleaseFlow;
+  /** 티켓 상세의 막힘 사유 조회(없으면 선행 티켓 기준 기본값만) */
+  explainJob?: ExplainJob;
   extraOrigins?: string[];
   /** 있으면 `/api/v1`에 인증·CSRF·요청 제한과 `/auth/*`를 건다(11 3절). 없으면 인증 없는 골격 시험용 */
   auth?: AuthOptions;
@@ -237,6 +240,7 @@ export function buildApp(deps: AppDeps, routes?: RouteRegistrar): FastifyInstanc
             ...(deps.projectApi ? { git: deps.projectApi.git } : {}),
             ...(deps.milestone ? { milestone: deps.milestone } : {}),
             ...(deps.release ? { release: deps.release } : {}),
+            ...(deps.explainJob ? { explainJob: deps.explainJob } : {}),
             ...(deps.selfHeal?.assertApplyReady
               ? { applyReady: deps.selfHeal.assertApplyReady }
               : {}),

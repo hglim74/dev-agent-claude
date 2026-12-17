@@ -30,6 +30,7 @@ import {
 } from './limits.js';
 import { orderGroup } from './dispatch-order.js';
 import { pickTestPortSlot } from './test-ports.js';
+import { isConfigBlock } from './block-reason.js';
 
 // 08 3.3절·19 6.3절: 배정. 작업 등록·종료·재개 직후(`trigger`)와 5초 주기(`start`)로 시도한다.
 // 조건에 막힌 후보는 건너뛰고 다음 후보를 본다. 막힌 이유(`BlockReason`)는 조회 때 계산한다(`explain`).
@@ -138,6 +139,8 @@ export class Scheduler {
   private pendingTrigger = false;
   private lastAiStartAt = Number.NEGATIVE_INFINITY;
   private readonly externalNotified = new Set<string>();
+  /** 작업별 직전 막힘 사유(바뀔 때만 로그) */
+  private readonly lastBlock = new Map<string, BlockReason>();
 
   constructor(o: SchedulerOptions) {
     this.repo = o.repo;
@@ -363,6 +366,7 @@ export class Scheduler {
       const reason = this.check(c.job, s, group2Queued);
       if (reason) {
         blocked.set(c.job.id, reason);
+        this.noteBlock(c.job, reason);
         if (reason === 'external_script') this.noteExternalBlocked(c.job);
         continue;
       }
@@ -370,13 +374,29 @@ export class Scheduler {
       const job = this.begin(c.job, s);
       if (!job) {
         blocked.set(c.job.id, 'slot');
+        this.noteBlock(c.job, 'slot');
         continue;
       }
+      this.lastBlock.delete(c.job.id);
       started.push(job);
       s.running.push(job);
       if (job.resource === 'ai') this.lastAiStartAt = s.now;
     }
+    // 대기열에서 빠진 작업(취소·완료 등)의 기억을 지운다.
+    for (const id of this.lastBlock.keys()) {
+      if (!sorted.some((c) => c.job.id === id)) this.lastBlock.delete(id);
+    }
     return { started, blocked };
+  }
+
+  /** 사유가 바뀔 때만 `queue.job_blocked`를 남긴다(구성 문제는 warn, 나머지는 debug). */
+  private noteBlock(job: JobRow, reason: BlockReason): void {
+    if (this.lastBlock.get(job.id) === reason) return;
+    this.lastBlock.set(job.id, reason);
+    const fields = { jobId: job.id, kind: job.kind, ticketId: job.ticketId, reason };
+    if (isConfigBlock(reason))
+      this.log.warn('queue.job_blocked', '작업이 배정되지 못했습니다.', fields);
+    else this.log.debug('queue.job_blocked', '작업이 배정되지 못했습니다.', fields);
   }
 
   private noteExternalBlocked(job: JobRow): void {

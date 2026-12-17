@@ -351,11 +351,15 @@ export interface TicketDetailExtras {
   childWaiting: boolean;
 }
 
+/** 대기 중 작업의 실제 막힘 사유 조회(스케줄러 `explain` 기반). 막히지 않았으면 null */
+export type ExplainJob = (jobId: string) => { blockedBy: BlockedBy; detail: string } | null;
+
 /** `Ticket`의 상세 필드(12 2절). 요약 필드와 합쳐 응답한다. */
 export function ticketExtras(
   deps: RepoDeps,
   t: TicketRow,
   childWaiting: boolean,
+  explainJob?: ExplainJob,
 ): TicketDetailExtras {
   const dependsOn = listDependencies(deps, t.id);
   const open = getOpenDecisionRequest(deps, t.id);
@@ -368,6 +372,18 @@ export function ticketExtras(
     if (blocker) {
       blockedBy = 'dependency';
       blockedDetail = `선행 ${blocker.key} 대기`;
+    }
+    // 선행 티켓이 있으면 그 사유를 먼저 보인다. 없으면 스케줄러가 실제로 판정한 사유를 채운다.
+    if (!blocker) {
+      try {
+        const real = explainJob?.(job.id);
+        if (real) {
+          blockedBy = real.blockedBy;
+          blockedDetail = real.detail;
+        }
+      } catch {
+        // 사유 조회 실패는 상세 응답을 막지 않는다.
+      }
     }
   }
   return {

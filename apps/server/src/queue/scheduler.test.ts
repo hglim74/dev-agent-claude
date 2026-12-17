@@ -16,8 +16,11 @@ import { JobRunner } from '../engine/job-runner.js';
 import { ManualExecutor, makeKit, nullLog, tick, type Kit } from '../../test/harness/queue-kit.js';
 import { AI_START_INTERVAL_MS, BuildSlots, readConcurrencyLimits } from './limits.js';
 import { Scheduler, type SchedulerHooks } from './scheduler.js';
+import type { ModuleLogger } from '../logging/index.js';
 
-async function setup(opts: { hooks?: SchedulerHooks; kinds?: JobRow['kind'][] } = {}) {
+async function setup(
+  opts: { hooks?: SchedulerHooks; kinds?: JobRow['kind'][]; log?: ModuleLogger } = {},
+) {
   const k = await makeKit();
   const ex = new ManualExecutor();
   const runner = new JobRunner({ repo: k.repo, clock: k.clock, log: nullLog });
@@ -39,7 +42,7 @@ async function setup(opts: { hooks?: SchedulerHooks; kinds?: JobRow['kind'][] } 
   const scheduler = new Scheduler({
     repo: k.repo,
     clock: k.clock,
-    log: nullLog,
+    log: opts.log ?? nullLog,
     runner,
     buildSlots,
     limits: () => readConcurrencyLimits(k.repo),
@@ -434,5 +437,54 @@ describe('Scheduler 배정 조건 (08 3.3절)', () => {
   it('explain: 대기열에 없는 작업은 null', async () => {
     const { scheduler } = await setup();
     expect(scheduler.explain('nope')).toBeNull();
+  });
+});
+
+interface Line {
+  level: string;
+  event: string;
+  f: Record<string, unknown> | undefined;
+}
+
+describe('막힘 사유 로그와 티켓 상세 (Step 5)', () => {
+  function recordingLog(): { log: ModuleLogger; lines: Line[] } {
+    const lines: Line[] = [];
+    const mk =
+      (level: string) =>
+      (event: string, _m: string, f?: Record<string, unknown>): void => {
+        lines.push({ level, event, f });
+      };
+    return {
+      lines,
+      log: {
+        fatal: mk('fatal'),
+        error: mk('error'),
+        warn: mk('warn'),
+        info: mk('info'),
+        debug: mk('debug'),
+      },
+    };
+  }
+
+  it('같은 사유가 반복되면 로그 1회, 사유가 바뀌면 다시 남긴다', async () => {
+    const rec = recordingLog();
+    const { k, scheduler } = await setup({ kinds: ['analyze'], log: rec.log });
+    const p = k.project();
+    const j = k.job(k.ticket(p.id));
+    scheduler.dispatchOnce();
+    scheduler.dispatchOnce();
+    const blocked = () => rec.lines.filter((l) => l.event === 'queue.job_blocked');
+    expect(blocked()).toHaveLength(1);
+    expect(blocked()[0]).toMatchObject({
+      level: 'warn',
+      f: { jobId: j.id, reason: 'no_executor' },
+    });
+    setServerState(k.repo, 'dispatch_paused', { on: true });
+    const j2 = k.job(k.ticket(p.id), { kind: 'analyze' });
+    scheduler.dispatchOnce();
+    expect(blocked().some((l) => l.f?.reason === 'dispatch_paused' && l.level === 'debug')).toBe(
+      true,
+    );
+    expect(j2.id).toBeTruthy();
   });
 });

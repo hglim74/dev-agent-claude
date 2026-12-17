@@ -565,6 +565,9 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
       clientIpHeader: env.CLIENT_IP_HEADER,
       dataRoot: env.DATA_ROOT,
       ...(releaseApi ? { release: releaseApi } : {}),
+      ...(supervisor instanceof QueueSupervisor
+        ? { explainJob: (id: string) => (supervisor as QueueSupervisor).explainJob(id) }
+        : {}),
       ...(resourceProvider ? { resources: resourceProvider } : {}),
       cleanup: cleanupRunner,
       selfHeal: {

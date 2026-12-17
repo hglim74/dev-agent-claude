@@ -53,6 +53,7 @@ import { AttachmentStore, type IncomingFile } from './attachment-store.js';
 import {
   ticketExtras,
   ticketSummaries,
+  type ExplainJob,
   type TicketDetailExtras,
   type TicketSummaryDto,
 } from './dto.js';
@@ -147,8 +148,11 @@ export class TicketService {
 
   private readonly git: GitCli | undefined;
 
-  constructor(o: CoreOptions & { git?: GitCli }) {
+  private readonly explainJob: ExplainJob | undefined;
+
+  constructor(o: CoreOptions & { git?: GitCli; explainJob?: ExplainJob }) {
     this.git = o.git;
+    this.explainJob = o.explainJob;
     this.core = new TicketCore(o);
     this.store = new AttachmentStore(o.dataRoot, () => this.core.repo.ids.next());
   }
@@ -171,6 +175,7 @@ export class TicketService {
       r,
       t,
       kids.some((k) => k.waitingFor === 'action'),
+      this.explainJob,
     );
     return {
       ...summary!,

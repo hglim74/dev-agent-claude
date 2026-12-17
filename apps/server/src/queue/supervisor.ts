@@ -24,6 +24,7 @@ import {
 import type { ListeningPorts } from '../adapters/host/listening-ports.js';
 import { ParallelGate } from './parallel-gate.js';
 import { Scheduler, type SchedulerHooks } from './scheduler.js';
+import { explainBlockReason, type BlockExplanation } from './block-reason.js';
 
 // 02 8.3절: 서버 수명주기(`lifecycle.ts`)가 부르는 `ProcessSupervisor`의 실제 구현.
 // 복구 → 배정 시작 → (종료) 배정 중단 → SIGTERM → 유예 → SIGKILL → 중단 기록 순서를 맡는다.
@@ -211,6 +212,12 @@ export class QueueSupervisor implements ProcessSupervisor {
     const m = this.resourceMonitor;
     if (!m) return null;
     return { status: () => m.status(), queuedByReason: () => this.queuedByReason() };
+  }
+
+  /** 대기 중 작업 1건의 실제 막힘 사유(티켓 상세 `queue.blockedBy`). 막히지 않았거나 대기열에 없으면 null */
+  explainJob(jobId: string): BlockExplanation | null {
+    const reason = this.scheduler.explain(jobId);
+    return reason ? explainBlockReason(reason) : null;
   }
 
   /** 대기 중 작업의 `queue.blockedBy`(19 10절) 집계 */
