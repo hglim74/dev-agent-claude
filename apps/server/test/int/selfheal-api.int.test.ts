@@ -121,6 +121,7 @@ describe('자가 장애 API(12 11.6절)', () => {
       lockProbe: new FakeLockProbe(),
       homeDir: home,
       releaseDir: path.join(home, 'apps', 'devserver'),
+      apply: { installDir: path.join(home, 'no-updater') },
     });
     try {
       const repo = { db: s.db.db, clock, ids };
