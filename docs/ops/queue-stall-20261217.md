@@ -62,3 +62,11 @@
 - `npm ci && npm run build` 성공, `dist/build-info.json` commit=`6370e3d`(dirty=false). `devserver check`는 docker 항목(기존 호스트 문제)만 실패, 빌드 정보·샌드박스 통과. `claude.env` 권한 600.
 - `systemctl restart devserver` 후: `server.starting`의 `buildCommit=6370e3d`, `queue.executors_ready`의 kinds에 `analyze` 포함, `executors_missing`·샌드박스 실패·`ai_blocked` 없음, `/healthz` 200 `ok`.
 - 관찰(Step 4 대상): 기동 직후 `nadufit` 티켓의 `analyze` 작업에 `queue.job_started`가 5초 간격으로 반복 기록된다. 배정은 되지만 run이 유지되는지 Step 4에서 확인한다.
+
+## Step 4 운영 티켓 전이 확인 (2026-12-17 21:48~21:52 KST)
+
+- 6370e3d 반영 뒤 `nadufit` 티켓 `01MA1ZQ072MBTEYYQX9H05Z4A8`는 `open`→`analyzing`(T-ISS-01, 21:47:34)로 전이했고 `analyze` 작업 `01MA1ZQ074Y9SERCDGSWGPRRJR`에 run 3개가 생겼다. 그러나 3개 모두 `exit 1`로 실패해 T-C-06(`analyzing/action/failed`)에서 멈췄다.
+- 원인(run 로그 `stderr.log`): `Error: --json-schema is not a valid JSON Schema: no schema with key or ref "https://json-schema.org/draft/2020-12/schema"`. `aiOutputJsonSchema()`(zod `toJSONSchema`)가 넣는 `$schema`를 claude 2.1.341이 해석하지 못한다. 가짜 claude 하네스로는 드러나지 않는 실호스트 결함이다(Step 1 리허설은 `--json-schema` 없이 실행해 놓쳤다).
+- 수정: `packages/shared/src/ai-output.ts`에서 `$schema` 키를 제거(커밋 dd6acd0), 시험 추가. 실제 claude로 수정된 스키마가 오류 없이 받아들여지는 것을 확인했다.
+- 반영: DB 백업 `backups/pre-deploy-20261217-215026.sqlite` → `releases/main` ff-only `dd6acd0` → `npm ci && npm run build`(`build-info.json` commit=dd6acd0) → 재시작, `/healthz` ok.
+- 남은 일(사람): 실패한 작업은 사람이 화면의 "다시 시도"(`POST /tickets/{id}/actions/retry`, W-RETRY)를 눌러야 한다. 이 호스트에는 에이전트가 쓸 수 있는 로그인 세션이 없고 DB를 직접 고치지 않는 규칙이라 에이전트가 하지 못했다. 재시도 뒤 `analyze` run이 `succeeded`가 되고 티켓이 다음 단계(질문·승인 대기 등)로 가는지 확인한다.
