@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { BwrapRunner } from '../../src/adapters/sandbox/bwrap-runner.js';
 import { runSandboxSelfCheck } from '../../src/adapters/sandbox/self-check.js';
 import { buildClaudeArgs } from '../../src/adapters/ai/build-claude-args.js';
+import { buildAiSandboxSpec } from '../../src/adapters/ai/production.js';
 import { checkChangeScope } from '../../src/engine/change-scope.js';
 import { createWorld, sh, specFor, SECRET, type World } from './harness.js';
 
@@ -158,6 +159,26 @@ describe('ST-4: 샌드박스 접근 범위', () => {
     }).args;
     expect(a.join(' ')).toContain('--setting-sources user');
     expect(a).toContain('--strict-mcp-config');
+  });
+});
+
+describe('운영 AI 어댑터의 P-AI 명세 조립 (대기열 멈춤 수정)', () => {
+  it('buildAiSandboxSpec이 만든 명세로 실제 bwrap에서 작업 폴더만 쓰고 홈 비밀은 숨는다', () => {
+    const spec = buildAiSandboxSpec(
+      {
+        dataRoot: world.dataRoot,
+        homeDir: world.home,
+        command: 'sh',
+        baseEnv: { PATH: process.env.PATH },
+      },
+      { cwd: world.workDir, env: {}, run: { logDir: path.dirname(world.inputsDir) } },
+    );
+    expect(spec.profile).toBe('P-AI');
+    expect(spec.projectGitDir).toBe(world.gitDir);
+    expect(spec.inputsDir).toBe(world.inputsDir);
+    expect(sh(spec, 'echo ok > "$PWD/wrote.txt" && cat "$PWD/wrote.txt"').stdout.trim()).toBe('ok');
+    expect(sh(spec, '[ -e "$1" ]', world.secretPaths['~/.ssh'] as string).code).not.toBe(0);
+    expect(sh(spec, 'echo x >> "$1"', path.join(world.gitDir, 'HEAD')).code).not.toBe(0);
   });
 });
 

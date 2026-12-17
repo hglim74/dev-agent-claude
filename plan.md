@@ -51,7 +51,7 @@
 - [x] Step 3: 샌드박스 자가 점검 공용화와 기동 시 SandboxGate 연결
 - [x] Step 4: 운영 main에 AI 어댑터 주입과 실행기 등록 기동 로그
 - [x] Step 5: 스케줄러 막힘 사유 로그와 티켓 queue.blockedBy 실제 사유 노출
-- [ ] Step 6: 운영 구성으로 analyze 작업이 배정되는 통합 시험
+- [x] Step 6: 운영 구성으로 analyze 작업이 배정되는 통합 시험
 - [ ] Step 7: 전체 검증, 결정 기록, 운영 재배포 절차 문서화
 
 ### Step 1
