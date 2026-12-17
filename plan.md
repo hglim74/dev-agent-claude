@@ -1,143 +1,91 @@
-# 대기열 작업이 시작되지 않는 문제 수정 계획
+# 대기열 티켓이 '접수'에서 넘어가지 않는 문제 — 운영 반영과 실호스트 검증 계획
 
 ## 요구사항 요약
 
-- 증상: 티켓을 만든 뒤 10분이 넘어도 진행되지 않음. 다른 티켓도 진행 중이지 않음(대기열이 완전히 멈춤).
-- 요청: 현재 상태와 로그를 분석해 원인을 찾고 고치기.
+- 증상(2026-12-17 21:30 KST): 티켓을 새로 만들어도 '접수'(status `open`) 상태에서 다음 단계로 넘어가지 않는다. 앞선 수정(커밋 a153e88~65b3e62, `docs/ops/queue-stall-20261217.md`)을 마친 뒤에도 같은 증상이 남아 있다.
+- 요청: 실제로 진행되도록 고치기.
 
-## 로그·상태 분석 결과 (2026-12-17 20:49 KST 기준)
+## 현재 상태 분석 (2026-12-17 21:35 KST)
 
-운영 서버: `devserver.service`(PID 4290, 20:00:59 기동, `/home/hennylim/apps/devserver/current` → `releases/main`, 커밋 `8b4b594`), `DATA_ROOT=/home/hennylim/.local/share/devserver`.
-
-1. `logs/server/access-20261217.jsonl`: 20:06:39 `POST /projects/nadufit/tickets` 201, 20:40:42 `POST /projects/dev-agent-claude/tickets` 201. 둘 다 정상적으로 만들어졌다.
-2. `db/devserver.sqlite`의 `jobs`: 두 티켓 모두 `analyze` 작업(`resource=ai`, `persona=requirements_analyst`)이 `state=queued`, `wait_reason=NULL`, `retry_count=0`로 남아 있다. `running` 작업은 0건이고 `runs`도 생성되지 않았다.
-3. 배정을 막을 만한 다른 상태는 없다: `limit_events`에 열린 행 없음, `cleanup_locks` 없음, `server_state`에 `dispatch_paused`·`disk_blocked`·`ai_blocked` 없음.
-4. `logs/server/server-20261217.jsonl`에는 `server.starting`, `recovery.done`, `server.started`만 있다. `queue.job_started`도, 배정 오류(`queue.dispatch_failed`)도 없다. 막힌 이유를 로그로 남기는 코드가 없어서 **멈춤이 아무 흔적 없이 일어난다**.
-
-### 근본 원인
-
-- `apps/server/src/main.ts`의 운영 진입점 `main()`이 `startServer({...})`를 부를 때 **`ai`(AiAdapter)를 넘기지 않는다**(`main.ts:733-744`).
-- `startServer`는 `o.ai`가 있을 때만 `IssueFlow`·`SpecFlow`를 만든다(`main.ts:313-337`). 그래서 운영에서는 `analyze`·`plan`·`implement`·spec 작업의 실행기가 하나도 등록되지 않는다(릴리즈 실행기만 등록됨).
-- `Scheduler.check()`의 첫 조건 `if (!this.runner.canRun(job.kind)) return 'no_executor'`(`queue/scheduler.ts:246`) 때문에 모든 `analyze` 작업이 5초마다 조용히 건너뛰어진다. 대기열에서 영원히 머무는 이유가 이것이다.
-- `ClaudeCliAdapter`(`adapters/ai/claude-adapter.ts`)와 bwrap 샌드박스(`adapters/sandbox/`)는 구현돼 있다. 그러나 운영에서 둘을 이어 주는 코드(어댑터 생성, `wrapCommand`에 P-AI `SandboxSpec` 조립, `claude.env` 읽기, 기동 시 `SandboxGate`)가 없다. decisions.md의 Step 20·27 기록대로 "실행기 Step 이후"로 미뤄 둔 연결이 끝내 들어가지 않은 것이다. 같은 이유로 온보딩·가져오기의 `claude_init`도 운영에서는 503("claude 실행기가 준비되지 않았습니다")이다.
-- 덧붙여 관측성도 부족하다. 티켓 상세 `queue.blockedBy`(`workflows/dto.ts:364-372`)는 `dependency`만 계산하고, 스케줄러의 실제 사유(`explain`)를 쓰지 않는다. 화면에서도 "왜 안 도는지"를 볼 수 없다.
+1. **수정 코드가 운영에 반영되지 않았다(직접 원인).**
+   - `devserver.service`는 21:25:48에 재시작됐지만 `WorkingDirectory`인 `/home/hennylim/apps/devserver/releases/main`은 여전히 커밋 `8b4b594`(앞선 수정 전)에 머물러 있다. `git fetch` 결과 `8b4b594..801eed6`이 아직 받아지지 않은 상태다.
+   - `apps/server/dist/`는 12-14 14:35에 빌드된 것이고 `dist/production-options.js`, `dist/adapters/ai/production.js`가 없다. 즉 서버를 재시작해도 AI 어댑터 없이 기동하고 `analyze` 실행기가 등록되지 않는다.
+   - 재시작 뒤 journal에는 `server.starting`·`server.started`만 있고 새 코드에 있어야 할 `queue.executors_ready`/`queue.executors_missing` 로그가 없다. 옛 코드가 돌고 있다는 증거다.
+2. 21:30에 만든 `nadufit` 티켓 `01MA1ZQ072MBTEYYQX9H05Z4A8`의 `analyze` 작업 `01MA1ZQ074Y9SERCDGSWGPRRJR`이 `state=queued`, `wait_reason=NULL`로 대기 중이다. 이 티켓은 `nadufit` 프로젝트라서 `dev-agent-claude`의 `run_plan.bash` 실행(`external_script`)과는 상관없다.
+3. 운영 반영 수단은 이미 있다. 서버 계정 `hennylim`은 polkit 규칙(`deploy/49-devserver-updater.rules`) 덕분에 `systemctl restart devserver`를 sudo 없이 할 수 있다. `releases/main`은 `origin`(GitHub) 클론이고, 로컬 저장소는 `origin/main`(801eed6)과 맞춰져 있다.
+4. 실호스트 위험 요소(앞선 수정은 가짜 `claude` 하네스로만 시험했다): 실제 `claude`(`~/.local/bin/claude` → `~/.local/share/claude/versions/2.1.341`)가 P-AI bwrap 안에서 실행·인증(`claude.env`의 `CLAUDE_CODE_OAUTH_TOKEN`)·설정 폴더(`DATA_ROOT/claude-config/<slug>`) 쓰기를 할 수 있는지, 그리고 기동 SandboxGate가 이 호스트에서 통과하는지 아직 확인하지 않았다. 그래서 배포만 하면 다음 단계에서 다시 막힐 수 있다.
 
 ## 핵심 설계 결정
 
-- **AI 어댑터 연결**: 새 모듈 `apps/server/src/adapters/ai/production.ts`에 `createProductionAiAdapter()`를 둔다. 하는 일은 셋이다.
-  - `ClaudeCliAdapter`를 `SystemSpawner`·`Masker`·`claude.env`와 함께 만든다.
-  - `wrapCommand`에서 `createSandboxRunner()`(bwrap만 사용)로 P-AI 프로필을 감싼다.
-  - 외부 spawn은 `adapters/` 안에서만 한다는 의존 규칙을 지킨다.
-- **run별 샌드박스 명세**: `wrapCommand`가 받는 입력을 확장해 run 요청 정보(`logDir`·`readOnly`·`addDirs`)를 함께 넘긴다. 이 정보와 `cwd`로 P-AI `SandboxSpec`을 조립한다.
-  - `projectGitDir`: worktree의 `.git` 파일이 가리키는 공통 git dir. 프로젝트 폴더면 `cwd/.git`.
-  - `inputsDir`: `<logDir>/inputs`.
-  - `claudeConfigDir`: `<dataRoot>/claude-config/<slug>`.
-  - `toolPaths`·`pathDirs`: `claude` 실행 파일과 Node 경로, `~/.local/bin`.
-  - 기존 시험의 `wrapCommand` 호출부는 바꾸지 않는다. 새 필드는 선택 필드로 추가한다.
-- **인증**: 샌드박스 안 홈은 빈 tmpfs라서 `claude.env`(`CLAUDE_CODE_OAUTH_TOKEN`, 600 권한 검사는 기존 `permissions.ts` 규칙을 따름)를 기동 때 읽는다. 어댑터 기본 `claudeEnv`로 넘기고, 요청에 `claudeEnv`가 있으면 그 값이 우선한다. 파일이 없으면 빈 값으로 두고 경고 로그를 남긴다(`claude` 자체 인증 실패는 기존 env-errors 경로가 처리).
-- **샌드박스 게이트**: `startServer`가 `ai`를 받으면 기동 시 `SandboxGate.start()`를 부른다. 자가 점검 입력은 `cli/check.ts`의 `defaultSandbox`(작업 트리에 미커밋으로 있는 `.git` 바깥 배치 수정 포함)를 공용 함수로 옮겨 재사용한다. 점검에 실패하면 `ai_blocked`가 켜지고 기존 알림 경로로 `action_required`를 보낸다. 샌드박스를 끄는 설정은 만들지 않는다(SEC-17).
-- **관측성**:
-  - 스케줄러는 작업별로 막힌 이유가 바뀔 때 1회만 로그를 남긴다(`queue.job_blocked`, `no_executor`·`ai_blocked`·`project`는 warn, 나머지는 debug). 5초마다 반복 로그는 남기지 않는다.
-  - 기동 시 등록된 실행기 종류를 `queue.executors_ready`로 남긴다. `analyze`가 없으면 warn을 남긴다.
-  - 티켓 상세 `queue.blockedBy`는 스케줄러 `explain()` 결과(supervisor의 `BLOCKED_BY` 매핑)를 쓴다. 매핑에 없는 사유(`no_executor` 등)는 기존 `BlockedBy` 타입에 맞는 값으로 정하고, 매핑 방식은 decisions.md에 한 줄로 남긴다.
-- **시험**: 하네스 규칙(NB-1~8)을 따른다. 가짜 `claude` 실행 파일과 시험 전용 `DirectRunner`를 쓰고, 실제 bwrap·Claude는 호출하지 않는다. 실제 bwrap 경로는 기존 `test:sandbox` 스위트에 P-AI 케이스로 추가한다.
-- **배포**: 코드 수정과 `npm run verify` 통과까지만 에이전트가 한다. `releases/main` 갱신·빌드·`systemctl restart devserver`는 사람이 하는 운영 작업이다. 절차는 마지막 Step에서 문서로 남긴다.
-- 참고: `dev-agent-claude` 프로젝트의 티켓은 수정 뒤에도 이 저장소에서 `run_plan.bash`가 도는 동안(`.claude-plan-logs/run_plan.lock` 보유) `external_script`로 기다린다. 의도된 동작이며 버그가 아니다(3.5절 스크립트 락).
+- **운영 반영은 이번 계획의 실행 단계에 넣는다.** 앞선 계획은 "재배포는 사람이 한다"로 끝났고 실제로 반영되지 않았다. 이번 요구사항은 "수정해"이고 polkit으로 재시작 권한이 이미 주어져 있다. 그래서 배포를 단계로 넣되 DB 백업, 이전 커밋 기록, 실패 시 되돌리기 절차를 함께 둔다.
+- **배포 전에 실호스트 리허설을 한다.** 운영 DATA_ROOT와 DB를 건드리지 않는 임시 DATA_ROOT에서, 실제 `claude`·bwrap·`claude.env`로 P-AI 실행과 기동 SandboxGate를 확인하고 이 과정에서 나온 결함부터 고친다.
+- **"재시작만 하고 빌드는 안 함"을 감지할 수 있게 한다.** 빌드할 때 커밋 정보를 `dist/build-info.json`에 기록하고, 기동 로그 `server.starting`과 `devserver check`에 보이게 한다. 같은 사고가 다시 생겨도 로그 한 줄로 알 수 있다.
+- **원격 저장소 쓰기는 하지 않는다.** 원격 push나 태그 생성은 이 계획 범위 밖이다. 운영 반영은 이미 push된 `origin/main`을 `releases/main`에서 받는 것으로 한정한다. 새 커밋을 운영에 반영해야 하면 그 단계에서 push가 먼저 필요한지 판단하고 `decisions.md`에 남긴다.
+- 테스트 규칙: 새 자동 시험은 기존 하네스(가짜 claude, NB-1~8 가드)를 쓴다. 실제 claude·bwrap 호출은 자동 시험이 아니라 리허설 절차(일회성 실행)로만 한다.
 
-## 작업 체크리스트
+## 단계별 작업 체크리스트
 
-- [x] Step 1: 운영용 Claude AI 어댑터 팩토리와 P-AI 샌드박스 명세 조립
-- [x] Step 2: claude.env 읽기와 어댑터 기본 인증 환경 연결
-- [x] Step 3: 샌드박스 자가 점검 공용화와 기동 시 SandboxGate 연결
-- [x] Step 4: 운영 main에 AI 어댑터 주입과 실행기 등록 기동 로그
-- [x] Step 5: 스케줄러 막힘 사유 로그와 티켓 queue.blockedBy 실제 사유 노출
-- [x] Step 6: 운영 구성으로 analyze 작업이 배정되는 통합 시험
-- [x] Step 7: 전체 검증, 결정 기록, 운영 재배포 절차 문서화
+- [ ] Step 1: 실호스트 P-AI 리허설과 발견 결함 수정
+- [ ] Step 2: 빌드 커밋 정보 기록과 기동 로그 노출
+- [ ] Step 3: 운영 release 갱신·빌드·재시작
+- [ ] Step 4: 운영 티켓이 접수 다음 단계로 넘어가는지 확인
+- [ ] Step 5: 전체 검증, 운영 문서와 결정 기록 갱신
 
 ### Step 1
 
-- 대상: `apps/server/src/adapters/ai/production.ts`(신규), `adapters/ai/claude-adapter.ts`, `adapters/ai/index.ts`, 시험 `adapters/ai/production.test.ts`.
-- 구현:
-  - `ClaudeAdapterOptions.wrapCommand`의 입력에 선택 필드 `run?: { logDir; readOnly?; addDirs? }`를 추가하고, `runOnce`에서 함께 넘긴다. 기존 호출부·시험은 그대로 통과해야 한다.
-  - `createProductionAiAdapter({ spawner, clock, dataRoot, homeDir, masker?, sandbox?: SandboxRunner, claudeEnv?, resolveSlug? })`를 만든다. 기본 `sandbox`는 `createSandboxRunner()`이다.
-  - `wrapCommand`에서 P-AI `SandboxSpec`을 조립한다.
-    - `workDir=cwd`.
-    - `projectGitDir`: `cwd/.git`이 파일이면 `gitdir:`을 읽어 `commondir`까지 따라가고, 폴더면 그 경로를 쓴다.
-    - `inputsDir=<logDir>/inputs`(있을 때만).
-    - `claudeConfigDir=<dataRoot>/claude-config/<slug>`(slug는 cwd로 찾은 프로젝트, 찾지 못하면 생략).
-    - `toolPaths`: `claude`의 realpath 폴더, `process.execPath` 폴더, `~/.local/bin`. `pathDirs`: `~/.local/bin`.
-    - `env`: 서버가 만든 env.
-  - 만든 명세로 `runner.wrap()`을 부른다.
-  - 시험: 가짜 `SandboxRunner`로 넘어간 spec을 단언한다(worktree `.git` 파일, 프로젝트 폴더 `.git` 폴더, inputs 유무, readOnly 전달).
-- 검증: `npm run verify` 통과. 기존 `adapters/ai/ai.test.ts`가 수정 없이 통과.
+- 목적: 배포하기 전에, 운영과 같은 조건(실제 `claude`, bwrap, `~/.config/devserver/claude.env`, systemd와 같은 PATH·HOME)에서 새 코드가 `analyze`를 실제로 실행할 수 있는지 확인한다.
+- 대상: `apps/server/src/adapters/ai/production.ts`, `src/production-options.ts`, `src/adapters/sandbox/*`(P-AI 스펙, self-check), `src/main.ts`의 SandboxGate 연결.
+- 작업:
+  1. 저장소에서 `npm run build`.
+  2. 임시 폴더(예: `/tmp/devserver-rehearsal-<시각>`)를 DATA_ROOT로 두고 리허설한다. 운영 DB·`DATA_ROOT`·서비스는 건드리지 않는다.
+     - (a) `node -e`나 `npx tsx` 일회성 스크립트로 `buildProductionStartOptions`/`createProductionAiAdapter`를 운영 설정(`DEVSERVER_CONFIG_DIR=~/.config/devserver`, `HOME`, systemd 유닛의 PATH)으로 만들고, 임시 git 저장소를 cwd로 해서 아주 짧은 프롬프트(예: "OK만 출력", `--max-turns 1`)를 실제 claude로 한 번 실행한다. 종료 코드, stream 출력, 인증 오류 여부를 본다.
+     - (b) 기동 SandboxGate 점검(`buildSandboxSelfCheckInput` + self-check)을 같은 조건에서 실행해 통과하는지 본다.
+     - (c) 가능하면 임시 DATA_ROOT와 임의 포트로 `dist/main.js`를 띄워 `queue.executors_ready`에 `analyze`가 있는지만 확인하고 바로 끈다(server.env 값 중 PORT·DATA_ROOT는 환경변수로 덮어쓴다. 덮어쓸 수 없으면 (a)·(b)로 대신한다).
+  3. 실패하면 원인을 고친다. 예상 후보: claude 실제 바이너리 폴더나 `~/.local/share/claude` 마운트 누락, `claudeConfigDir`(`DATA_ROOT/claude-config/<slug>`)가 없거나 쓸 수 없음, OAuth 토큰 환경변수 미전달, bwrap 안 네트워크·DNS(`/etc/resolv.conf`) 차단, node 경로. 수정마다 기존 하네스로 단위·통합 시험을 더한다.
+- 검증: 리허설 (a)에서 claude가 0으로 끝나고 응답을 받는다. (b)가 통과한다. `npm run verify` 통과. 리허설 명령과 결과 요약을 `docs/ops/queue-stall-20261217.md`의 "실호스트 리허설" 절에 기록한다(토큰 값은 남기지 않는다). 임시 폴더는 끝나면 지운다.
 
 ### Step 2
 
-- 대상: `apps/server/src/config/`(예: `claude-env.ts` 신규 또는 기존 secrets 모듈), `adapters/ai/claude-adapter.ts`, 시험.
-- 구현:
-  - `loadClaudeEnv(configDir)`: `~/.config/devserver/claude.env`를 `KEY=VALUE` 형식으로 읽는다. 권한은 기존 `permissions.ts`의 600 규칙으로 검사한다. 파일이 없으면 `{}`를 돌려주고, 권한이 틀리면 오류를 낸다.
-  - `ClaudeAdapterOptions`에 `defaultClaudeEnv?`를 추가하고 `runOnce`에서 `{...defaultClaudeEnv, ...req.claudeEnv}`로 합친다.
-  - 값은 로그에 쓰지 않는다. 마스커에 값을 등록한다(SEC-32).
-  - 시험: 파일 없음, 정상, 권한 644 거부, 요청 값 우선, 로그 파일에 토큰이 마스킹되는지.
-- 검증: `npm run verify` 통과.
+- 목적: 운영이 어느 커밋의 빌드로 돌고 있는지 바로 알 수 있게 한다.
+- 대상: 루트 `package.json`의 `build` 스크립트, 또는 `apps/server`의 작은 빌드 보조 스크립트, `src/main.ts`(`server.starting` 로그), `src/cli/check.ts`(`devserver check`).
+- 작업:
+  1. 빌드할 때 `git rev-parse HEAD`, 빌드 시각, dirty 여부를 `apps/server/dist/build-info.json`에 쓴다. git이 없으면 `unknown`으로 쓰고 빌드는 실패시키지 않는다. 외부 실행은 인자 배열로 한다.
+  2. 기동 로그 `server.starting`에 `buildCommit`·`builtAt` 필드를 더한다(파일이 없으면 `unknown`).
+  3. `devserver check`에 "빌드 정보" 항목을 더한다. 작업 폴더의 git HEAD와 `build-info.json` 커밋이 다르면 경고("소스가 갱신됐지만 다시 빌드하지 않음")를 낸다. 한국어 문구.
+- 검증: 단위 시험(파일 있음·없음·불일치 경고), `npm run build` 뒤 `dist/build-info.json` 생성 확인, `npm run verify` 통과.
 
 ### Step 3
 
-- 대상: `apps/server/src/adapters/sandbox/self-check.ts` 또는 `engine/sandbox-gate.ts` 주변(공용 입력 생성기), `cli/check.ts`, `main.ts`, 시험.
-- 구현:
-  - `cli/check.ts`의 `defaultSandbox`가 하던 일(임시 작업 폴더, 바깥 `.git` 폴더, hidden 목록 `server.env`·`master.key`·`~/.ssh`·`DATA_ROOT/db`)을 `buildSandboxSelfCheckInput({ dataRoot, homeDir, configDir })` 공용 함수로 옮긴다. 정리 함수도 함께 돌려준다.
-    - 작업 트리의 미커밋 `check.ts` 수정(`.git`을 작업 폴더 밖에 둠)을 그대로 살린다.
-    - 프로필은 P-AI로도 한 번 점검할지 판단해 decisions.md에 남긴다.
-  - `startServer`가 `o.ai`를 받았고 `o.sandboxGate !== false`이면 `SandboxGate`를 만들어 배정 시작(`supervisor.startAssigning()`) 전에 `start()`한다. `onBlocked`는 기존 알림 서비스의 `action_required` 경로로 보낸다. 종료 시 `stop()`한다.
-  - 시험: 주입한 `check` 실패 시 `ai_blocked`가 켜지고 AI 작업이 배정되지 않음, 통과 시 해제.
-- 검증: `npm run verify` 통과. `node apps/server/dist/cli/index.js check --local`(빌드 후) 결과가 이전과 같다.
+- 목적: 수정 코드를 실제 운영에 반영한다.
+- 사전 조건: Step 1·2의 변경이 커밋돼 있어야 하고, `releases/main`이 받을 수 있게 `origin/main`에 올라가 있어야 한다. push가 안 됐으면 이 단계에서 push 필요 여부를 확인한다. push를 할 수 없으면 `releases/main`에서 로컬 저장소(`/home/hennylim/project/dev-agent-claude`)를 원격으로 추가해 fetch하는 방법을 쓰고 `decisions.md`에 기록한다.
+- 작업(모든 명령은 `hennylim` 계정, sudo 없음):
+  1. 되돌릴 기준 기록: `git -C /home/hennylim/apps/devserver/releases/main rev-parse HEAD`(현재 `8b4b594`).
+  2. DB 백업: `sqlite3 <DATA_ROOT>/db/devserver.sqlite ".backup <DATA_ROOT>/backups/pre-deploy-<시각>.sqlite"`.
+  3. `git -C releases/main fetch && git -C releases/main merge --ff-only origin/main`. ff가 안 되면 멈추고 원인을 기록한다.
+  4. `cd releases/main && npm ci && npm run build`. 실패하면 이전 커밋으로 checkout하고 다시 빌드해 원상 복구한다.
+  5. 시작 전 점검: `devserver check`(또는 `node apps/server/dist/cli/...` 해당 진입점), `~/.config/devserver/claude.env` 권한 600 확인.
+  6. `systemctl restart devserver`.
+  7. `journalctl -u devserver --since <재시작 시각>`에서 `server.starting`의 `buildCommit`이 새 커밋인지, `queue.executors_ready`의 kinds에 `analyze`가 있는지, `queue.executors_missing`·샌드박스 점검 실패·`ai_blocked`가 없는지 확인한다.
+  8. 실패하면(기동 실패, health 실패, executors_missing) 이전 커밋으로 되돌리고 다시 빌드·재시작한 뒤 원인을 기록하고 이 단계를 미완료로 둔다.
+- 검증: `curl -s http://127.0.0.1:8720/` health(또는 기존 health 경로) 정상, 위 7번 로그 조건 충족. 결과를 `docs/ops/queue-stall-20261217.md` "운영 반영 기록"에 남긴다.
 
 ### Step 4
 
-- 대상: `apps/server/src/main.ts`(`main()`·`startServer`), 시험 `apps/server/test/` 아래 기동 관련 시험.
-- 구현:
-  - `main()`에서 `loadClaudeEnv`와 `createProductionAiAdapter`로 어댑터를 만들어 `startServer({ ..., ai })`로 넘긴다. 이렇게 하면 IssueFlow·SpecFlow·온보딩·가져오기 `claude_init`이 함께 켜진다.
-    - 어댑터 생성 실패(예: claude.env 권한 오류) 때 서버를 기동 실패로 끝낼지, AI 없이 기동하고 경고만 남길지 정한다. 권장은 기동은 하되 `ai_blocked`(source `config`) 설정과 알림이다. 정한 내용은 decisions.md에 남긴다.
-  - 운영 옵션 조립을 `buildProductionStartOptions(env, deps)` 같은 순수 함수로 분리해 시험할 수 있게 한다.
-  - `QueueSupervisor`(또는 `JobRunner`)에서 등록된 실행기 종류 목록을 얻을 수 있게 하고, 기동 시 `queue.executors_ready`(kinds 배열)를 info로 남긴다. `analyze` 실행기가 없으면 `queue.executors_missing` warn을 남긴다.
-  - 시험: 운영 옵션에 `ai`가 포함됨, 실행기 로그에 `analyze`·`plan`·`implement`·`merge`가 포함됨.
-- 검증: `npm run verify` 통과.
+- 목적: 사용자가 겪는 증상, 즉 티켓이 '접수'에서 다음 단계로 넘어가는 것을 운영에서 직접 확인한다.
+- 대상: 운영 DB `jobs`·`runs`·`tickets`·`ticket_events`, `logs/server/server-YYYYMMDD.jsonl`, run 로그 폴더.
+- 작업:
+  1. 대기 중이던 `nadufit` 티켓 `01MA1ZQ072MBTEYYQX9H05Z4A8`의 `analyze` 작업이 `running`으로 바뀌고 `runs` 행이 생기는지 본다(최대 수 분 관찰).
+  2. run이 끝나면 `succeeded`인지, 티켓 status가 `open`(접수)에서 다음 상태로 바뀌는지, `ticket_events`에 전이가 남는지 확인한다. 화면 문구 기준 다음 단계가 무엇인지는 코드의 상태 전이(`workflows/issue-flow*.ts`)로 확인한다.
+  3. 실패하거나 멈추면 run 로그·server 로그·`queue.job_blocked` 사유·티켓 상세 `queue.blockedBy`로 원인을 찾아 코드를 고친다. 고친 경우 기존 하네스로 재현 시험을 먼저 만들고, Step 3 절차(백업 → 갱신 → 빌드 → 재시작 → 로그 확인)로 다시 반영한다. 작업이 실패 상태로 끝났으면 기존 "다시 시도" API/화면 동작으로 재시도한다(DB를 직접 고치지 않는다).
+  4. 사용자 결정이 필요한 상태(승인 대기, `decision_requests`)에 도달했다면 그것은 정상 진행이다. 그 상태임을 기록하고 끝낸다.
+- 검증: 티켓이 `open`이 아닌 다음 상태로 전이했거나 사람 확인 대기에 도달한 것이 DB/로그로 확인된다. 증거(작업 id, 상태, 시각)를 `docs/ops/queue-stall-20261217.md`에 남긴다.
 
 ### Step 5
 
-- 대상: `apps/server/src/queue/scheduler.ts`, `queue/supervisor.ts`, `workflows/dto.ts`(`ticketExtras`), 티켓 조회 라우트 연결부, `packages/shared`의 `BlockedBy` 타입(필요 시), `apps/web/src/messages/ko.ts`(새 사유 문구), 시험 `queue/scheduler.test.ts`·dto 시험.
-- 구현:
-  - `dispatchOnce`에서 작업별 직전 사유를 `Map`에 기억한다. 사유가 바뀔 때만 `queue.job_blocked` 로그를 남긴다(`jobId`·`kind`·`ticketId`·`reason`). `no_executor`·`project`·`ai_blocked`는 warn, 나머지는 debug다. 배정되거나 대기열에서 빠지면 맵에서 지운다.
-  - `ticketExtras`가 선택 의존성 `explainJob?(jobId)`를 받아 queued 작업의 `blockedBy`·`blockedDetail`을 실제 사유로 채운다. 기존 `dependency` 계산은 기본값으로 남긴다.
-    - `no_executor`처럼 `BLOCKED_BY`에 없는 사유는 기존 `BlockedBy` 값 중 하나로 매핑한다(새 값 추가가 필요하면 shared 타입과 웹 문구를 함께 고친다).
-    - `blockedDetail`에는 한국어 설명을 넣는다.
-  - 시험: 같은 사유가 반복되면 로그 1회, 사유가 바뀌면 다시 로그. 실행기 없는 작업의 티켓 상세에 사유가 나오는지.
-- 검증: `npm run verify` 통과.
-
-### Step 6
-
-- 대상: `apps/server/test/` 아래 통합 시험(예: `production-ai-wiring.int.test.ts`), 기존 하네스(`apps/server/test/harness/`)의 가짜 `claude`.
-- 구현:
-  - `createProductionAiAdapter`에 시험 전용 `DirectRunner`와 가짜 `claude` 실행 파일(PATH 주입)을 넣는다. 이 어댑터를 `buildProductionStartOptions` 경로로 `startServer`에 주입하고, 가짜 `SandboxGate` 점검(통과)을 쓴다.
-  - 시나리오:
-    - (a) 이슈 티켓 생성 → `analyze` 작업이 `queued`에서 `running`으로 바뀌고 run이 생성되며 가짜 claude가 호출됨(`claude.env` 값이 환경으로 전달됨).
-    - (b) 어댑터 미주입 구성에서는 `queue.executors_missing` 로그와 티켓 `queue.blockedBy`가 사유를 보여 줌.
-    - (c) 샌드박스 점검 실패 시 `ai_blocked`로 배정 0건.
-  - 실제 bwrap 경로는 `test:sandbox` 스위트에 P-AI wrap 케이스 1개를 추가한다(일반 verify에서는 제외 유지).
-- 검증: `npm run test:int`와 `npm run verify` 통과. 가능하면 `npm run test:sandbox` 통과(호스트에 bwrap 있음).
-
-### Step 7
-
-- 대상: `decisions.md`, `docs/`(예: `docs/ops/queue-stall-20261217.md` 또는 기존 운영 문서), 필요하면 `README.md`.
-- 구현:
-  - `npm run verify`, `npm run build`, `npm run test:sandbox`를 실행하고 결과를 확인한다. 실패하면 고친다.
-  - decisions.md에 이번 수정의 판단을 한 줄로 요약한다(어댑터 위치, `wrapCommand` 확장, 어댑터 생성 실패 정책, blockedBy 매핑).
-  - 운영 문서에 다음을 남긴다.
-    - 원인 분석: 위 "로그·상태 분석 결과" 요약.
-    - 재배포 절차: `releases/main` 갱신 → `npm ci && npm run build` → `sudo systemctl restart devserver`.
-    - 배포 뒤 확인 방법:
-      - `journalctl -u devserver`에서 `queue.executors_ready`에 `analyze`가 있는지.
-      - DB에서 두 `analyze` 작업이 `running`/`succeeded`가 됐는지.
-      - `dev-agent-claude` 티켓이 `run_plan.bash` 실행 중이면 `external_script`로 기다리는 것이 정상이라는 점.
-  - 재배포·재시작은 에이전트가 하지 않는다(사람 작업).
-- 검증: `npm run verify`와 `npm run build`가 성공하고, 문서·decisions.md가 갱신됨.
+- 목적: 전체 회귀 검증과 기록 마무리.
+- 작업:
+  1. 저장소에서 `npm run verify`, `npm run build`, `npm run test:sandbox`(이 호스트에서 가능하면)를 실행해 통과를 확인한다.
+  2. `docs/ops/queue-stall-20261217.md`를 갱신한다. "재배포 절차"를 실제로 한 명령 순서로 고치고, 빌드 정보 확인법(`buildCommit` 로그, `devserver check`)과 "재시작만 하면 반영되지 않는다"는 주의를 더한다.
+  3. `decisions.md`에 이번 수정 판단을 한 줄씩 남긴다(운영 반영을 에이전트가 수행, 빌드 정보 기록 방식, 리허설에서 고친 결함).
+  4. `git -C releases/main rev-parse HEAD`가 저장소 HEAD(또는 반영 대상 커밋)와 같은지, 서비스가 `active (running)`인지 마지막으로 확인한다.
+- 검증: 위 명령이 모두 통과하고 운영 `buildCommit`이 반영 대상 커밋과 같다.
