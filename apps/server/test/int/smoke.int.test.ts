@@ -76,6 +76,8 @@ describe('devserver check --local', () => {
       sandbox: () => Promise.resolve({ ok: true, failures: [], reason: null }),
       runs: () => Promise.resolve(false),
       local: true,
+      buildInfo: () => ({ commit: 'c'.repeat(40), builtAt: '2026-12-17T00:00:00Z', dirty: false }),
+      headCommit: () => Promise.resolve('c'.repeat(40)),
     };
   }
 
@@ -101,6 +103,20 @@ describe('devserver check --local', () => {
       }),
     ).toBe(1);
     expect(bad.lines.join('\n')).toContain('statfs 실패');
+  });
+
+  it('빌드 정보 항목: 일치하면 통과, HEAD가 다르면 경고(실패)', async () => {
+    const ok = io();
+    expect(await runCheck(ok, { ...scene(), freeBytes: () => LOCAL_MIN_FREE_BYTES })).toBe(0);
+    expect(ok.lines.join('\n')).toContain('[통과] 빌드 정보');
+    const stale = io();
+    const code = await runCheck(stale, {
+      ...scene(),
+      freeBytes: () => LOCAL_MIN_FREE_BYTES,
+      headCommit: () => Promise.resolve('d'.repeat(40)),
+    });
+    expect(code).toBe(1);
+    expect(stale.lines.join('\n')).toContain('소스가 갱신됐지만 다시 빌드하지 않음');
   });
 
   it('기본 디스크 읽기로도 동작한다', async () => {

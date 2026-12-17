@@ -1,10 +1,12 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { SystemToolProbe, type ToolProbe } from '../adapters/host/tool-probe.js';
 import { buildSandboxSelfCheckInput } from '../adapters/sandbox/self-check-input.js';
 import { runSandboxSelfCheck, execFileExec } from '../adapters/sandbox/self-check.js';
 import type { SelfCheckResult } from '../adapters/sandbox/self-check.js';
+import { judgeBuildInfo, readBuildInfo, type BuildInfo } from '../build-info.js';
 import { loadMasterKey } from '../config/secrets/master-key.js';
 import { loadServerEnv, type ServerEnv } from '../config/server-env.js';
 import type { AdminIo } from './admin.js';
@@ -21,6 +23,10 @@ export interface CheckDeps {
   runs?: (command: string, args: string[]) => Promise<boolean>;
   /** `--local`(21 8.2절 7단계): 파일 권한·샌드박스·디스크만 본다. `claude`·`gh`를 부르지 않는다. */
   local?: boolean;
+  /** 빌드 정보 읽기(시험용 교체) */
+  buildInfo?: () => BuildInfo;
+  /** 작업 폴더 git HEAD(없으면 null, 시험용 교체) */
+  headCommit?: () => Promise<string | null>;
   /** 디스크 여유(바이트) 읽기(시험용 교체) */
   freeBytes?: (dir: string) => number;
 }
@@ -36,6 +42,14 @@ function defaultFreeBytes(dir: string): number {
 async function defaultRuns(command: string, args: string[]): Promise<boolean> {
   const r = await execFileExec(command, args, 5000);
   return r.code === 0 && r.spawnErrorCode === undefined;
+}
+
+async function defaultHeadCommit(): Promise<string | null> {
+  // dist(apps/server/dist) 기준 저장소 루트
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
+  const r = await execFileExec('git', ['-C', root, 'rev-parse', 'HEAD'], 5000);
+  const out = r.stdout.trim();
+  return r.code === 0 && /^[0-9a-f]{40}$/.test(out) ? out : null;
 }
 
 async function defaultSandbox(env: ServerEnv, home: string): Promise<SelfCheckResult> {
@@ -66,6 +80,13 @@ export async function runCheck(io: AdminIo, d: CheckDeps = {}): Promise<number> 
     report(true, 'master.key(32바이트, 권한)');
   } catch (e) {
     report(false, 'master.key(32바이트, 권한)', (e as Error).message);
+  }
+  {
+    const j = judgeBuildInfo(
+      (d.buildInfo ?? (() => readBuildInfo()))(),
+      await (d.headCommit ?? defaultHeadCommit)(),
+    );
+    report(j.ok, '빌드 정보', j.detail);
   }
   if (env) {
     report(

@@ -5,6 +5,7 @@ import type { FastifyInstance } from 'fastify';
 import type { Milestone } from '@devserver/shared';
 import { SystemClock, type Clock } from './adapters/host/clock.js';
 import { UlidGen, type IdGen } from './adapters/host/id-gen.js';
+import { readBuildInfo } from './build-info.js';
 import {
   WATCHDOG_INTERVAL_MS,
   createNotifier,
@@ -225,7 +226,11 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
   const accessLog = createAccessLogger(logOpts);
   const clientErrorLog = createClientErrorLogger(logOpts);
   const log = serverLog.module('http');
-  log.info('server.starting', '서버를 시작합니다.');
+  const buildInfo = readBuildInfo();
+  log.info('server.starting', '서버를 시작합니다.', {
+    buildCommit: buildInfo.commit,
+    builtAt: buildInfo.builtAt,
+  });
 
   const dbFile = o.dbFile ?? path.join(env.DATA_ROOT, 'db', 'devserver.sqlite');
   const db = openDb({ file: dbFile });

@@ -217,6 +217,8 @@ describe('devserver init·check', () => {
       tools: { check: () => Promise.resolve([ok('git')]) },
       sandbox: () => Promise.resolve({ ok: true, failures: [], reason: null }),
       runs: () => Promise.resolve(false),
+      buildInfo: () => ({ commit: 'c'.repeat(40), builtAt: 't', dirty: false }),
+      headCommit: () => Promise.resolve('c'.repeat(40)),
     };
     const good = io();
     expect(await runCheck(good, base)).toBe(0);

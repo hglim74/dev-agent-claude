@@ -21,7 +21,7 @@
     "test:sandbox": "vitest run --config vitest.sandbox.config.ts",
     "test:contract": "vitest run --config vitest.contract.config.ts",
     "test:load": "vitest run --config vitest.load.config.ts",
-    "build": "tsc -p packages/shared && tsc -p apps/server/tsconfig.build.json && cp -r apps/server/src/db/migrations apps/server/dist/db/ && cp -r apps/server/src/prompts/personas apps/server/dist/prompts/ && npm run build -w apps/web",
+    "build": "tsc -p packages/shared && tsc -p apps/server/tsconfig.build.json && cp -r apps/server/src/db/migrations apps/server/dist/db/ && cp -r apps/server/src/prompts/personas apps/server/dist/prompts/ && node scripts/write-build-info.mjs && npm run build -w apps/web",
     "dev": "npm run dev -w apps/web",
     "verify": "npm run lint && npm run typecheck && npm run test:unit && npm run test:int",
     "dev:fake": "E2E_PORT=8721 E2E_ROOT=$HOME/.local/share/devserver-dev tsx --conditions=@devserver/source apps/server/test/harness/e2e-server.ts",
