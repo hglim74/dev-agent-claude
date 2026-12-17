@@ -30,6 +30,7 @@ import { createEventLoopLagProbe, createHealthCheck, type LagProbe } from './htt
 import { SystemProcessTable, type ProcessTable } from './adapters/host/process-table.js';
 import { ProcNetListeningPorts } from './adapters/host/listening-ports.js';
 import { createShutdown, type ProcessSupervisor } from './lifecycle.js';
+import { buildProductionStartOptions } from './production-options.js';
 import { SandboxGate } from './engine/sandbox-gate.js';
 import type { SandboxGateOptions } from './engine/sandbox-gate.js';
 import { runSandboxSelfCheck } from './adapters/sandbox/self-check.js';
@@ -61,7 +62,7 @@ import { SystemSpawner } from './adapters/process/spawn.js';
 import { ExecGitBundler, type GitBundler } from './adapters/process/git-bundle.js';
 import { BackupService } from './backup/index.js';
 import { listProjects } from './db/repos/projects.js';
-import { createNotification } from './db/repos/index.js';
+import { createNotification, setServerState } from './db/repos/index.js';
 import os from 'node:os';
 import type { AiAdapter } from './adapters/ai/claude-adapter.js';
 import { SystemGhCli, SystemGitCli, type GhCli, type GitCli } from './adapters/git/index.js';
@@ -178,6 +179,8 @@ export interface StartOptions {
   backup?: { autoStart?: boolean; bundler?: GitBundler };
   /** 온보딩 `claude_init` 실행기. 샌드박스 연결 전에는 운영 기본값이 없다(3단계는 503, 건너뛰기 가능) */
   ai?: AiAdapter;
+  /** AI 어댑터를 만들지 못한 사유(예: `claude.env` 권한). 있으면 기동은 하되 `ai_blocked`(source `config`)를 켠다 */
+  aiConfigError?: string;
 }
 
 export interface RunningServer {
@@ -396,6 +399,16 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
         graceMs: o.graceMs,
       });
       resourceProvider = (supervisor as QueueSupervisor).resourceProvider;
+      // 어떤 종류의 작업을 실행할 수 있는지 기동 때 한 번 남긴다(`analyze` 실행기 없음 = 대기열 멈춤의 흔한 원인).
+      const kinds = (supervisor as QueueSupervisor).executorKinds();
+      queueLog.info('queue.executors_ready', '작업 실행기가 등록되었습니다.', { kinds });
+      if (!kinds.includes('analyze')) {
+        queueLog.warn(
+          'queue.executors_missing',
+          'analyze 실행기가 없어 분석 작업이 배정되지 않습니다(AI 어댑터 미주입).',
+          { kinds },
+        );
+      }
     }
     await supervisor.recover();
     const cleanupEnv: CleanupEnv = {
@@ -640,6 +653,25 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
   if (wdMs !== null) wdTimer = clock.setTimer(wdTick, wdMs);
 
   await notifier.notify('READY=1', `STATUS=listening on ${BIND_HOST}:${port}`);
+  if (o.aiConfigError) {
+    const reason = o.aiConfigError;
+    serverLog
+      .module('workflows')
+      .warn('ai.config_blocked', 'AI 작업 배정을 멈췄습니다: 설정 오류', {
+        reason,
+      });
+    setServerState(repoDeps, 'ai_blocked', {
+      blocked: true,
+      source: 'config',
+      reason,
+      at: clock.now(),
+    });
+    createNotification(repoDeps, {
+      event: 'action_required',
+      title: `AI 작업을 멈췄습니다: ${reason}`,
+      dedupeKey: `system:ai_config_blocked:${new Date(clock.now()).toISOString().slice(0, 10)}`,
+    });
+  }
   let sandboxGate: SandboxGate | null = null;
   if (o.ai && o.sandboxGate !== false) {
     const gateOpts = o.sandboxGate ?? {};
@@ -784,6 +816,7 @@ export async function main(): Promise<void> {
     wireSignals(
       await startServer({
         env,
+        ...buildProductionStartOptions(env),
         masterKey: loadMasterKey(),
         cleanup: { autoStart: true },
         notify: { autoStart: true },

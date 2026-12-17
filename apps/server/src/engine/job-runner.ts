@@ -130,6 +130,11 @@ export class JobRunner {
     return this.executors[kind] !== undefined;
   }
 
+  /** 등록된 실행기 종류(기동 로그용) */
+  kinds(): JobRow['kind'][] {
+    return Object.keys(this.executors) as JobRow['kind'][];
+  }
+
   get activeCount(): number {
     return this.active.size;
   }

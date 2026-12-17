@@ -81,6 +81,11 @@ export class QueueSupervisor implements ProcessSupervisor {
   /** 자원 감시(`resources` 옵션이 있을 때만) */
   readonly resourceMonitor: ResourceMonitor | null = null;
   lastRecovery: RecoveryReport | null = null;
+
+  /** 등록된 실행기 종류(정렬) */
+  executorKinds(): string[] {
+    return this.runner.kinds().sort();
+  }
   private unsubscribe: (() => void) | null = null;
 
   constructor(private readonly o: QueueSupervisorOptions) {
