@@ -46,7 +46,7 @@
 
 ## 작업 체크리스트
 
-- [ ] Step 1: 운영용 Claude AI 어댑터 팩토리와 P-AI 샌드박스 명세 조립
+- [x] Step 1: 운영용 Claude AI 어댑터 팩토리와 P-AI 샌드박스 명세 조립
 - [ ] Step 2: claude.env 읽기와 어댑터 기본 인증 환경 연결
 - [ ] Step 3: 샌드박스 자가 점검 공용화와 기동 시 SandboxGate 연결
 - [ ] Step 4: 운영 main에 AI 어댑터 주입과 실행기 등록 기동 로그

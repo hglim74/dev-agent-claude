@@ -40,8 +40,10 @@ async function defaultRuns(command: string, args: string[]): Promise<boolean> {
 
 async function defaultSandbox(env: ServerEnv, home: string): Promise<SelfCheckResult> {
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'devserver-check-'));
+  // 프로젝트 `.git`은 실제로 작업 폴더 밖에 있다. 안에 두면 뒤따르는 작업 폴더 `--bind`가 읽기 전용 마운트를 덮는다.
+  const gitHolder = fs.mkdtempSync(path.join(os.tmpdir(), 'devserver-check-git-'));
   try {
-    const git = path.join(work, '.git-probe');
+    const git = path.join(gitHolder, '.git');
     fs.mkdirSync(git);
     return await runSandboxSelfCheck({
       runner: createSandboxRunner(),
@@ -55,6 +57,7 @@ async function defaultSandbox(env: ServerEnv, home: string): Promise<SelfCheckRe
     });
   } finally {
     fs.rmSync(work, { recursive: true, force: true });
+    fs.rmSync(gitHolder, { recursive: true, force: true });
   }
 }
 

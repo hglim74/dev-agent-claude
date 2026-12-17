@@ -101,10 +101,14 @@ export interface ClaudeAdapterOptions {
     cwd: string;
     /** 서버가 허용 목록으로 만든 환경(샌드박스 `--setenv`용) */
     env: Record<string, string>;
+    /** 이번 run 요청 정보(샌드박스 명세 조립용). 시험의 직접 호출에서는 없을 수 있다 */
+    run?: { logDir: string; readOnly?: boolean; addDirs?: readonly string[] };
   }): {
     command: string;
     args: string[];
   };
+  /** 요청에 `claudeEnv`가 없을 때 쓰는 기본 인증 환경(`claude.env`). 요청 값이 우선 */
+  defaultClaudeEnv?: Record<string, string>;
   runTimeoutMs?: number;
   noOutputTimeoutMs?: number;
   progressIntervalMs?: number;
@@ -225,11 +229,17 @@ export class ClaudeCliAdapter implements AiAdapter {
       }
       const env = buildClaudeEnv({
         base: this.opts.baseEnv ?? process.env,
-        claudeEnv: req.claudeEnv,
+        claudeEnv: { ...this.opts.defaultClaudeEnv, ...req.claudeEnv },
         portSlot: req.portSlot,
       });
       const wrapped = this.opts.wrapCommand
-        ? this.opts.wrapCommand({ command: this.command, args: built.args, cwd: req.cwd, env })
+        ? this.opts.wrapCommand({
+            command: this.command,
+            args: built.args,
+            cwd: req.cwd,
+            env,
+            run: { logDir: req.logDir, readOnly: req.readOnly, addDirs: req.addDirs },
+          })
         : { command: this.command, args: built.args };
       proc = await this.opts.spawner.spawn({
         command: wrapped.command,
