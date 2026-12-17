@@ -89,6 +89,20 @@ describe('프롬프트', () => {
     for (const k of ['causeSummary', 'impactScope', 'specVerdict', 'verdictReason'])
       expect(a).toContain(k);
   });
+  it('다른 유형 본문도 data 필드를 알려준다', () => {
+    const want: Record<string, string[]> = {
+      spec_plan: ['documents', 'criteria'],
+      spec_doc: ['checks', 'specImpact'],
+      spec_cross_check: ['changedDocs', 'fixedIssues'],
+      spec_optimize: ['changedDocs', 'specImpact'],
+      failure_analysis: ['causeSummary', 'issueDraft'],
+      guide: ['guideUpdate'],
+    };
+    for (const [kind, keys] of Object.entries(want)) {
+      const p = assembleFirstPrompt({ ...base, kind: kind as typeof base.kind });
+      for (const k of keys) expect(p, `${kind}:${k}`).toContain(k);
+    }
+  });
   it('effectiveOnConflict 고정 규칙', () => {
     expect(effectiveOnConflict('claude_init', 'ask')).toBe('auto');
     expect(effectiveOnConflict('implement', 'auto', true)).toBe('ask');

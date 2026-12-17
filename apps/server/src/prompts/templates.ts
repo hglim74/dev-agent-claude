@@ -46,21 +46,23 @@ export const KIND_BODIES = {
   analyze:
     '코드와 spec을 읽고 원인, 영향 범위, spec 수정 필요 여부(change_needed·no_change·no_action)와 근거를 판정한다. 파일을 바꾸지 않는다. outcome이 completed이면 data에 causeSummary(원인 요약), impactScope(영향 범위), specVerdict(change_needed·no_change·no_action 중 하나), verdictReason(판정 근거)을 모두 비어 있지 않은 문자열로 담는다.',
   spec_plan:
-    '필요한 문서 세트를 정한다. 문서 수는 내용에 맞게 1~50개. 문서마다 제목, spec/ 아래 .md 경로, 작업(create·modify·delete), 목적, 포함할 내용, 의존 문서, 검증 기준을 반환한다. 파일은 만들지 않는다.',
+    '필요한 문서 세트를 정한다. 문서 수는 내용에 맞게 1~50개. 문서마다 제목, spec/ 아래 .md 경로, 작업(create·modify·delete), 목적, 포함할 내용, 의존 문서, 검증 기준을 반환한다. 파일은 만들지 않는다. outcome이 completed이면 data는 {documents: [{seq(1부터 정수), title, path, action, purpose, contents(문자열 배열), dependsOn(seq 정수 배열), criteria(문자열 배열)}]} 형태다.',
   spec_doc:
-    "문서 '{{docPath}}' 하나만 {{docAction}}한다. 의존 문서를 먼저 읽는다. 작성 후 검증 기준을 하나씩 확인하고 미흡하면 고친 뒤 checks에 결과를 담는다.",
-  spec_cross_check: 'spec/ 전체를 읽고 모순, 용어 불일치, 깨진 참조를 직접 수정한다.',
+    "문서 '{{docPath}}' 하나만 {{docAction}}한다. 의존 문서를 먼저 읽는다. 작성 후 검증 기준을 하나씩 확인하고 미흡하면 고친 뒤 checks에 결과를 담는다. outcome이 completed이면 data는 {path(문서 경로), checks: [{criterion, passed(boolean), note}], specImpact({userBehaviorChanged: boolean, sensitiveChange: boolean, reason: 문자열})} 형태다.",
+  spec_cross_check:
+    'spec/ 전체를 읽고 모순, 용어 불일치, 깨진 참조를 직접 수정한다. outcome이 completed이면 data는 {changedDocs(수정한 문서 경로 배열), fixedIssues(고친 문제 문장 배열), specImpact({userBehaviorChanged: boolean, sensitiveChange: boolean, reason: 문자열})} 형태다.',
   spec_optimize:
-    '중복을 제거하고 남은 충돌을 확인한 뒤 spec/README.md에 읽는 순서와 문서별 한 줄 설명을 작성한다.',
+    '중복을 제거하고 남은 충돌을 확인한 뒤 spec/README.md에 읽는 순서와 문서별 한 줄 설명을 작성한다. outcome이 completed이면 data는 {changedDocs(수정한 문서 경로 배열), fixedIssues(고친 문제 문장 배열), specImpact({userBehaviorChanged: boolean, sensitiveChange: boolean, reason: 문자열})} 형태다.',
   impl_plan:
     '승인된 spec과 코드를 읽고 구현 항목을 1~100개로 나눈다. 항목마다 80자 이내 제목, 작업 내용과 완료 기준을 담은 상세, 순번, 선행 순번, role, changeFiles를 반환한다. 소스는 바꾸지 않는다.',
   implement:
     "아래 항목 하나만 구현하고 완료 기준을 확인한다. 검증 명령 '{{verifyCommand}}'가 통과해야 한다. 바꿀 것이 없으면 noChangeReason에 이유를 쓴다.",
-  guide: 'docs/install.md와 docs/usage.md를 실제 코드에 맞게 작성·갱신한다.',
+  guide:
+    'docs/install.md와 docs/usage.md를 실제 코드에 맞게 작성·갱신한다. outcome이 completed이면 data에 guideUpdate(updated 또는 not_needed)를 담고, not_needed이면 reason에 이유를 쓴다.',
   claude_init: 'CLAUDE.md만 작성한다.',
   import_claude_md: 'CLAUDE.md만 작성한다. 기존 코드를 분석해서 쓴다.',
   failure_analysis:
-    '아래 실패 로그의 원인을 분석하고 이슈 티켓 초안을 제안한다. 파일을 바꾸지 않는다.',
+    '아래 실패 로그의 원인을 분석하고 이슈 티켓 초안을 제안한다. 파일을 바꾸지 않는다. outcome이 completed이면 data는 {causeSummary(원인 요약), issueDraft: {title, description}} 형태다.',
 } as const;
 
 /** 5.3절 이어하기 프롬프트 */

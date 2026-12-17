@@ -22,13 +22,25 @@
 - 스케줄러가 막힘 사유가 바뀔 때 `queue.job_blocked`를 남기고, 티켓 상세 `queue.blockedBy`에 실제 사유를 노출한다(Step 5).
 - 통합 시험 `test/int/production-ai-wiring.int.test.ts`, `test:sandbox`의 P-AI 래핑 케이스(Step 6).
 
-## 재배포 절차 (사람이 수행 — 에이전트는 하지 않는다)
+## 재배포 절차 (2026-12-17 실제로 수행한 순서)
 
-1. `releases/main`을 최신 커밋으로 갱신한다(`git pull` 등).
-2. `cd /home/hennylim/apps/devserver/releases/main && npm ci && npm run build`
-3. `sudo systemctl restart devserver`
+**주의: 재시작만 하면 반영되지 않는다.** `releases/main`을 갱신하고 `npm ci && npm run build`로 `dist/`를 다시 만들어야 새 코드가 돈다. 이번 정체의 직접 원인이 "재시작만 하고 빌드는 안 함"이었다.
 
-사전 확인: `~/.config/devserver/claude.env`가 있으면 권한 600, `KEY=VALUE` 줄 형식인지 확인한다.
+1. 사전 확인: `~/.config/devserver/claude.env`가 있으면 권한 600, `KEY=VALUE` 줄 형식인지 본다.
+2. 되돌릴 기준 기록: `git -C /home/hennylim/apps/devserver/releases/main rev-parse HEAD`.
+3. DB 백업: `<DATA_ROOT>/backups/pre-deploy-<날짜-시각>.sqlite`로 복사한다.
+4. 갱신: origin/main에 반영할 커밋이 올라가 있으면 `git -C releases/main pull --ff-only`. 아직 push 전이면 이 저장소를 원격(`local`)으로 추가해 `git fetch local && git merge --ff-only local/main`.
+5. `cd /home/hennylim/apps/devserver/releases/main && npm ci && npm run build`
+6. `systemctl restart devserver` (polkit 규칙 덕분에 sudo 불필요)
+7. 확인: `curl -s localhost:8720/healthz`, 아래 "빌드 정보 확인".
+
+되돌리기: 이전 HEAD로 `git reset --hard <이전 커밋>` → 5, 6단계 반복. DB는 백업본으로 복원한다.
+
+## 빌드 정보 확인
+
+- `apps/server/dist/build-info.json`의 `commit`·`dirty`가 `git rev-parse HEAD`와 같아야 한다.
+- 기동 로그 `server.starting`에 `buildCommit`·`builtAt`이 나온다(`DATA_ROOT/logs/server/server-<날짜>.jsonl`). `unknown`이면 빌드 정보 없이 기동한 것이다.
+- `devserver check`도 빌드 정보를 보여 준다(docker 항목 실패는 기존 호스트 문제).
 
 ## 배포 뒤 확인
 
@@ -77,3 +89,9 @@
 - 수정(커밋 19db0d3): analyze 작업 본문에 `data` 필드 4개를 명시, `claudeConfigDir`는 slug를 못 찾으면 `<DATA_ROOT>/claude-config/_default`(자동 생성)를 쓴다. 시험 2개 추가, `npm run verify` 통과.
 - 반영: DB 백업 `backups/pre-deploy-20261217-220257.sqlite` → `releases/main` ff-only 19db0d3 → `npm ci && npm run build`(`build-info.json` commit=19db0d3) → `systemctl restart devserver`(22:03:29), `/healthz` ok.
 - 결과: 작업 `01MA21EE3YPYBMNVDZSJKCGR83`(analyze)가 `succeeded`, 티켓 `01MA1ZQ072MBTEYYQX9H05Z4A8`가 `analyzing`→`planning`으로 전이(`ticket_events` T-ISS-03, actor `ai`). Step 4 검증 기준 충족.
+
+## 최종 검증 (Step 5, 2026-12-17)
+
+- `npm run verify`, `npm run build`, `npm run test:sandbox` 통과.
+- 같은 결함 유형 점검: analyze 외에도 `spec_plan`·`spec_doc`·`spec_cross_check`·`spec_optimize`·`failure_analysis`·`guide` 본문이 `data` 필드를 알려 주지 않아 실호스트에서 "AI 결과 형식 오류"가 날 수 있어 본문에 필드를 명시하고 시험을 추가했다.
+- 운영 `releases/main` HEAD·`build-info.json` commit·서비스 상태는 아래 반영 기록을 본다.
