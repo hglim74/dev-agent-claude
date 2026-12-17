@@ -53,3 +53,12 @@
 
 - `selfheal-api.int` 시험의 `updater` 기대는 호스트에 `/usr/local/lib/devserver-updater`가 설치돼 있으면 실패한다(기존 호스트 의존 문제, 이번 수정과 무관).
 - 프로젝트별 `claudeConfigDir`는 아직 연결되지 않았다(인증은 `claude.env` 토큰).
+
+## 운영 반영 기록 (2026-12-17 21:47 KST)
+
+- 되돌릴 기준: `releases/main` 이전 HEAD `8b4b5940ef38c3ab4e50a2e1afcda39a11d50955`.
+- DB 백업: `<DATA_ROOT>/backups/pre-deploy-20261217-214708.sqlite`.
+- 갱신: origin/main에 3커밋이 올라가 있지 않아 push 없이 `releases/main`에 원격 `local`(이 저장소)을 추가하고 `fetch` → `merge --ff-only local/main`으로 `6370e3d`까지 올렸다.
+- `npm ci && npm run build` 성공, `dist/build-info.json` commit=`6370e3d`(dirty=false). `devserver check`는 docker 항목(기존 호스트 문제)만 실패, 빌드 정보·샌드박스 통과. `claude.env` 권한 600.
+- `systemctl restart devserver` 후: `server.starting`의 `buildCommit=6370e3d`, `queue.executors_ready`의 kinds에 `analyze` 포함, `executors_missing`·샌드박스 실패·`ai_blocked` 없음, `/healthz` 200 `ok`.
+- 관찰(Step 4 대상): 기동 직후 `nadufit` 티켓의 `analyze` 작업에 `queue.job_started`가 5초 간격으로 반복 기록된다. 배정은 되지만 run이 유지되는지 Step 4에서 확인한다.
