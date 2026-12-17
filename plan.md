@@ -48,7 +48,7 @@
 
 - [x] Step 1: 운영용 Claude AI 어댑터 팩토리와 P-AI 샌드박스 명세 조립
 - [x] Step 2: claude.env 읽기와 어댑터 기본 인증 환경 연결
-- [ ] Step 3: 샌드박스 자가 점검 공용화와 기동 시 SandboxGate 연결
+- [x] Step 3: 샌드박스 자가 점검 공용화와 기동 시 SandboxGate 연결
 - [ ] Step 4: 운영 main에 AI 어댑터 주입과 실행기 등록 기동 로그
 - [ ] Step 5: 스케줄러 막힘 사유 로그와 티켓 queue.blockedBy 실제 사유 노출
 - [ ] Step 6: 운영 구성으로 analyze 작업이 배정되는 통합 시험

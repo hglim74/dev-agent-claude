@@ -30,6 +30,10 @@ import { createEventLoopLagProbe, createHealthCheck, type LagProbe } from './htt
 import { SystemProcessTable, type ProcessTable } from './adapters/host/process-table.js';
 import { ProcNetListeningPorts } from './adapters/host/listening-ports.js';
 import { createShutdown, type ProcessSupervisor } from './lifecycle.js';
+import { SandboxGate } from './engine/sandbox-gate.js';
+import type { SandboxGateOptions } from './engine/sandbox-gate.js';
+import { runSandboxSelfCheck } from './adapters/sandbox/self-check.js';
+import { buildSandboxSelfCheckInput } from './adapters/sandbox/self-check-input.js';
 import { QueueSupervisor } from './queue/supervisor.js';
 import { LinuxResourceProbe } from './resources/probe-linux.js';
 import type { ResourceStatusProvider } from './resources/monitor.js';
@@ -57,6 +61,7 @@ import { SystemSpawner } from './adapters/process/spawn.js';
 import { ExecGitBundler, type GitBundler } from './adapters/process/git-bundle.js';
 import { BackupService } from './backup/index.js';
 import { listProjects } from './db/repos/projects.js';
+import { createNotification } from './db/repos/index.js';
 import os from 'node:os';
 import type { AiAdapter } from './adapters/ai/claude-adapter.js';
 import { SystemGhCli, SystemGitCli, type GhCli, type GitCli } from './adapters/git/index.js';
@@ -163,6 +168,8 @@ export interface StartOptions {
     /** 5초 주기 처리 자동 시작(운영만) */
     autoStart?: boolean;
   };
+  /** `ai`가 있을 때 기동 시 샌드박스 자가 점검 게이트(11 SEC-22). `false`면 끄고, `check`는 시험용 대체 */
+  sandboxGate?: false | { check?: SandboxGateOptions['check']; intervalMs?: number };
   /** 시스템 상태의 도구 점검(시험용 교체). 기본은 실제 `--version` 실행 */
   tools?: ToolProbe;
   /** 로그 로테이션·보존 작업. 주기 실행은 운영(`main`)만 켠다 */
@@ -633,6 +640,48 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
   if (wdMs !== null) wdTimer = clock.setTimer(wdTick, wdMs);
 
   await notifier.notify('READY=1', `STATUS=listening on ${BIND_HOST}:${port}`);
+  let sandboxGate: SandboxGate | null = null;
+  if (o.ai && o.sandboxGate !== false) {
+    const gateOpts = o.sandboxGate ?? {};
+    const gateLog = serverLog.module('workflows');
+    let pendingCleanup: (() => void) | null = null;
+    sandboxGate = new SandboxGate({
+      repo: repoDeps,
+      clock,
+      buildCheck: () => {
+        const built = buildSandboxSelfCheckInput({
+          dataRoot: env.DATA_ROOT,
+          homeDir,
+          tmpRoot: path.join(env.DATA_ROOT, 'tmp'),
+        });
+        pendingCleanup = built.cleanup;
+        return built.input;
+      },
+      // 점검이 끝나면(예외 포함) 점검용 임시 폴더를 지운다.
+      check: async (input) => {
+        try {
+          return await (gateOpts.check ?? runSandboxSelfCheck)(input);
+        } finally {
+          pendingCleanup?.();
+          pendingCleanup = null;
+        }
+      },
+      ...(gateOpts.intervalMs !== undefined ? { intervalMs: gateOpts.intervalMs } : {}),
+      onBlocked: (reason) => {
+        gateLog.warn('sandbox.blocked', 'AI 작업 배정을 멈췄습니다: 샌드박스 자가 점검 실패', {
+          reason,
+        });
+        createNotification(repoDeps, {
+          event: 'action_required',
+          title: `AI 작업을 멈췄습니다: ${reason}`,
+          dedupeKey: `system:sandbox_blocked:${new Date(clock.now()).toISOString().slice(0, 10)}`,
+        });
+      },
+      onCleared: () =>
+        gateLog.info('sandbox.cleared', '샌드박스 자가 점검 통과: AI 작업 배정을 재개합니다.'),
+    });
+    await sandboxGate.start();
+  }
   supervisor.startAssigning();
   if (o.cleanup?.autoStart) cleanupRunner.start();
   if (o.notify?.autoStart) notifications.start();
@@ -658,6 +707,7 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
       beforeStop: () => notifier.notify('STOPPING=1'),
       closeResources: async () => {
         wdTimer?.cancel();
+        sandboxGate?.stop();
         selfHealRuntime.stop();
         if (applyTimer) clearInterval(applyTimer);
         await cleanupRunner.stop();

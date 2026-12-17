@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { SystemToolProbe, type ToolProbe } from '../adapters/host/tool-probe.js';
-import { createSandboxRunner } from '../adapters/sandbox/index.js';
+import { buildSandboxSelfCheckInput } from '../adapters/sandbox/self-check-input.js';
 import { runSandboxSelfCheck, execFileExec } from '../adapters/sandbox/self-check.js';
 import type { SelfCheckResult } from '../adapters/sandbox/self-check.js';
 import { loadMasterKey } from '../config/secrets/master-key.js';
@@ -39,25 +39,11 @@ async function defaultRuns(command: string, args: string[]): Promise<boolean> {
 }
 
 async function defaultSandbox(env: ServerEnv, home: string): Promise<SelfCheckResult> {
-  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'devserver-check-'));
-  // 프로젝트 `.git`은 실제로 작업 폴더 밖에 있다. 안에 두면 뒤따르는 작업 폴더 `--bind`가 읽기 전용 마운트를 덮는다.
-  const gitHolder = fs.mkdtempSync(path.join(os.tmpdir(), 'devserver-check-git-'));
+  const built = buildSandboxSelfCheckInput({ dataRoot: env.DATA_ROOT, homeDir: home });
   try {
-    const git = path.join(gitHolder, '.git');
-    fs.mkdirSync(git);
-    return await runSandboxSelfCheck({
-      runner: createSandboxRunner(),
-      spec: { profile: 'P-CMD', workDir: work, homeDir: home, projectGitDir: git, env: {} },
-      hidden: [
-        { label: 'server.env', path: path.join(home, '.config', 'devserver', 'server.env') },
-        { label: 'master.key', path: path.join(home, '.config', 'devserver', 'master.key') },
-        { label: '~/.ssh', path: path.join(home, '.ssh') },
-        { label: 'DATA_ROOT', path: path.join(env.DATA_ROOT, 'db') },
-      ],
-    });
+    return await runSandboxSelfCheck(built.input);
   } finally {
-    fs.rmSync(work, { recursive: true, force: true });
-    fs.rmSync(gitHolder, { recursive: true, force: true });
+    built.cleanup();
   }
 }
 
