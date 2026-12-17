@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { getTestRoot } from '../../../test/harness/test-root.js';
@@ -27,7 +27,11 @@ class FakeSandbox implements SandboxRunner {
   }
 }
 
-function setup(cwdSetup: (cwd: string, root: string) => void, req: Partial<AiRunRequest> = {}) {
+function setup(
+  cwdSetup: (cwd: string, root: string) => void,
+  req: Partial<AiRunRequest> = {},
+  slug: string | null = 'proj',
+) {
   const root = dir();
   const cwd = path.join(root, 'work');
   mkdirSync(cwd, { recursive: true });
@@ -41,7 +45,7 @@ function setup(cwdSetup: (cwd: string, root: string) => void, req: Partial<AiRun
     homeDir: path.join(root, 'home'),
     sandbox,
     claudeEnv: { CLAUDE_CODE_OAUTH_TOKEN: 'default-token' },
-    resolveSlug: (c) => (c === cwd ? 'proj' : undefined),
+    resolveSlug: (c) => (c === cwd ? (slug ?? undefined) : undefined),
     baseEnv: { PATH: '/usr/bin' },
     isRoot: false,
   });
@@ -101,6 +105,14 @@ describe('createProductionAiAdapter', () => {
     // 기본 인증 환경이 서버 env에 실리고, 감싼 명령이 실제 spawn 된다
     expect(spec.env.CLAUDE_CODE_OAUTH_TOKEN).toBe('default-token');
     expect(t.spawner.requests[0]!.command).toBe('fake-bwrap');
+  });
+
+  it('slug를 못 찾아도 영속 claudeConfigDir(_default)를 만들어 넘긴다(세션 --resume 유지)', async () => {
+    const t = setup(() => {}, {}, null);
+    await t.run();
+    const { spec } = t.sandbox.calls[0]!;
+    expect(spec.claudeConfigDir).toBe(path.join(t.root, 'data', 'claude-config', '_default'));
+    expect(existsSync(spec.claudeConfigDir!)).toBe(true);
   });
 
   it('worktree(.git 파일)면 공통 git dir을, inputs가 없으면 inputsDir 없이 넘긴다', async () => {

@@ -84,6 +84,11 @@ describe('프롬프트', () => {
     expect(a).toContain('autoDecisions에 담는다');
     expect(a).not.toContain('decisions.md에 한 줄로 남긴다');
   });
+  it('analyze 본문이 data 필드(causeSummary·impactScope·specVerdict·verdictReason)를 알려준다', () => {
+    const a = assembleFirstPrompt({ ...base, kind: 'analyze' });
+    for (const k of ['causeSummary', 'impactScope', 'specVerdict', 'verdictReason'])
+      expect(a).toContain(k);
+  });
   it('effectiveOnConflict 고정 규칙', () => {
     expect(effectiveOnConflict('claude_init', 'ask')).toBe('auto');
     expect(effectiveOnConflict('implement', 'auto', true)).toBe('ask');

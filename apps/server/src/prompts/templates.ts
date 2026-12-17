@@ -44,7 +44,7 @@ export const INCIDENT_IMPL_PLAN_EXTRA =
 /** 5.2절 작업 본문. `{{docPath}}`·`{{docAction}}`·`{{verifyCommand}}`는 치환한다. */
 export const KIND_BODIES = {
   analyze:
-    '코드와 spec을 읽고 원인, 영향 범위, spec 수정 필요 여부(change_needed·no_change·no_action)와 근거를 판정한다. 파일을 바꾸지 않는다.',
+    '코드와 spec을 읽고 원인, 영향 범위, spec 수정 필요 여부(change_needed·no_change·no_action)와 근거를 판정한다. 파일을 바꾸지 않는다. outcome이 completed이면 data에 causeSummary(원인 요약), impactScope(영향 범위), specVerdict(change_needed·no_change·no_action 중 하나), verdictReason(판정 근거)을 모두 비어 있지 않은 문자열로 담는다.',
   spec_plan:
     '필요한 문서 세트를 정한다. 문서 수는 내용에 맞게 1~50개. 문서마다 제목, spec/ 아래 .md 경로, 작업(create·modify·delete), 목적, 포함할 내용, 의존 문서, 검증 기준을 반환한다. 파일은 만들지 않는다.',
   spec_doc:

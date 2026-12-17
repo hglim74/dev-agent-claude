@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import type { Masker } from '../../config/secrets/mask.js';
 import type { Clock } from '../host/clock.js';
@@ -8,6 +8,9 @@ import { ClaudeCliAdapter, type ClaudeAdapterOptions } from './claude-adapter.js
 
 // 11 5.2절·SEC-17: 운영의 `claude`는 항상 P-AI 샌드박스(bwrap) 안에서 실행한다.
 // 이 모듈은 `ClaudeCliAdapter`와 샌드박스 러너를 잇고, run마다 P-AI `SandboxSpec`을 조립한다.
+
+/** 프로젝트 slug를 모를 때 쓰는 공용 claude 설정 폴더 이름 */
+export const DEFAULT_CONFIG_SLUG = '_default';
 
 export interface ProductionAiAdapterOptions {
   spawner: Spawner;
@@ -113,8 +116,17 @@ export function buildAiSandboxSpec(
     const inputs = path.join(cmd.run.logDir, 'inputs');
     if (existsSync(inputs)) spec.inputsDir = inputs;
   }
-  const slug = o.resolveSlug?.(cmd.cwd);
-  if (slug) spec.claudeConfigDir = path.join(o.dataRoot, 'claude-config', slug);
+  // claude 세션(`--resume`)은 설정 폴더에 저장된다. 샌드박스 홈은 run마다 사라지는 tmpfs라서, slug를 못 찾아도
+  // 항상 영속 폴더(`claude-config/_default`)를 쓴다(2026-12-17 운영 analyze 보정 재시도의
+  // "No conversation found with session ID" 원인). 세션 파일은 cwd 기준으로 구분되어 섞이지 않는다.
+  const slug = o.resolveSlug?.(cmd.cwd) || DEFAULT_CONFIG_SLUG;
+  const configDir = path.join(o.dataRoot, 'claude-config', slug);
+  try {
+    mkdirSync(configDir, { recursive: true, mode: 0o700 });
+  } catch {
+    // 만들지 못하면 bwrap 바인드가 실패하며 그 오류가 run 실패로 드러난다
+  }
+  spec.claudeConfigDir = configDir;
   return spec;
 }
 
