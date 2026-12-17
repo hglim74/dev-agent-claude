@@ -95,3 +95,4 @@
 - `npm run verify`, `npm run build`, `npm run test:sandbox` 통과.
 - 같은 결함 유형 점검: analyze 외에도 `spec_plan`·`spec_doc`·`spec_cross_check`·`spec_optimize`·`failure_analysis`·`guide` 본문이 `data` 필드를 알려 주지 않아 실호스트에서 "AI 결과 형식 오류"가 날 수 있어 본문에 필드를 명시하고 시험을 추가했다.
 - 운영 `releases/main` HEAD·`build-info.json` commit·서비스 상태는 아래 반영 기록을 본다.
+- 반영(2026-12-18 01:41 KST): DB 백업 `backups/pre-deploy-20261218-014107.sqlite` → `releases/main` ff-only `b7e81fc` → `npm ci && npm run build`(`build-info.json` commit=b7e81fc, dirty=false) → 재시작. 서비스 `active`, `/healthz` ok, `server.starting`의 `buildCommit`=b7e81fc.
