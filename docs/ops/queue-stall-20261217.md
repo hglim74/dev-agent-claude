@@ -40,6 +40,15 @@
 3. 티켓 상세(`GET /projects/<slug>/tickets/<id>`)의 `queue.blockedBy`가 실제 사유를 보여 주는지 확인한다.
 4. `dev-agent-claude` 티켓이 `run_plan.bash` 실행 중이면 `external_script`로 기다리는 것이 정상이다. 스크립트가 끝나면 이어서 배정된다.
 
+## 실호스트 리허설 (2026-12-17, 배포 전)
+
+운영 DB·`DATA_ROOT`·서비스는 건드리지 않고 `/tmp` 임시 폴더에서 운영과 같은 조건(`HOME=/home/hennylim`, `DEVSERVER_CONFIG_DIR=~/.config/devserver`, systemd 유닛과 같은 PATH, 실제 `claude` 2.1.341, bwrap)으로 실행했다. 결과: **결함 없음**(코드 수정 없음).
+
+- (a) `buildProductionStartOptions`로 운영 어댑터를 만들어 임시 git 저장소에서 "OK만 출력"을 `--max-turns 1`, `permissionStrategy=bypass`로 실행 → `outcome=exited`, 종료 코드 0, `resultSubtype=success`, 응답 `OK`, stderr 비어 있음. `claude.env`의 OAuth 토큰으로 인증됐고(값은 기록하지 않음) bwrap P-AI 안에서 실행·네트워크가 모두 동작했다.
+- (b) `buildSandboxSelfCheckInput` + `runSandboxSelfCheck`(P-CMD 점검) → `ok=true`, 실패 0건.
+- (c) 임시 설정 폴더(`DEVSERVER_CONFIG_DIR`에 `server.env` 복사본의 `PORT=18799`·임시 `DATA_ROOT`, Slack 항목 제거, `claude.env`·`master.key` 복사)로 `dist/main.js`를 띄움 → `queue.executors_ready`의 kinds에 `analyze`가 있고 `queue.executors_missing`·`sandbox.blocked` 없음. 임시 폴더(비밀 복사본 포함)는 끝나고 삭제했다.
+- 참고: `server.env` 값은 환경변수로 덮어쓸 수 없어(파일만 읽음) (c)는 임시 설정 폴더 방식으로 했다. 표준 출력에는 `http` 모듈 로그만 나오고 `queue.*`·`sandbox.*` 로그는 `DATA_ROOT/logs/server/server-<날짜>.jsonl`에 있다. 배포 후 확인은 journal이 아니라 이 파일을 본다.
+
 ## 알려진 사항
 
 - `selfheal-api.int` 시험의 `updater` 기대는 호스트에 `/usr/local/lib/devserver-updater`가 설치돼 있으면 실패한다(기존 호스트 의존 문제, 이번 수정과 무관).
