@@ -70,3 +70,10 @@
 - 수정: `packages/shared/src/ai-output.ts`에서 `$schema` 키를 제거(커밋 dd6acd0), 시험 추가. 실제 claude로 수정된 스키마가 오류 없이 받아들여지는 것을 확인했다.
 - 반영: DB 백업 `backups/pre-deploy-20261217-215026.sqlite` → `releases/main` ff-only `dd6acd0` → `npm ci && npm run build`(`build-info.json` commit=dd6acd0) → 재시작, `/healthz` ok.
 - 남은 일(사람): 실패한 작업은 사람이 화면의 "다시 시도"(`POST /tickets/{id}/actions/retry`, W-RETRY)를 눌러야 한다. 이 호스트에는 에이전트가 쓸 수 있는 로그인 세션이 없고 DB를 직접 고치지 않는 규칙이라 에이전트가 하지 못했다. 재시도 뒤 `analyze` run이 `succeeded`가 되고 티켓이 다음 단계(질문·승인 대기 등)로 가는지 확인한다.
+
+## Step 4 재시도에서 드러난 결함 2건과 최종 확인 (2026-12-17 21:54~22:05 KST)
+
+- 사람이 "다시 시도"를 눌러 작업 `01MA213WZ346C2R55VPZ1JJKZH`가 돌았으나 run 5개가 실패했다. (1) `AI 결과 형식 오류`: analyze 작업 본문이 `data` 필드(`causeSummary`·`impactScope`·`specVerdict`·`verdictReason`)를 알려주지 않았고 `--json-schema`의 `data`는 임의 값(`{}`)이라 모델이 `data`를 빼고 `completed`로 답했다. (2) 보정 재시도의 `--resume`이 `No conversation found with session ID`(`resume_target_not_found`)로 종료 코드 1: `resolveSlug`를 연결하지 않아 `claudeConfigDir`가 없으면 세션이 run마다 사라지는 tmpfs 홈에 저장된다.
+- 수정(커밋 19db0d3): analyze 작업 본문에 `data` 필드 4개를 명시, `claudeConfigDir`는 slug를 못 찾으면 `<DATA_ROOT>/claude-config/_default`(자동 생성)를 쓴다. 시험 2개 추가, `npm run verify` 통과.
+- 반영: DB 백업 `backups/pre-deploy-20261217-220257.sqlite` → `releases/main` ff-only 19db0d3 → `npm ci && npm run build`(`build-info.json` commit=19db0d3) → `systemctl restart devserver`(22:03:29), `/healthz` ok.
+- 결과: 작업 `01MA21EE3YPYBMNVDZSJKCGR83`(analyze)가 `succeeded`, 티켓 `01MA1ZQ072MBTEYYQX9H05Z4A8`가 `analyzing`→`planning`으로 전이(`ticket_events` T-ISS-03, actor `ai`). Step 4 검증 기준 충족.

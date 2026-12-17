@@ -151,3 +151,22 @@
 - (접수 정체 Step 2) 빌드 정보는 루트 `scripts/write-build-info.mjs`(`npm run build`의 일부, git 실패 시 `unknown`)가 `dist/build-info.json`(commit·builtAt·dirty)에 쓰고, `src/build-info.ts`의 `readBuildInfo`/`judgeBuildInfo`가 읽고 판정한다. `server.starting` 로그에 `buildCommit`·`builtAt`을 더했고 `devserver check`에 "빌드 정보" 항목을 더했다(HEAD와 다르거나 정보가 없으면 실패로 표시: "소스가 갱신됐지만 다시 빌드하지 않음"). check의 HEAD 조회는 dist 기준 저장소 루트이며 `execFileExec`(adapters)로 실행한다. 기존 check 시험(smoke·backup)에는 `buildInfo`·`headCommit`을 주입했다.
 - (접수 정체 Step 3) 이 저장소가 origin보다 3커밋 앞서 있어(push 안 함) `releases/main`에 로컬 원격 `local`을 추가해 ff-only로 6370e3d까지 올리고 빌드·재시작했다. 기동 로그의 buildCommit·executors_ready(analyze)·/healthz 정상. 기록은 docs/ops/queue-stall-20261217.md. 기동 직후 analyze `job_started`가 5초 간격 반복되는 것은 Step 4에서 확인한다.
 - (접수 정체 Step 4) 운영에서 analyze가 배정은 되지만 run 3회가 모두 `--json-schema`의 `$schema` 키 거부(claude 2.1.341)로 exit 1 실패했다. `aiOutputJsonSchema()`에서 키를 제거(dd6acd0)하고 백업→ff-only→빌드→재시작으로 반영했다. 실패한 작업의 '다시 시도'는 로그인 세션이 필요해 사람 몫이며, 그래서 Step 4는 미완료로 둔다.
+- (접수 정체 Step 4 재점검 21:52) 티켓 `01MA1ZQ072MBTEYYQX9H05Z4A8`는 여전히 `analyzing`, 작업 `01MA1ZQ074Y9SERCDGSWGPRRJR`는 `failed`다. 수정(dd6acd0)은 반영됐지만 "다시 시도"는 로그인 세션이 필요하고 DB 직접 수정은 금지라 에이전트가 전이를 증명할 수 없어 체크박스를 `- [ ]`로 유지한다. 선택지: (1 권장) 사람이 화면에서 "다시 시도"를 누른 뒤 전이를 확인하고 완료 처리, (2) 수정·반영 증거만으로 Step 4를 완료 처리하고 재시도 확인은 Step 5로 넘김.
+
+## [2026-12-17 21:54:21] Step 1: Step 4: 운영 티켓이 접수 다음 단계로 넘어가는지 확인 의사결정 기록
+### 감지된 이슈
+```
+[DECISION_REQUIRED]
+- 단계: Step 4: 운영 티켓이 접수 다음 단계로 넘어가는지 확인
+- 충돌/이슈 요약: 수정(dd6acd0)은 운영에 반영됐지만, 실패한 analyze 작업을 다시 돌리는 "다시 시도"에는 로그인 세션이 필요합니다. DB 직접 수정은 금지라 에이전트가 티켓 전이를 증명할 수 없습니다. 티켓은 여전히 `analyzing`입니다.
+- 선택지 1 (권장): 사람이 화면에서 "다시 시도"를 누릅니다. 그 뒤 에이전트가 run 성공과 티켓 전이를 DB·로그로 확인하고 Step 4를 완료 처리합니다. 실제 증거로 완료하지만 사람 개입이 한 번 필요합니다.
+- 선택지 2: 수정·반영 증거만으로 Step 4를 완료 처리하고 재시도 확인은 Step 5로 넘깁니다. 바로 진행되지만 검증 기준(티켓 전이 확인)을 충족하지 못한 채 넘어갑니다.
+[/DECISION_REQUIRED]
+```
+### 최종 사용자 결정 (입력 경로: 터미널)
+- 제시된 '선택지 1 (권장)' 방안을 채택하여 진행해줘.
+ - (접수 정체 Step 4 결정 21:55) 사용자가 선택지 1을 채택했다: 사람이 화면에서 "다시 시도"를 누른 뒤 에이전트가 analyze run 성공·티켓 전이를 DB/로그로 확인해 Step 4를 완료 처리한다. 21:54 현재 티켓은 여전히 `analyzing`, 작업은 `failed`(재시도 전)라 체크박스는 `- [ ]`로 유지한다.
+- (접수 정체 Step 4 재확인 21:55) 결정(선택지 1) 이후에도 작업 `01MA1ZQ074Y9SERCDGSWGPRRJR`는 DB에서 여전히 `failed`다(읽기 전용 조회). 사람이 "다시 시도"를 누르기 전이라 전이를 증명할 수 없어 체크박스는 `- [ ]`로 유지한다. 재시도 뒤 run `succeeded`·티켓 전이를 확인하면 완료 처리한다.
+- (접수 정체 Step 4 재확인 21:56) 선택지 1 결정 후에도 티켓 `01MA1ZQ072MBTEYYQX9H05Z4A8`는 `analyzing`, 작업 `01MA1ZQ074Y9SERCDGSWGPRRJR`는 `failed`(run 3개, 재시도 없음)다. 사람이 "다시 시도"를 누를 때까지 전이를 증명할 수 없어 체크박스는 `- [ ]`로 유지한다.
+- (접수 정체 Step 4 재확인 21:56) 선택지 1 결정 후에도 작업 `01MA1ZQ074Y9SERCDGSWGPRRJR`는 `failed`, 티켓 `01MA1ZQ072MBTEYYQX9H05Z4A8`는 `analyzing`이다(읽기 전용 조회). 사람이 "다시 시도"를 누르기 전이라 체크박스는 `- [ ]`로 유지한다.
+- (접수 정체 Step 4 완료 22:05) 사람이 "다시 시도"를 누른 뒤 재시도에서 결함 2건이 더 나와 고쳤다: analyze 본문에 `data` 필드 4개 명시(모델이 `data`를 빼 "AI 결과 형식 오류"), `resolveSlug` 미연결로 세션이 tmpfs 홈에 저장돼 `--resume`이 실패하던 것을 `claude-config/_default` 기본값으로 해결(19db0d3). 백업→ff-only→빌드→재시작으로 반영했고 작업 `01MA21EE3YPYBMNVDZSJKCGR83` succeeded, 티켓이 `analyzing`→`planning`으로 전이해 Step 4를 완료 처리한다. 다른 작업 종류(spec_plan 등)의 본문이 `data` 필드를 충분히 안내하는지는 Step 5에서 점검한다.
