@@ -363,8 +363,12 @@ export function parseAiOutput<K extends AiJobKind>(kind: K, raw: unknown): AiOut
 
 /** `claude --json-schema`에 넘길 JSON Schema(공통 구조). */
 export function aiOutputJsonSchema(): Record<string, unknown> {
-  return z.toJSONSchema(AiOutputEnvelopeSchema, { unrepresentable: 'any' }) as Record<
+  const schema = z.toJSONSchema(AiOutputEnvelopeSchema, { unrepresentable: 'any' }) as Record<
     string,
     unknown
   >;
+  // claude CLI(2.1.341)는 `$schema`(draft 2020-12)를 해석하지 못해 "no schema with key or ref"로
+  // 종료 코드 1이 된다(2026-12-17 운영 analyze 3회 실패). 키를 빼면 기본 방언으로 검증한다.
+  delete schema.$schema;
+  return schema;
 }

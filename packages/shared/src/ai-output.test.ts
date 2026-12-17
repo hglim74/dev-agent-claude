@@ -224,6 +224,10 @@ describe('impl_plan', () => {
 });
 
 describe('JSON Schema', () => {
+  it('claude CLI가 거부하는 $schema 키를 넣지 않는다', () => {
+    expect(aiOutputJsonSchema()).not.toHaveProperty('$schema');
+  });
+
   it('공통 구조에서 JSON Schema를 만든다', () => {
     const schema = aiOutputJsonSchema() as {
       type?: string;
