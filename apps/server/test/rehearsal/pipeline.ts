@@ -40,7 +40,7 @@ interface Args {
 function parseArgs(argv: string[]): Args {
   const a: Args = {
     mode: 'fake',
-    port: 20110,
+    port: 20010,
     timeoutSec: 0,
     keep: false,
     configDir: defaultConfigDir(),
@@ -54,8 +54,8 @@ function parseArgs(argv: string[]): Args {
     else if (k === '--keep') a.keep = true;
     else throw new Error(`알 수 없는 옵션: ${k}`);
   }
-  if (!(a.port >= 20100 && a.port <= 20199)) {
-    throw new Error(`시험 서버 포트는 20100~20199만 쓴다: ${a.port}`);
+  if (!(a.port >= 20000 && a.port <= 20099)) {
+    throw new Error(`시험 서버 포트는 20000~20099만 쓴다: ${a.port}`);
   }
   if (!(a.timeoutSec > 0)) a.timeoutSec = a.mode === 'real' ? 1800 : 120;
   return a;

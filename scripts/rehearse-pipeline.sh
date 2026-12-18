@@ -3,12 +3,12 @@
 #
 # 하는 일: 운영 DB·DATA_ROOT·서비스를 건드리지 않고, /tmp 임시 폴더의 메모리 DB·임시 bare origin·임시 git 저장소에서
 #   티켓 하나를 analyze → impl_plan → implement(worktree 생성·verifyCommand 실행·commit) → merge_sub → merge 까지 한 번 돌린다.
-#   끝나면 임시 폴더를 지운다(--keep이면 남김). 시험 서버는 20100~20199 포트만 쓴다(기본 20110).
+#   끝나면 임시 폴더를 지운다(--keep이면 남김). 시험 서버는 20000~20099 포트만 쓴다(기본 20010).
 #
 # 사용:
 #   scripts/rehearse-pipeline.sh                 # 가짜 claude(기본). 코드·배선 점검용, 몇 초 걸린다
 #   scripts/rehearse-pipeline.sh --mode real     # 실호스트: 실제 claude + bwrap P-AI + claude.env + systemd와 같은 PATH
-#   옵션: --port N(20100~20199) --timeout 초 --config-dir 경로(기본 ~/.config/devserver) --keep
+#   옵션: --port N(20000~20099) --timeout 초 --config-dir 경로(기본 ~/.config/devserver) --keep
 #
 # 실호스트 실행 방법(관리자가 서비스 계정으로 실행):
 #   1. 저장소 루트에서 npm ci 가 끝난 상태인지 확인한다(tsx 필요).
