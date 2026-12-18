@@ -653,7 +653,7 @@ CREATE INDEX ix_command_runs_job ON command_runs(job_id, started_at);
 - run 성공률(04 9절)은 `succeeded`와 `failed`만 센다.
 - 한도 대기·답변 후 이어하기는 같은 세션을 이어받는 새 run 행을 만든다(08).
 - 보관 프로젝트의 작업은 `queued`로 둔 채 배정 질의에서 `projects.status='active'`(설정 작업은 `'setup'`)로 거른다.
-- 동시 실행(19 2절): 티켓당 `running` 1개는 `ux_jobs_running_ticket`, 프로젝트당 `merge_sub`·`merge` 1개(머지 직렬화 잠금)는 `ux_jobs_running_merge`가 보장한다. 같은 프로젝트의 서로 다른 티켓은 동시에 `running`일 수 있다. `maxConcurrentRuns`·빌드 슬롯·`exclusiveTests`·파일 겹침은 배정 트랜잭션에서 검사한다.
+- 동시 실행(19 2절): 티켓당 `running` 1개는 `ux_jobs_running_ticket`, 프로젝트당 `merge`·(호환용) `merge_sub` 1개(머지 직렬화 잠금)는 `ux_jobs_running_merge`가 보장한다. 같은 프로젝트의 서로 다른 요청 티켓은 동시에 `running`일 수 있고, 같은 상위의 하위 티켓은 서로 동시에 `running`일 수 없다(19 3.2절). `maxConcurrentRuns`·빌드 슬롯·`exclusiveTests`·하위 순서는 배정 트랜잭션에서 검사한다.
 - `queue.blockedBy`(19 10절, 20 7.2절)는 저장하지 않고 조회 시 계산한다. `cleanup_locks`에 있는 프로젝트의 작업은 배정하지 않는다.
 - 자원 일시정지(19 7.2절): 한 트랜잭션에서 run `interrupted`·`interrupt_reason='resource'`, 작업 `waiting`·`wait_reason='resource'`, 티켓 `waiting_for='resource'`(`hold_reason` 없음)로 쓴다. `retry_count`·`interrupt_count`·`limit_wait_count`·`tickets.auto_fix_count`와 `attempt_no`는 늘리지 않는다.
 
@@ -746,7 +746,7 @@ CREATE UNIQUE INDEX ux_spec_approvals_live ON spec_approvals(project_id, path, b
 ```
 
 - `commit` 연결 목록(티켓 상세)은 해당 티켓과 하위 티켓의 `git_commits`다.
-- 하위 티켓의 `ticket_branches` 행은 `base_commit`이 분기 때의 상위 브랜치 HEAD이고, `merge_sub` 후 `merge_commit_sha`를 기록한다. 브랜치를 지웠으면 `deleted`, 취소해 보존하면 `preserved`다.
+- 새 하위 티켓은 `ticket_branches` 행이 없다(상위 티켓의 행을 쓰며 commit마다 상위 행의 `head_commit`을 갱신한다). 전환 전 하위 티켓의 행은 `base_commit`이 분기 때의 상위 브랜치 HEAD이고, `merge_sub` 후 `merge_commit_sha`를 기록한다. 브랜치를 지웠으면 `deleted`, 취소해 보존하면 `preserved`다.
 - 기본 브랜치에 들어가지 못한 승인 기록과 취소한 티켓의 승인 기록도 `superseded_at`을 기록한다(06 8.4절).
 - 승인 상태 판정은 위에서부터 첫 일치다: 폐기 표시·삭제 → `deprecated`, 그 blob의 유효 승인(`superseded_at IS NULL`) → `approved`, 검토 중인 티켓의 내용 → `in_review`, 그 밖 → `draft`. 기본 브랜치의 내용이 바뀌면 이전 blob의 승인에 `superseded_at`을 기록하므로, 과거 내용으로 복원해도 다시 판정한다(06 6.3절).
 - 티켓 브랜치 문서의 상태는 저장하지 않고 같은 규칙으로 조회 시 계산한다.
@@ -1217,7 +1217,7 @@ CREATE INDEX ix_self_updates_ticket ON self_updates(ticket_id, requested_at);
 |---|---|
 | FR-SCH-1 티켓당 1개 | `ux_jobs_running_ticket` |
 | FR-SCH-2·3 병렬·의존성 | `ticket_relations`, `tickets.parent_id`·`plan_order`·`change_files_json` |
-| FR-SCH-4·5 격리·직렬 머지 | `ticket_branches`, `jobs`(`kind='merge_sub'`), `ux_jobs_running_merge`, `tickets.auto_fix_count`, `command_runs` |
+| FR-SCH-4·5 하위 티켓 직접 commit·(호환) 직렬 머지 | `ticket_branches`, `jobs`(`kind='merge_sub'`), `ux_jobs_running_merge`, `tickets.auto_fix_count`, `command_runs` |
 | FR-SCH-6 자원 측정 | 표본은 저장하지 않음. 임계값은 `settings`(`resources.*`), 한도는 `limit_events`, 디스크 차단은 `server_state.disk_blocked` |
 | FR-SCH-7 배정 제어 | `settings`(`maxConcurrentRuns`·`maxConcurrentBuilds`), `jobs.queue_rank`·`queued_at` |
 | FR-SCH-8 일시정지 | `jobs.pause_cause`·`pause_detail_json`·`pause_stage`·`scope_snapshot`, `runs.interrupt_reason`, `tickets.waiting_for` |

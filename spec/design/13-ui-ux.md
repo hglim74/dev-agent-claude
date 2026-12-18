@@ -418,7 +418,7 @@ shop-app / SHOP-12                                   [일시정지][중지][⋯ 
 ```
 
 - "담당 역할" 선택 상자는 `done`·`canceled`가 아닌 `subtask`에만 두며 `GET /personas`의 `assignableToSubtask=true`인 8개를 보여 준다. 응답이 `appliesFromNextRun=true`면 "다음 run부터 새 세션으로 적용됩니다"를 보여 준다. `plan_confirm` 중에는 하위·계획 탭의 행에서도 바꾼다.
-- 변경 예상 파일(`changeFiles`, 상대 경로 1~50개, 비우면 "알 수 없음 — 순서대로 실행")과 의존(`dependsOn`)은 미착수 하위 티켓만 편집한다. `422 dependency_cycle`은 `details`의 경로(`SHOP-3 → SHOP-5 → SHOP-3`)를 입력란 아래에 보여 준다.
+- 변경 예상 파일(`changeFiles`, 상대 경로 1~50개, 참고용이며 착수 순서에는 영향 없음)과 의존(`dependsOn`)은 미착수 하위 티켓만 편집한다. `422 dependency_cycle`은 `details`의 경로(`SHOP-3 → SHOP-5 → SHOP-3`)를 입력란 아래에 보여 준다.
 - 자원 일시정지(`waitingFor=resource`)에는 "재개" 버튼이 없다. 원인 문구는 `pause.cause`별로 "가용 메모리"(`memory`), "가용 메모리 비상"(`memory_emergency`), "CPU 부하"(`load`), "디스크 여유"(`disk`)와 `detail`의 측정값·기준값을 쓴다.
 
 **자가 장애 티켓**(`incident`가 있을 때, 설명 위 카드):
@@ -879,7 +879,7 @@ DEV-7 운영 반영 승인  [보통 S3/I2]   v1.4.2 (C a1b2c3d) → M 9f8e7d6
 | 9 | 대기열 | 위에 해당하지 않고 `blockedBy`가 있거나 `queue.state='queued'` | ○ 회색 | `blockedBy` 문구 |
 | 10 | 하위 대기 | `childWaiting=true`(위 2~9와 함께 보조 배지로도 표시) | ❓ 테두리 | 대기 중인 하위 링크 |
 
-`blockedBy` 문구: 상세는 `queue.blockedDetail`을 그대로 쓴다. 목록·칸반(또는 `blockedDetail`이 `null`)은 `dispatch_paused` "배정 일시중지", `ai_blocked` "AI 실행 환경 점검 필요", `limit` "한도 해제 대기", `script_lock` "기존 스크립트 실행 중", `disk_blocked` "디스크 부족", `cleanup` "디스크 정리 중", `dependency` "선행 티켓 대기", `parent_busy` "상위 티켓 작업 중", `file_overlap` "같은 파일 순서 대기", `resource` "자원 대기", `slot` "실행 순서 대기", `build_slot` "빌드 순서 대기", `merge_queue` "머지 순서 대기"다.
+`blockedBy` 문구: 상세는 `queue.blockedDetail`을 그대로 쓴다. 목록·칸반(또는 `blockedDetail`이 `null`)은 `dispatch_paused` "배정 일시중지", `ai_blocked` "AI 실행 환경 점검 필요", `limit` "한도 해제 대기", `script_lock` "기존 스크립트 실행 중", `disk_blocked` "디스크 부족", `cleanup` "디스크 정리 중", `dependency` "선행 티켓 대기"(하위 순서 대기 포함), `parent_busy` "상위 티켓 작업 중", `file_overlap` "같은 파일 순서 대기"(전환 전 데이터 호환용, 새로 만들지 않음), `resource` "자원 대기", `slot` "실행 순서 대기", `build_slot` "빌드 순서 대기", `merge_queue` "머지 순서 대기"다.
 
 `queue`는 `Ticket`(상세)에만 있고 목록·칸반은 `TicketSummary.blockedBy`로 9순위를 판정한다. "점멸"은 2초 주기이며 `prefers-reduced-motion`이면 정지한다.
 

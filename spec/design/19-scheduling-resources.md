@@ -1,16 +1,16 @@
 # 19. 티켓 병렬 실행과 자원 관리 설계
 
-이 문서는 의존성 없는 티켓의 병렬 실행(R21)과 자원 부족 시의 일시정지·재개(R22)에 관한 단일 출처다. 용어와 ID(`C4`, `C5`, `INH-xx`, `KPI-8`)는 `spec/01-overview.md`, 작업·run·세션은 `spec/design/08-agent-engine.md`, 브랜치·머지는 `spec/design/09-git-github.md`, 상태·전이는 `spec/requirements/05-workflows.md`, 역할은 `spec/design/18-agent-personas.md`를 따른다. 디스크 파일 삭제는 `spec/operations/20-disk-cleanup.md`가 정한다. 기존 문서와 다른 규칙은 이 문서가 우선한다(12절).
+이 문서는 의존성 없는 요청 티켓의 병렬 실행·하위 티켓의 순차 실행(R21)과 자원 부족 시의 일시정지·재개(R22)에 관한 단일 출처다. 용어와 ID(`C4`, `C5`, `INH-xx`, `KPI-8`)는 `spec/01-overview.md`, 작업·run·세션은 `spec/design/08-agent-engine.md`, 브랜치·머지는 `spec/design/09-git-github.md`, 상태·전이는 `spec/requirements/05-workflows.md`, 역할은 `spec/design/18-agent-personas.md`를 따른다. 디스크 파일 삭제는 `spec/operations/20-disk-cleanup.md`가 정한다. 기존 문서와 다른 규칙은 이 문서가 우선한다(12절).
 
 ## 1. 기능 요구사항
 
 | ID | 요구 | 내용 | 절 |
 |---|---|---|---|
 | FR-SCH-1 | 티켓당 1개 | 티켓 1개의 `running` 작업·run은 동시에 1개다. | 2 |
-| FR-SCH-2 | 병렬 실행 | 의존성이 없는 티켓은 같은 프로젝트라도 동시에 실행한다. | 3 |
+| FR-SCH-2 | 병렬·순차 실행 | 의존성이 없는 요청 티켓은 같은 프로젝트라도 동시에 실행하고, 같은 상위의 하위 티켓은 계획 순서대로 하나씩 실행한다. | 3 |
 | FR-SCH-3 | 의존성 판정과 순환 거부 | `dependsOn`, 상위·하위, 변경 예상 파일로 판정하고 순환은 저장 시 거부한다. | 3 |
-| FR-SCH-4 | 하위 티켓 격리 | 하위 티켓은 각자 브랜치·worktree를 갖고 상위 브랜치에 하나씩 머지한다. | 4 |
-| FR-SCH-5 | 머지 후 재검증·충돌 처리 | 합친 결과를 다시 검증하고 충돌·실패는 해결 run으로 돌린다. | 4.3, 4.4 |
+| FR-SCH-4 | 하위 티켓 작업 폴더 | 하위 티켓은 브랜치·worktree 없이 메인 티켓의 브랜치(worktree)에서 직접 작업하고 commit한다. | 4.1, 4.2 |
+| FR-SCH-5 | 머지 후 재검증·충돌 처리 | 요청 티켓 머지의 충돌·실패는 해결 run으로 돌린다. 전환 전 하위 티켓은 `merge_sub` 경로로 마친다. | 4.3, 4.4 |
 | FR-SCH-6 | 자원 측정 | 메모리, CPU 부하, 디스크, 사용량 한도를 주기적으로 확인한다. | 5 |
 | FR-SCH-7 | 배정 제어 | `maxConcurrentRuns`·빌드 슬롯 상한 안에서 자원에 따라 배정을 늘리거나 멈춘다. | 6 |
 | FR-SCH-8 | 일시정지 | 자원이 부족하면 정해진 순서로 작업을 멈춘다. 작업 결과와 재시도 횟수는 보존한다. | 7 |
@@ -44,75 +44,61 @@
 
 | 종류 | 대상 | 규칙 | 효력 |
 |---|---|---|---|
-| 명시 의존 `dependsOn` | 요청↔요청, 같은 상위의 하위↔하위(04 2.5절) | 선행 티켓이 `done`이어야 착수. 하위 티켓의 `done`은 상위 브랜치 머지까지 끝난 상태(4.3절) | 선행 완료까지 시작 안 함 |
+| 명시 의존 `dependsOn` | 요청↔요청, 같은 상위의 하위↔하위(04 2.5절) | 선행 티켓이 `done`이어야 착수. 하위 티켓의 `done`은 메인 티켓 브랜치에 commit까지 끝난 상태(4.2절) | 선행 완료까지 시작 안 함 |
 | 상위·하위 | 요청 티켓과 그 하위 티켓 | 상위의 작업(`spec_*`, `impl_plan`, `guide`, `merge`)과 하위의 작업은 동시에 실행하지 않는다. 하위는 상위가 `implementing`이고 `waitingFor=none`일 때만 시작 | 상호 배제 |
 | 계획의 선행 항목 | `impl_plan`의 `items[].dependsOn` | 하위 티켓의 `dependsOn`으로 저장 | 명시 의존과 같음 |
-| 변경 예상 파일 | `impl_plan`의 `items[].changeFiles` | 같은 상위의 하위 티켓끼리 겹치면 동시에 실행하지 않음 | 순서대로 실행 |
+| 계획 순서 | `impl_plan` 항목의 `planOrder` | 같은 상위의 하위 티켓은 `planOrder` 순으로 하나씩만 실행(3.2절) | 앞 순서가 끝나야 착수 |
 
-`planOrder`는 의존성이 아니라 배정 순서다.
+`planOrder`는 `dependsOn`을 만족하는 순서로 매긴다(위상 정렬, 동순위는 `seq` 순). 하위 티켓은 같은 브랜치에서 직렬로 실행하므로 파일이 겹쳐도 충돌하지 않는다.
 
-**`changeFiles` 형식**: 저장소 루트 기준 상대 경로 1~50개. 파일(`lib/auth.dart`) 또는 `/`로 끝나는 폴더(`lib/login/`)만 허용하고 와일드카드·`..`·절대 경로는 쓰지 않는다. 두 목록에 같은 경로가 있거나, 한쪽 폴더가 다른 쪽 경로의 앞부분이면 "겹침"이다. `decisions.md`는 union 머지(09 4.1절)이므로 겹침 판정에서 뺀다.
+**`changeFiles`(호환용)**: `impl_plan`의 `items[].changeFiles` 필드·DB 컬럼·관리자 편집은 호환을 위해 그대로 두지만, 하위 티켓 착수 판정에는 쓰지 않는다. 값이 없거나 형식이 틀려도 계획을 실패시키지 않는다. 형식(저장소 루트 기준 상대 경로 1~50개, 파일 또는 `/`로 끝나는 폴더, 와일드카드·`..`·절대 경로 금지)은 기존과 같다.
 
-- 값이 없거나 형식이 틀리면 "알 수 없음"으로 저장한다. 알 수 없음은 같은 상위의 모든 하위 티켓과 겹친다고 본다. 계획을 실패시키지 않는다.
-- 계획 프롬프트에 다음을 넣는다: `앞 항목의 결과(API, 스키마, 함수)를 쓰는 항목은 dependsOn에 반드시 지정한다. 항목마다 수정·생성할 파일을 changeFiles에 적는다.`
-- 관리자는 미착수 하위 티켓의 `dependsOn`·`changeFiles`를 고칠 수 있다.
+- 계획 프롬프트에 다음을 넣는다: `항목은 순서대로 하나씩 같은 브랜치에서 실행된다. 앞 항목의 결과(API, 스키마, 함수)를 쓰는 항목은 dependsOn에 반드시 지정하고, 뒤 항목에 의존하지 않게 순서를 정한다.`
+- 관리자는 미착수 하위 티켓의 `dependsOn`을 고칠 수 있다.
 
 **순환 거부**: `dependsOn`을 저장하는 트랜잭션에서 같은 프로젝트의 의존 그래프를 깊이 우선 탐색한다. 자기 자신 의존이나 순환이 있으면 저장하지 않고 `422 dependency_cycle`과 경로(`SHOP-3 → SHOP-5 → SHOP-3`)를 돌려준다. 계획 결과의 순환은 04 3절 3항대로 같은 세션에 재요청한다.
 
 ### 3.2 하위 티켓 착수 조건 (FR-SCH-2)
 
-아래를 모두 만족하면 착수한다(T-SUB-01을 대체).
+같은 메인 티켓의 하위 티켓은 동시에 실행하지 않고 `planOrder` 순으로 하나씩 실행한다. 아래를 모두 만족하면 착수한다(원래 규칙 T-SUB-01로 복귀).
 
 1. 상위가 `implementing`이고 `waitingFor=none`이며 승인 대기·`request_changed`가 아니다.
 2. `dependsOn`의 티켓이 모두 `done`이다.
-3. `planOrder`가 앞이고 끝나지 않은(`done`·`canceled`가 아닌) 형제 중 `changeFiles`가 겹치는 것이 없다.
-4. 이미 착수해 아직 머지되지 않은 형제(`implementing`, 대기 포함) 중 겹치는 것이 없다.
+3. `planOrder`가 앞인 형제(`planOrder`가 없으면 맨 뒤) 중 끝나지 않은(`done`·`canceled`가 아닌) 것이 없다.
+4. 이미 착수한(`open`이 아니고 끝나지 않은) 형제가 없다.
 5. 상위의 `완료 수(steps_since_confirm) + 착수 중인 하위 수 < maxSteps`(INH-09).
 
-질문·실패로 멈춘 하위 티켓은 그것에 의존하거나 파일이 겹치는 항목만 막는다. 나머지는 계속 진행한다.
+질문·실패로 멈춘 하위 티켓은 뒤 순서 전부를 막는다(관리자가 답변·재시도·취소해야 진행). 취소된 형제는 건너뛴다. 스케줄러는 이중 방어로 같은 상위의 다른 하위 티켓 작업이 `running`이면 배정하지 않는다(`parent_busy`). 순서 대기는 새 `blockedBy` 값 없이 `dependency`로 표시하고 문구는 `앞 단계 SHOP-13 대기`다.
 
-예: 상위 `SHOP-12`의 항목이 `SHOP-13`(`lib/db/`), `SHOP-14`(`lib/auth.dart`, `SHOP-13`에 의존), `SHOP-15`(`docs/help.md`), `SHOP-16`(`lib/auth.dart`)이고 슬롯이 2개면, 먼저 `SHOP-13`·`SHOP-15`를 동시에 실행한다. `SHOP-14`는 13의 머지 후, `SHOP-16`은 14와 파일이 겹치므로 14의 머지 후 시작한다.
+예: 상위 `SHOP-12`의 항목이 `SHOP-13`, `SHOP-14`(`SHOP-13`에 의존), `SHOP-15`, `SHOP-16` 순이면, 슬롯이 여러 개여도 `SHOP-13`만 먼저 실행한다. `SHOP-14`는 13이 `done`이 된 뒤, `SHOP-15`는 14 뒤, `SHOP-16`은 15 뒤에 시작한다. 15가 질문으로 멈추면 16은 15가 끝날 때까지 기다린다.
 
 ### 3.3 요청 티켓 사이
 
-같은 프로젝트의 요청 티켓은 `dependsOn`이 없으면 병렬 실행한다. 브랜치가 분리되어 있으므로 파일이 겹쳐도 배정을 막지 않고 머지 단계에서 처리한다(4.4절). 선후가 필요한 요청은 관리자가 `dependsOn`을 지정한다.
+같은 프로젝트의 요청 티켓은 `dependsOn`이 없으면 병렬 실행한다. 메인 티켓마다 브랜치와 worktree가 따로이므로 파일이 겹쳐도 배정을 막지 않고 머지 단계에서 처리한다(4.4절). `dependsOn`이 있으면 선행이 `done`이 된 뒤 브랜치를 만들어 시작한다. 선후가 필요한 요청은 관리자가 `dependsOn`을 지정한다.
 
-## 4. 하위 티켓의 브랜치·worktree·머지
+## 4. 하위 티켓의 작업 폴더와 완료
 
-### 4.1 생성 (FR-SCH-4)
+### 4.1 메인 티켓 브랜치에서 직접 작업 (FR-SCH-4)
 
-| 항목 | 값 |
-|---|---|
-| 브랜치 | `ticket/<하위 키>`(예: `ticket/SHOP-13`) |
-| worktree | `<worktreeRoot>/<slug>/<하위 키>` |
-| 분기점 | 첫 run 직전의 `ticket/<상위 키>` HEAD(머지된 선행 항목 포함) |
-| 준비 | 09 4.1절 5~7단계(`worktreeCopyFiles`, `setupCommand`, `ticket_branches` 기록) |
-| 원격 push | 하지 않는다. 상위 브랜치를 머지할 때마다 push한다(09 6.1절) |
+하위 티켓(`subtask`)은 자기 브랜치·worktree·`ticket_branches` 행을 만들지 않는다. 메인 티켓의 브랜치 `ticket/<메인 키>`와 그 worktree(`<worktreeRoot>/<slug>/<메인 키>`) 하나를 모든 하위 티켓이 순서대로 함께 쓴다(09 3.1절).
 
-AI 작업 `implement`의 작업 디렉터리는 하위 티켓의 worktree다. run 후 HEAD 확인(09 2절)은 `ticket/<하위 키>`를 기준으로 하며 상위 브랜치 ref도 바뀌지 않았는지 확인한다.
+- AI 작업 `implement`의 작업 디렉터리는 메인 티켓의 worktree다. run 후 HEAD 확인(09 2절)은 `ticket/<메인 키>`를 기준으로 한다.
+- commit은 메인 브랜치에 직접 쌓는다. 제목 `[<하위 키>]`, trailer `Ticket: <하위 키>`를 그대로 써서 commit과 하위 티켓의 연결(`git_commits.ticket_id`)을 유지하고, 메인 브랜치의 `head_commit`은 commit마다 갱신한다.
+- 하위 티켓이 실패·취소로 끝나 미커밋 변경이 남은 상태에서 **다른** 하위 티켓의 run을 시작하면, 삭제하지 않고 `git stash push -u -m "devserver: <이전 키> 잔여 변경"`으로 보관하고 메인·해당 하위 티켓에 `note` 코멘트를 남긴다(GP-2). 같은 하위 티켓의 재시도·답변 이어하기는 그대로 이어서 쓴다.
 
 ### 4.2 하위 티켓의 완료
 
-run 성공 → `verifyCommand` 통과 → 하위 브랜치 commit → `merge_sub` 작업 등록 → 상위 브랜치 반영 → `done`. 머지가 끝나기 전에는 `implementing`이다. 변경이 없는 항목(빈 commit)도 같은 절차를 거친다.
+run 성공 → `verifyCommand` 통과 → 메인 브랜치 commit → `done`. 원격이 있으면 commit 뒤 메인 브랜치를 push하고, push 실패는 경고 코멘트만 남긴다. `merge_sub` 작업·머지 commit·재검증·해결 run은 없다(같은 브랜치에서 직렬이므로 충돌이 생기지 않는다). 변경이 없는 항목(빈 commit)도 같은 절차를 거친다. spec 변경 승인 판정(05 9.2절)은 이 하위 티켓의 run 전 HEAD부터 commit까지의 범위에 적용한다. `subtask_done` 사건의 `mergedToParent`는 "메인 브랜치에 반영됨(commit 완료)"의 뜻이다.
 
-### 4.3 직렬 머지와 재검증 (FR-SCH-5)
+### 4.3 전환 전 하위 티켓의 호환 (FR-SCH-5)
 
-`merge_sub`(`resource='other'`)는 프로젝트당 1개씩, 등록 순서(FIFO)로 실행한다. 요청 티켓의 `merge`와도 동시에 실행하지 않는다.
+이 규칙을 배포하기 전에 이미 자기 `ticket_branches` 행(상태가 `merged`·`deleted`가 아닌)이 있는 하위 티켓은 기존 경로(하위 worktree → `merge_sub` → 충돌·검증 실패 시 해결 run)로 끝까지 진행한다. `merge_sub`는 프로젝트당 1개씩 등록 순서(FIFO)로 실행하고 요청 티켓의 `merge`와 동시에 실행하지 않으며, 같은 상위의 하위 작업과도 동시에 실행하지 않는다. 판정은 `isLegacySubtask(ticket)` 하나로 가르며, 새 하위 티켓에는 `merge_sub`를 등록하지 않는다. 호환 경로의 상세는 이 버전 이전 설계(09 4.3절의 호환 설명)를 따른다.
 
-1. 상위 worktree가 깨끗하고 HEAD가 `ticket/<상위 키>`인지 확인한다. `P` = 상위 HEAD.
-2. `git switch --detach P` 후 `git merge --no-ff ticket/<하위 키>` → `M`. 메시지는 `merge: <하위 티켓 제목> [SHOP-14]`, trailer `Ticket: SHOP-14`.
-3. **재검증**: `P`가 하위 브랜치의 분기 이후 바뀌었으면(`merge-base ≠ P`) 빌드 슬롯을 잡고 `M`에서 `verifyCommand`를 실행한다. 바뀌지 않았으면 이미 검증한 트리와 같으므로 생략한다.
-4. `git update-ref refs/heads/ticket/<상위 키> M P` 후 `git switch ticket/<상위 키>`. 원격이 있으면 상위 브랜치를 push한다.
-5. 하위 티켓을 `done`으로 바꾸고 spec 변경 승인 판정(05 9.2절)을 `P..M`에 적용한다.
-6. `git worktree remove <하위 worktree>`(`--force` 금지), `M`이 하위 HEAD를 포함하는지 확인한 뒤 `git update-ref -d refs/heads/ticket/<하위 키> <해시>`. 실패하면 남겨 두고 경고 코멘트만 남긴다.
-
-중단 복구: 상위 브랜치에 `Ticket: <하위 키>` 머지 commit이 있으면 5단계부터, 없으면 상위 worktree를 `git merge --abort`·`git switch`로 되돌리고 1단계부터 한다. 취소한 하위 티켓의 브랜치·worktree는 보존한다(09 7.2절).
-
-### 4.4 병렬 티켓이 같은 파일을 바꾼 경우
+### 4.4 병렬 요청 티켓이 같은 파일을 바꾼 경우
 
 ```mermaid
 flowchart TD
-    A[티켓 A·B 병렬 실행] --> B[A 먼저 머지]
+    A[요청 티켓 A·B 병렬 실행] --> B[A 먼저 머지]
     B --> C{B 머지에서 Git 충돌?}
     C -- 아니오 --> D{합친 결과의 검증 통과?}
     D -- 예 --> E[B 반영, 완료]
@@ -126,11 +112,10 @@ flowchart TD
 
 | 단계 | 처리 |
 |---|---|
-| 하위 티켓(상위 브랜치에 머지) | 상위를 원상 복구하고, **같은 하위 티켓**의 worktree에서 서버가 `git merge --no-ff --no-commit ticket/<상위 키>`를 실행한 뒤 `implement` 해결 run을 등록한다. 판정·commit은 09 5.3절 4·5항과 같다. 시험 실패면 실패 명령 로그 끝 200줄을 프롬프트에 넣는다. |
-| 요청 티켓(기본 브랜치에 머지) | 09 5.3절 그대로 수정용 하위 티켓 1개를 추가한다. 그 `changeFiles`는 충돌 파일 목록(시험 실패면 알 수 없음)이다. |
+| 전환 전 하위 티켓(4.3절) | 상위를 원상 복구하고, **같은 하위 티켓**의 worktree에서 서버가 `git merge --no-ff --no-commit ticket/<상위 키>`를 실행한 뒤 `implement` 해결 run을 등록한다. 판정·commit은 09 5.3절 4·5항과 같다. 시험 실패면 실패 명령 로그 끝 200줄을 프롬프트에 넣는다. |
+| 요청 티켓(기본 브랜치에 머지) | 09 5.3절 그대로 수정용 하위 티켓 1개를 추가한다. `changeFiles`는 충돌 파일 목록(시험 실패면 비움)으로 기록만 한다. |
 | 횟수 | 티켓의 `auto_fix_count`가 1씩 늘며 `maxRetries`(기본 2)를 넘으면 T-C-06. run의 `retry_count`와는 별개다. |
 | 기록 | `error` 코멘트에 충돌 파일과 먼저 머지한 티켓키를 남긴다. |
-| 예측 보정 | `merge_sub` 충돌·실패 시 해당 하위 티켓의 `changeFiles`에 실제 변경 파일을 더해, 이후 착수 판정에 쓴다. |
 
 예: `SHOP-20`과 `SHOP-21`이 모두 `lib/auth.dart`의 같은 함수를 고쳤다. 20이 먼저 `main`에 머지되고, 21의 머지는 충돌한다. 21에 `머지 충돌 해결(lib/auth.dart)` 하위 티켓이 생기며 20의 변경을 유지한 채 21의 변경을 합친다. `main`에는 검증에 실패한 결과가 반영되지 않는다.
 
@@ -275,9 +260,8 @@ flowchart TD
 |---|---|
 | `dispatch_paused`, `ai_blocked`, `limit`, `script_lock` | 기존 문구(13) |
 | `disk_blocked` | `디스크 부족(여유 4.2GB, 필요 5GB)` |
-| `dependency` | `선행 SHOP-13 대기` |
-| `parent_busy` | `상위 티켓 작업 중` |
-| `file_overlap` | `SHOP-14와 같은 파일(lib/auth.dart) — 순서 대기` |
+| `dependency` | `선행 SHOP-13 대기`, 하위 순서 대기는 `앞 단계 SHOP-13 대기` |
+| `parent_busy` | `상위 티켓 작업 중`, 같은 상위의 다른 하위 작업 중도 포함 |
 | `resource` | `자원 대기: 가용 메모리 2.1GiB(필요 3.0GiB)` |
 | `slot` | `실행 순서 대기(AI 2/2)` |
 | `build_slot` | `빌드 순서 대기` |
@@ -296,7 +280,8 @@ flowchart TD
 | `M`을 1.2GiB로 15초 주입 | 7.1절 순서로 1개만 정지, `retry_count` 불변, 미커밋 파일 유지 |
 | `M`을 2.5GiB로 회복 | 실행 중 작업이 있으면 재개하지 않음 |
 | `M`을 4.5GiB로 60초 유지 | 사람 조작 없이 같은 세션으로 재개 |
-| 두 티켓이 같은 줄 수정 | 두 번째 머지 중단 → 해결 run → 재검증 후 머지 |
+| 같은 상위의 하위 티켓 3개, 자원 충분 | `planOrder` 순으로 하나씩만 `running`, 앞이 `done`일 때 다음 착수 |
+| 두 요청 티켓이 같은 줄 수정 | 두 번째 머지 중단 → 해결 run → 재검증 후 머지 |
 | A→B 의존 상태에서 B→A 추가 | `422 dependency_cycle` |
 
 ## 12. 기존 규칙의 대체
@@ -304,11 +289,11 @@ flowchart TD
 | 기존 규칙 | 바뀐 규칙 |
 |---|---|
 | 02 8.2절·08 3.2절 "프로젝트당 동시 작업 1" | 티켓당 1, 프로젝트당 머지 1(2절) |
-| 08 3.1절 `implement`의 작업 디렉터리 = 상위 worktree | 하위 worktree(4.1절), 작업 종류 `merge_sub` 추가 |
+| 08 3.1절 `implement`의 작업 디렉터리 = 상위 worktree | 원래 규칙으로 복귀(4.1절). 작업 종류 `merge_sub`는 전환 전 하위 티켓 호환용(4.3절) |
 | 08 3.2절 `verifyCommand`는 빌드 슬롯 미사용 | 빌드 슬롯 사용(2절) |
-| 08 6.2절 `impl_plan.items[]` | `changeFiles` 추가(3.1절) |
-| 09 3.1절 "`subtask`는 브랜치 없음", 4.3절 1·2·4항 | 4절 |
-| 04 3절 6항, 05 T-SUB-01 "`planOrder` 순으로 1개씩" | 3.2절 |
-| 05 T-SUB-02 완료 조건 | 상위 브랜치 머지까지 포함(4.2절) |
+| 08 6.2절 `impl_plan.items[]` | `changeFiles`는 호환용으로 남기고 판정에 쓰지 않음(3.1절) |
+| 09 3.1절 "`subtask`는 브랜치 없음" | 원래 규칙으로 복귀(4.1절) |
+| 04 3절 6항, 05 T-SUB-01 "`planOrder` 순으로 1개씩" | 원래 규칙으로 복귀(3.2절) |
+| 05 T-SUB-02 완료 조건 | 메인 브랜치 commit(+push)까지 포함(4.2절) |
 | `waitingFor` 값 | `resource` 추가, T-C-11(자원 일시정지)·T-C-12(자원 재개) |
 | 14 3.2절 "실행 중 작업은 계속한다" | 여유 2GB 미만이면 일시정지(7.1절) |

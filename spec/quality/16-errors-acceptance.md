@@ -141,10 +141,10 @@ ERR-DUP-2(Slack 메시지 중복 수집)는 Slack 수신 폐기(INH-27)로 삭�
 
 | ID | 상황 | 감지 | 자동 처리 | 표시 | 복구 |
 |---|---|---|---|---|---|
-| ERR-PAR-1 | 하위 티켓을 상위 브랜치에 머지하다 충돌(`merge_sub`) | `git merge --no-ff` 충돌 | 상위를 원상 복구, **같은 하위 티켓**의 worktree에서 해결 run 등록, `auto_fix_count`+1(`retry_count` 불변). `changeFiles`에 실제 변경 파일 추가 | `error` 충돌 파일 목록과 먼저 머지한 티켓키 | 자동. `auto_fix_count > maxRetries`(기본 2)면 `action`/`failed` → 설명 보완 후 "재시도" |
-| ERR-PAR-2 | 충돌 없이 합쳤으나 재검증 실패 | `M`의 `verifyCommand` 종료 코드 ≠ 0(19 4.3절 3단계) | 상위 브랜치에 반영하지 않음. 실패 로그 끝 200줄을 담은 해결 run 등록 | `error` 실패 로그 끝 200줄 | ERR-PAR-1과 같음 |
-| ERR-PAR-3 | `merge_sub` 도중 서버 종료 | 기동 시 상위 브랜치의 `Ticket: <하위 키>` 머지 commit 유무 | 있으면 19 4.3절 5단계부터, 없으면 상위 worktree를 `git merge --abort`·`git switch`로 되돌리고 1단계부터 | `progress` "머지를 이어서 진행합니다." | 자동 |
-| ERR-PAR-4 | `merge_sub` 실행 중 같은 worktree의 spec 웹 저장 | `merge_sub`가 `running` | 저장 거부(`not_editable`), 편집 내용 유지 | 화면 "하위 티켓 머지 중입니다. 끝난 뒤 다시 저장하세요" | 머지 후 다시 저장 |
+| ERR-PAR-1 | (전환 전 하위 티켓 호환) 하위 티켓을 상위 브랜치에 머지하다 충돌(`merge_sub`) | `git merge --no-ff` 충돌 | 상위를 원상 복구, **같은 하위 티켓**의 worktree에서 해결 run 등록, `auto_fix_count`+1(`retry_count` 불변). `changeFiles`에 실제 변경 파일 추가 | `error` 충돌 파일 목록과 먼저 머지한 티켓키 | 자동. `auto_fix_count > maxRetries`(기본 2)면 `action`/`failed` → 설명 보완 후 "재시도" |
+| ERR-PAR-2 | (전환 전 하위 티켓 호환) 충돌 없이 합쳤으나 재검증 실패 | `M`의 `verifyCommand` 종료 코드 ≠ 0(19 4.3절 3단계) | 상위 브랜치에 반영하지 않음. 실패 로그 끝 200줄을 담은 해결 run 등록 | `error` 실패 로그 끝 200줄 | ERR-PAR-1과 같음 |
+| ERR-PAR-3 | `merge_sub`(전환 전 하위 티켓) 또는 하위 티켓 commit 도중 서버 종료 | 기동 시 상위 브랜치의 `Ticket: <하위 키>` 머지 commit 유무 | 있으면 `merge_sub`는 09 4.3절의 `done` 처리부터, 하위 commit은 commit을 다시 만들지 않고 `done` 처리부터. 없으면 상위 worktree를 `git merge --abort`·`git switch`로 되돌리고(하위 commit은 run 결과를 이어받아) 처음부터 | `progress` "머지를 이어서 진행합니다." | 자동 |
+| ERR-PAR-4 | `merge_sub`(호환)나 하위 티켓 run 실행 중 같은 worktree의 spec 웹 저장 | 그 작업이 `running` | 저장 거부(`not_editable`), 편집 내용 유지 | 화면 "하위 티켓 머지 중입니다. 끝난 뒤 다시 저장하세요" | 머지 후 다시 저장 |
 | ERR-PAR-5 | 순환 의존 저장 | `dependsOn` 그래프 깊이 우선 탐색 | 저장 거부(`422 dependency_cycle`). 계획 결과의 순환은 같은 세션에 재요청 | 화면에 경로 `SHOP-3 → SHOP-5 → SHOP-3` | 의존 관계 수정 |
 | ERR-PAR-6 | 병렬 빌드의 캐시 락 실패 | 명령 출력의 `Timeout waiting to lock` | 30초 후 1회 재실행(재시도 횟수 불변). 또 실패하면 일반 실패 | 두 번째 실패만 `error` 로그 링크 | ERR-RTY-1·2. 반복되면 `exclusiveTests=true` |
 | ERR-PAR-7 | 같은 티켓에 작업이 동시에 2개 배정 시도 | 유일 인덱스 `ux_jobs_running_ticket` 위반 | 두 번째 배정 트랜잭션 전체 취소, 작업은 `queued` 유지 | 코멘트 없음, 서버 로그 `warn` | 앞 작업 종료 후 자동 배정 |
@@ -261,7 +261,7 @@ ERR-RES-3의 종료 때 서버가 SIGTERM을 먼저 받더라도 cgroup `memory.
 |---|---|---|---|---|
 | ACC-TKT-1 | `active` 프로젝트 2개에 티켓 생성 | 전체·프로젝트 대시보드를 연다 | 내 응답 대기·실행 중·상태별 수가 범위에 맞고 변경이 5초 이내에 반영된다 | R03 |
 | ACC-TKT-2 | AI run이 실행된 티켓들 | run 목록과 코멘트를 대조 | 모든 run에 티켓 ID가 있고 시작·종료 코멘트가 각 1건 이상, 티켓 없는 run 0건 | R08, KPI-1 |
-| ACC-TKT-3 | 승인된 spec이 있는 `new_dev` 티켓 | 계획이 1→2→3으로 의존하는 3개 항목을 반환 | 하위 티켓 3개가 순번·의존과 함께 생기고, 앞 항목이 상위 브랜치에 머지된 뒤 다음 항목이 시작한다. 서버를 재시작해도 중복 생성 0건 | R09 |
+| ACC-TKT-3 | 승인된 spec이 있는 `new_dev` 티켓 | 계획이 1→2→3으로 의존하는 3개 항목을 반환 | 하위 티켓 3개가 순번·의존과 함께 생기고, 앞 항목이 상위 브랜치에 commit된 뒤 다음 항목이 시작한다. 서버를 재시작해도 중복 생성 0건 | R09 |
 | ACC-TKT-4 | AI가 선택지 2개의 질문을 냄 | 60초 이내 알림을 받은 스마트폰에서 선택지 1을 누름 | `question`·`answer` 코멘트가 남고, 5초 이내에 작업이 대기열에 들어가며, `decisions.md`에 기록된다. 답하지 않으면 계속 대기 | R11, KPI-4 |
 
 ### 4.5 워크플로우

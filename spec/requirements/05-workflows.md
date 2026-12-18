@@ -20,7 +20,7 @@ spec 문서의 작성·개정(Step 6), 저장 구조(Step 7), 실행·판정·�
 | FR-WF-10 | 취소 | 10.2절을 따른다. |
 | FR-WF-11 | 일시정지·중지·재개 | 10.3절을 따른다. |
 | FR-WF-12 | 질문·한도·실패·중단 | 3절의 공통 전이를 모든 비종료 상태에 적용한다. |
-| FR-WF-13 | 병렬 진행 | 의존성이 없는 티켓은 동시에 진행한다. 티켓 1개의 run은 동시에 1개다(8.1절). |
+| FR-WF-13 | 병렬·순차 진행 | 의존성이 없는 요청 티켓은 동시에 진행하고, 같은 상위의 하위 티켓은 계획 순서대로 하나씩 진행한다. 티켓 1개의 run은 동시에 1개다(8.1절). |
 | FR-WF-14 | 자원 일시정지 | 자원 부족으로 멈춘 티켓은 상태를 유지하고 자원이 회복되면 사람 조작 없이 재개한다(3.3절). |
 | FR-WF-15 | 자가 장애 흐름 | 5.1절의 흐름을 수행한다. 자동 반영과 승인 후 반영을 전이표에서 구분한다. |
 
@@ -32,7 +32,7 @@ spec 문서의 작성·개정(Step 6), 저장 구조(Step 7), 실행·판정·�
 - 질문, 한도 대기, 자원 일시정지, 실패, 사람의 일시정지는 `status`를 바꾸지 않고 `waitingFor`만 바꾼다. 따라서 해제하면 같은 단계에서 이어 간다. "실패" 상태 값은 두지 않는다.
 - 승인 대기만 별도 상태(`spec_approval`, `release_approval`)이며 이때 `waitingFor=approval`이다.
 - `waitingFor=action`일 때는 `holdReason`(3.2절)을 함께 저장한다. 자원 일시정지는 사람의 조치가 필요 없으므로 `waitingFor=resource`이며 `holdReason`은 비운다(3.3절).
-- 아직 시작하지 않은 작업의 대기(선행 티켓, 슬롯, 파일 겹침 등)는 `status`·`waitingFor`를 바꾸지 않고 `queue.blockedBy`(19 10절)로 표시한다.
+- 아직 시작하지 않은 작업의 대기(선행 티켓, 하위 순서, 슬롯 등)는 `status`·`waitingFor`를 바꾸지 않고 `queue.blockedBy`(19 10절)로 표시한다.
 
 **전이 주체**
 
@@ -465,7 +465,7 @@ stateDiagram-v2
 stateDiagram-v2
     [*] --> open
     open --> implementing : 착수 조건 충족·작업 배정
-    implementing --> done : 판정 통과·상위 브랜치 머지
+    implementing --> done : 판정 통과·상위 브랜치 commit
     open --> canceled
     implementing --> canceled
     done --> [*]
@@ -474,14 +474,14 @@ stateDiagram-v2
 
 | ID | 현재 → 다음 | 주체 | 전이 조건 |
 |---|---|---|---|
-| T-SUB-01 | `open` → `implementing` | 시스템 | 19 3.2절의 착수 조건 전부: 상위가 `implementing`·`waitingFor=none`, `dependsOn`이 모두 `done`, `changeFiles`가 겹치는 앞선·착수 중 형제 없음, `maxSteps` 여유. 슬롯·자원 조건은 19 6.3절 |
-| T-SUB-02 | `implementing` → `done` | 시스템 | run 성공 + `verifyCommand` 통과 + 하위 브랜치(`ticket/<하위 키>`) commit + `merge_sub`로 상위 브랜치 반영(19 4.2·4.3절) |
+| T-SUB-01 | `open` → `implementing` | 시스템 | 19 3.2절의 착수 조건 전부: 상위가 `implementing`·`waitingFor=none`, `dependsOn`이 모두 `done`, `planOrder`가 앞선 끝나지 않은 형제 없음, 이미 착수한 형제 없음, `maxSteps` 여유. 슬롯·자원 조건은 19 6.3절 |
+| T-SUB-02 | `implementing` → `done` | 시스템 | run 성공 + `verifyCommand` 통과 + 상위 티켓의 브랜치(`ticket/<상위 키>`)에 commit(+원격이 있으면 push)(19 4.1·4.2절). 전환 전 하위 티켓(자기 브랜치가 있는 것)만 `merge_sub`로 상위 브랜치에 반영(19 4.3절) |
 | T-SUB-03 | `open`·`implementing` → `canceled` | 사람·시스템 | 관리자의 취소, 재계획(`replanned`), 상위 취소(`parent_canceled`) |
 
-- 의존성이 없고 파일이 겹치지 않는 하위 티켓은 동시에 `implementing`이 된다(FR-WF-13). `planOrder`는 배정 순서일 뿐이다. 하위 티켓 1개의 run은 동시에 1개다.
-- `merge_sub`는 프로젝트당 1개씩 실행한다. 순서를 기다리는 동안 상태는 `implementing`(`blockedBy=merge_queue`)이다. 머지 충돌·재검증 실패는 상태를 바꾸지 않고 같은 하위 티켓에서 해결 run을 돌리며, `auto_fix_count`가 `maxRetries`를 넘으면 T-C-06(19 4.4절).
+- 같은 상위의 하위 티켓은 `planOrder` 순으로 하나씩만 `implementing`이 된다(FR-WF-13, 19 3.2절). 파일이 겹치는지는 보지 않는다. 서로 다른 상위(요청 티켓)의 하위 티켓은 동시에 진행할 수 있다.
+- (전환 전 하위 티켓 호환) `merge_sub`는 프로젝트당 1개씩 실행한다. 순서를 기다리는 동안 상태는 `implementing`(`blockedBy=merge_queue`)이다. 머지 충돌·재검증 실패는 상태를 바꾸지 않고 같은 하위 티켓에서 해결 run을 돌리며, `auto_fix_count`가 `maxRetries`를 넘으면 T-C-06(19 4.4절).
 - 질문·실패·한도·자원 일시정지는 하위 티켓의 `waitingFor`에 기록한다. 상위의 `waitingFor`는 바꾸지 않고 상위 카드에 "하위 대기"를 표시한다(응답 대기 건수의 중복 방지).
-- 멈춘 하위 티켓은 그것에 의존하거나 파일이 겹치는 항목만 막고 나머지는 계속한다. 대기 중인 하위 티켓을 취소하면 그 때문에 막힌 항목의 착수 조건을 다시 판정한다. 완료한 하위 티켓이 0개인데 모두 취소되면 상위를 `no_subtasks`로 멈춘다.
+- 멈춘(질문·실패) 하위 티켓은 뒤 순서 전부를 막는다. 관리자가 답변·재시도·취소하면 진행한다. 대기 중인 하위 티켓을 취소하면 그 때문에 막힌 항목의 착수 조건을 다시 판정한다. 완료한 하위 티켓이 0개인데 모두 취소되면 상위를 `no_subtasks`로 멈춘다.
 
 ### 8.2 설정 티켓 (`setup`)
 
@@ -500,7 +500,7 @@ stateDiagram-v2
 
 `implementing`을 벗어나는 전이(T-NEW-07, T-ISS-14, T-ENH-14)는 아래를 **모두** 만족할 때 일어난다.
 
-1. 취소 건을 뺀 하위 티켓이 1개 이상이고 모두 `done`(상위 브랜치 머지 포함)이다.
+1. 취소 건을 뺀 하위 티켓이 1개 이상이고 모두 `done`(상위 브랜치 commit 포함, 전환 전 하위는 머지 포함)이다.
 2. 상위·하위에 `running`·`waiting` 작업(`implement`, `merge_sub`)이 없다.
 3. 상위의 `waitingFor=none`이고 미해결 승인 요청이 없다.
 
@@ -534,7 +534,7 @@ stateDiagram-v2
 - 서버 판정이 해당이면 AI가 "불필요"라고 해도 요청한다. AI 판정 결과가 없거나 형식이 틀리면 해당으로 본다.
 - 어느 기준에도 해당하지 않는 변경(오탈자, 표현 정리, 구현 설명 정정)은 승인을 생략하고 문서의 승인 상태를 유지한다(문서 상태는 Step 6).
 - 승인 요청에는 해당한 기준 ID, 문서 목록, commit 해시, diff 링크를 넣는다.
-- 구현·가이드 작성 중의 spec 변경(T-NEW-09, T-ISS-12, T-ENH-12)에는 이 기준을 적용한다(`new_dev` 포함). 승인 대기 중에는 남은 하위 티켓을 시작하지 않는다. 이미 실행 중인 하위 티켓의 run과 머지는 끝까지 진행한다. 하위 티켓의 판정은 상위 브랜치 머지 범위 `P..M`에 적용한다(19 4.3절).
+- 구현·가이드 작성 중의 spec 변경(T-NEW-09, T-ISS-12, T-ENH-12)에는 이 기준을 적용한다(`new_dev` 포함). 승인 대기 중에는 남은 하위 티켓을 시작하지 않는다. 이미 실행 중인 하위 티켓의 run과 commit은 끝까지 진행한다. 하위 티켓의 판정은 그 하위 티켓의 run 전 HEAD부터 commit까지의 범위에 적용한다(19 4.2절). 전환 전 하위 티켓은 상위 브랜치 머지 범위 `P..M`에 적용한다.
 
 ### 9.3 선택적 확인
 

@@ -157,7 +157,7 @@ interface Ticket extends TicketSummary {
   queue: { jobId: string; state: Job['state']; blockedBy: BlockedBy | null;
            blockedDetail: string | null } | null;   // 19 10절의 표시 문구. 예: "선행 SHOP-13 대기"
   pause: ResourcePause | null;                 // waitingFor='resource'일 때만
-  changeFiles: string[] | null;                // subtask. null = 알 수 없음(19 3.1절)
+  changeFiles: string[] | null;                // subtask. 참고용 기록(착수 판정에 쓰지 않음, 19 3.1절)
   incident: IncidentInfo | null;               // 자가 장애 티켓만
   allowedActions: TicketAction[];              // 5.3절. 화면은 이 목록의 버튼만 활성화
 }
@@ -510,7 +510,7 @@ interface SpecRevision {
 
 ### 8.2 편집·복원·동기화
 
-편집 가능 조건은 06 4.3절이며 저장 1회가 commit 1개다. 그 티켓의 `merge_sub`가 실행 중이면 `409 not_editable`(`하위 티켓 머지 중입니다. 끝난 뒤 다시 저장하세요`)이다. 응답은 `{commitSha, blobSha, version, expiredApprovalId, newApprovalId}`다.
+편집 가능 조건은 06 4.3절이며 저장 1회가 commit 1개다. 그 티켓의 `merge_sub`(호환)나 하위 티켓 run이 실행 중이면 `409 not_editable`(`하위 티켓 머지 중입니다. 끝난 뒤 다시 저장하세요`)이다. 응답은 `{commitSha, blobSha, version, expiredApprovalId, newApprovalId}`다.
 
 | 메서드·경로 | 권한 | 요청 → 응답 | 주요 오류 |
 |---|---|---|---|

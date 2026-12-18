@@ -92,12 +92,12 @@
 | `event` | 레벨 | 시점 | 추가 필드 |
 |---|---|---|---|
 | `job.dispatched` | `info` | 배정·재개 | `kind`, `resumed`, `memGiB`(`M`), `effMemGiB`(`E`), `load`(`L`), `diskGb`(`D`), `aiSlots`·`buildSlots`(`실행/상한`), `minGuarantee`(19 8.3절 적용 여부) |
-| `job.blocked` | `debug` | 시작을 미룬 사유가 바뀔 때만(5초마다 반복하지 않음) | `blockedBy`(19 10절, 20 7.2절), `blockingTicketKey`, `files`(`file_overlap`, 최대 10개) |
+| `job.blocked` | `debug` | 시작을 미룬 사유가 바뀔 때만(5초마다 반복하지 않음) | `blockedBy`(19 10절, 20 7.2절), `blockingTicketKey`, `files`(전환 전 데이터의 `file_overlap`만, 최대 10개) |
 | `job.paused` | `warn` | 자원 일시정지 | `cause`(`memory`·`load`·`disk`·`emergency`), `value`, `threshold`, `stage`(`claude`·`verify`·`command`), `pauseCount`, `candidates`(후보 티켓키를 19 7.1절 순서로) |
 | `job.resumed`, `job.promoted` | `info` | 재개, 장기 대기 승격 | `pausedMs`, `pauseCount` |
 | `resource.sample_failed` | `warn` | 표본 읽기 실패(19 5절) | `source` |
 | `resource.disk_blocked`, `resource.disk_unblocked` | `warn`·`info` | 배정 중단·해제 | `diskGb`, `threshold` |
-| `merge.sub_finished` | `info`(실패는 `warn`) | `merge_sub` 종료 | `result`(`merged`·`conflict`·`verify_failed`), `files`(최대 10개), `autoFixCount` |
+| `merge.sub_finished` | `info`(실패는 `warn`) | `merge_sub`(전환 전 하위 티켓) 종료 | `result`(`merged`·`conflict`·`verify_failed`), `files`(최대 10개), `autoFixCount` |
 | `cleanup.started`, `cleanup.finished` | `info` | 회차 시작·종료 | `trigger`, `startFreeGb`, `targetGb`, `endFreeGb`, `freedBytes`, `result`, `deleted`·`skipped`·`failed` 건수 |
 | `cleanup.item_deleted` | `info` | 항목 삭제 완료(자동·승인) | `rule`(`A1`~`A8` 또는 후보 분류), `path`, `sizeBytes`, `freeGbAfter`, `approvedBy` |
 | `cleanup.item_skipped` | `info` | 항목 건너뜀 | `rule`, `path`, `reason`(예: `사용 중(java, PID 4123)`) |
