@@ -298,6 +298,29 @@ describe('이슈 흐름 분기 보완', { timeout: 60_000 }, () => {
     });
   });
 
+  it('가짜 claude가 exit 1과 stderr를 내면 실패 코멘트에 사유·종료 코드·마스킹된 stderr 끝부분이 남는다', async () => {
+    await withEnv(async (e) => {
+      setSetting(e.repo, { scope: 'project', projectId: e.projectId }, 'maxRetries', 0);
+      const secret = 'sk-ant-abcdefghijklmnopqrstuvwxyz0123';
+      e.scenario([
+        {
+          match: { jobKind: 'analyze' },
+          exitCode: 1,
+          stderr: `Error: 인증 실패 token=${secret}\n마지막 줄 표식\n`,
+        },
+      ]);
+      const t = e.mkTicket({ description: '' });
+      await e.until(() => getTicket(e.repo, t.id)?.waitingFor === 'action', '실패 대기');
+      const body = errorsOf(e, t.id).join('\n');
+      expect(body).toContain('실패 원인');
+      expect(body).toContain('종료 코드: 1');
+      expect(body).toContain('사유 코드:');
+      expect(body).toContain('마지막 줄 표식');
+      expect(body).toContain('***');
+      expect(body).not.toContain(secret);
+    });
+  });
+
   it('사용량 한도 도달은 한도 대기로 바뀐다', async () => {
     await withEnv(async (e) => {
       e.scenario([

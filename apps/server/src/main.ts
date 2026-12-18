@@ -336,6 +336,7 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
             homeDir,
             log: serverLog.module('workflows'),
             limits: () => (supervisor as QueueSupervisor).limitCoordinator,
+            masker,
           })
         : null;
       // 06 5절: spec 생성 4단계(문서 계획→문서별 작성→충돌 검사→최적화)와 승인 요청 생성.
