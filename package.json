@@ -26,6 +26,7 @@
     "verify": "npm run lint && npm run typecheck && npm run test:unit && npm run test:int",
     "dev:fake": "E2E_PORT=8721 E2E_ROOT=$HOME/.local/share/devserver-dev tsx --conditions=@devserver/source apps/server/test/harness/e2e-server.ts",
     "seed:load": "tsx --conditions=@devserver/source apps/server/test/load/seed-cli.ts",
+    "rehearse:pipeline": "scripts/rehearse-pipeline.sh",
     "test:live": "vitest run --config vitest.live.config.ts"
   },
   "devDependencies": {
