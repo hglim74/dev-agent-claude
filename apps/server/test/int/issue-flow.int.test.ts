@@ -265,7 +265,7 @@ const impl = { outcome: 'completed', summary: '구현했습니다.', data: {} };
 describe('이슈 처리 흐름(05 5절) [FR-WF-1·2·7·10~14]', { timeout: 60_000 }, () => {
   // 하위 순차 Step 4: 새 하위 티켓은 메인 브랜치에 commit만 하고 완료 처리(Step 5)가 아직 `merge_sub`를 등록한다.
   // 완료 경로가 바뀌는 Step 5에서 다시 켠다.
-  it.skip('분석(no_change) → 계획 → 하위 티켓 구현 → 머지 → 브랜치 삭제 → done (ACC-WF-2)', async () => {
+  it('분석(no_change) → 계획 → 하위 티켓 구현 → 머지 → 브랜치 삭제 → done (ACC-WF-2)', async () => {
     await withEnv(async (e) => {
       e.scenario([
         { match: { jobKind: 'analyze' }, result: e.out('analyze', analysis('no_change')) },

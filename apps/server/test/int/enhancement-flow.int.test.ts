@@ -389,7 +389,7 @@ describe('추가 개발·이슈의 spec 변경 흐름(05 5·6·9.2절) [FR-WF-4�
 
   // 하위 순차 Step 4: 완료 경로(`merge_sub` 제거)가 바뀌는 Step 5에서 다시 켠다.
 
-  it.skip('추가 개발: 사소한 spec 수정은 승인을 생략하고 구현→가이드 불필요→머지→done (ACC-WF-3)', async () => {
+  it('추가 개발: 사소한 spec 수정은 승인을 생략하고 구현→가이드 불필요→머지→done (ACC-WF-3)', async () => {
     await withEnv(async (e) => {
       seedSpec(e, doc, '# 로그인\n\n이메일과 비밀번호로 로그인한다.\n');
       e.scenario([
@@ -453,7 +453,7 @@ describe('추가 개발·이슈의 spec 변경 흐름(05 5·6·9.2절) [FR-WF-4�
 
   // 하위 순차 Step 4: 완료 경로(`merge_sub` 제거)가 바뀌는 Step 5에서 다시 켠다.
 
-  it.skip('구현 중 spec을 바꾼 하위 티켓이 머지되면 상위가 승인을 요청하고, 승인하면 구현으로 돌아와 이어간다 (T-ENH-12·18)', async () => {
+  it('구현 중 spec을 바꾼 하위 티켓이 머지되면 상위가 승인을 요청하고, 승인하면 구현으로 돌아와 이어간다 (T-ENH-12·18)', async () => {
     await withEnv(async (e) => {
       const nd = 'spec/requirements/extra.md';
       const noChange = {

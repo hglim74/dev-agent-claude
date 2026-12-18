@@ -373,7 +373,7 @@ describe('이슈 흐름 분기 보완', { timeout: 60_000 }, () => {
   });
 
   // 하위 순차 Step 4: 완료 경로(`merge_sub` 제거)가 바뀌는 Step 5에서 다시 켠다.
-  it.skip('머지 전 시험 명령이 실패하면 머지하지 않고, push가 실패하면 대기한다', async () => {
+  it('머지 전 시험 명령이 실패하면 머지하지 않고, push가 실패하면 대기한다', async () => {
     await withEnv(async (e) => {
       const set = (k: string, v: unknown) =>
         setSetting(e.repo, { scope: 'project', projectId: e.projectId }, k, v);
@@ -409,7 +409,7 @@ describe('이슈 흐름 분기 보완', { timeout: 60_000 }, () => {
   });
 
   // 하위 순차 Step 4: 완료 경로(`merge_sub` 제거)가 바뀌는 Step 5에서 다시 켠다.
-  it.skip('구현 중 결정 요청에 답하면 같은 세션으로 이어서 구현하고 답변을 기록한다', async () => {
+  it('구현 중 결정 요청에 답하면 같은 세션으로 이어서 구현하고 답변을 기록한다', async () => {
     await withEnv(async (e) => {
       const set = (k: string, v: unknown) =>
         setSetting(e.repo, { scope: 'project', projectId: e.projectId }, k, v);

@@ -15,7 +15,7 @@ export const handleSubtask: Handler = (state, event, ctx) => {
       if (!event.verifyPassed || !event.mergedToParent) {
         return guardFailed(
           'not_merged',
-          'run 성공·verifyCommand 통과·상위 브랜치 머지가 모두 필요하다',
+          'run 성공·verifyCommand 통과·메인 브랜치 반영(commit, 호환 하위는 머지)이 모두 필요하다',
         );
       }
       return ok(

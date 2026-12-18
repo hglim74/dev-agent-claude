@@ -1166,7 +1166,7 @@ export class IssueFlow {
       case 'impl_plan':
         return this.onPlanned(ticket, outcome);
       case 'implement':
-        return this.onImplemented(ticket);
+        return this.onImplemented(ticket, outcome);
       case 'guide':
         return this.onGuided(ticket, outcome);
       case 'children_check':
@@ -1239,18 +1239,70 @@ export class IssueFlow {
     );
   }
 
-  /** 09 4.3절: 하위 구현이 끝나면 `merge_sub` 작업을 등록한다. 머지가 끝나기 전에는 `implementing`이다. */
-  private onImplemented(ticket: TicketRow): void {
+  /**
+   * 하위 구현이 끝났을 때. 호환(전환 전) 하위 티켓은 `merge_sub` 작업을 등록한다(09 4.3절).
+   * 새 하위 티켓은 메인 브랜치에 이미 commit했으므로 `merge_sub` 없이 바로 `done`으로 마친다(19 4.3절).
+   */
+  private async onImplemented(
+    ticket: TicketRow,
+    o: Extract<Outcome, { kind: 'implement' }>,
+  ): Promise<void> {
     if (ticket.type !== 'subtask' || !ticket.parentId) return;
-    this.core.tx((r) => {
-      if (getActiveJobForTicket(r, ticket.id)) return;
-      enqueueJob(r, {
-        projectId: ticket.projectId,
-        ticketId: ticket.id,
-        kind: 'merge_sub',
-        resource: 'other',
+    if (isLegacySubtask(this.repo, ticket)) {
+      this.core.tx((r) => {
+        if (getActiveJobForTicket(r, ticket.id)) return;
+        enqueueJob(r, {
+          projectId: ticket.projectId,
+          ticketId: ticket.id,
+          kind: 'merge_sub',
+          resource: 'other',
+        });
       });
+      return;
+    }
+    const parent = getTicket(this.repo, ticket.parentId);
+    const project = parent ? getProject(this.repo, parent.projectId) : undefined;
+    if (!parent || !project) return;
+    const done = this.apply(
+      ticket.id,
+      { type: 'subtask_done', verifyPassed: true, mergedToParent: true },
+      undefined,
+      (r) => {
+        markPlanItemDone(r, ticket.id, o.commitSha);
+        updateTicket(r, ticket.id, { autoFixCount: 0 });
+        createComment(r, {
+          ticketId: parent.id,
+          author: 'system',
+          kind: 'progress',
+          body: `하위 티켓 ${ticket.key}(${ticket.title}) 구현을 메인 브랜치에 반영했습니다.`,
+          source: 'server',
+        });
+      },
+    );
+    if (!done) return;
+    const remote = await hasOrigin(this.o.gitCtx.git, project.folderPath);
+    const push = await pushTicketBranch(this.o.gitCtx, {
+      remote,
+      cwd: project.folderPath,
+      ticketKey: parent.key,
+      ticketId: parent.id,
     });
+    if (!push.ok) {
+      this.core.tx((r) =>
+        this.core.systemComment(
+          r,
+          parent.id,
+          `메인 브랜치를 원격에 push하지 못했습니다: ${push.message}`,
+          'note',
+        ),
+      );
+    }
+    if (o.headBefore && o.commitSha) {
+      if (await this.requestSpecApprovalAfterSubMerge(parent, ticket, o.headBefore, o.commitSha)) {
+        return;
+      }
+    }
+    this.maybeFinishChildren(parent.id);
   }
 
   // ───────── merge_sub(하위 → 상위) ─────────
@@ -1442,19 +1494,31 @@ export class IssueFlow {
         ),
       );
     }
-    if (await this.requestSpecApprovalAfterSubMerge(parent, ticket, o.mergeSha)) return;
+    const wtPath = getTicketBranch(this.repo, parent.id)?.worktreePath;
+    const base = wtPath
+      ? (
+          await this.o.gitCtx.git.run(wtPath, ['rev-parse', `${o.mergeSha}^1`], {
+            allowFailure: true,
+          })
+        ).stdout.trim()
+      : '';
+    if (base && (await this.requestSpecApprovalAfterSubMerge(parent, ticket, base, o.mergeSha))) {
+      return;
+    }
     this.maybeFinishChildren(parent.id);
   }
 
   /**
-   * 05 9.2절·19 4.3절: 하위 티켓을 상위에 머지한 결과(`P..M`)에서 spec이 바뀌었고 승인 기준에 해당하면
+   * 05 9.2절·19 4.3절: 하위 티켓이 상위에 반영한 범위(`base..head` — 새 경로는 run 전 HEAD..commit,
+   * 호환 경로는 `P..M`)에서 spec이 바뀌었고 승인 기준에 해당하면
    * 상위를 `spec_approval`로 보낸다(T-NEW-09·T-ISS-12·T-ENH-12). 승인 전에는 다음 단계로 넘어가지 않는다.
    * 승인 요청을 만들었으면 true.
    */
   private async requestSpecApprovalAfterSubMerge(
     parent: TicketRow,
     child: TicketRow,
-    mergeSha: string,
+    base: string,
+    head: string,
   ): Promise<boolean> {
     const cur = getTicket(this.repo, parent.id);
     if (!cur || !['implementing', 'documenting'].includes(cur.status)) return false;
@@ -1462,11 +1526,7 @@ export class IssueFlow {
     const project = getProject(this.repo, parent.projectId);
     if (!wt || !project) return false;
     const git = this.o.gitCtx.git;
-    const p = (
-      await git.run(wt, ['rev-parse', `${mergeSha}^1`], { allowFailure: true })
-    ).stdout.trim();
-    if (!p) return false;
-    const facts = await collectSpecDiffFacts(git, wt, p, mergeSha);
+    const facts = await collectSpecDiffFacts(git, wt, base, head);
     const impacts = this.subImpacts.get(child.id) ?? [];
     this.subImpacts.delete(child.id);
     if (facts.files.length === 0) return false;
@@ -1474,7 +1534,7 @@ export class IssueFlow {
     const configured = String(eff.values['onConflict'] ?? 'ask') as 'ask' | 'pause' | 'auto';
     const autoDecided =
       effectiveOnConflict('implement', configured, cur.origin === 'system') === 'auto' &&
-      (await decisionsAddedSince(git, wt, p, mergeSha));
+      (await decisionsAddedSince(git, wt, base, head));
     const judged = judgeSpecApproval({
       facts,
       impacts,
