@@ -178,6 +178,17 @@ export function getAiSession(deps: RepoDeps, id: string): AiSessionRow | undefin
   return deps.db.select().from(aiSessions).where(eq(aiSessions.id, id)).get();
 }
 
+/** 그 작업 폴더(cwd)에서 가장 최근에 시작한 AI 세션(없으면 undefined) */
+export function latestSessionByCwd(deps: RepoDeps, cwd: string): AiSessionRow | undefined {
+  return deps.db
+    .select()
+    .from(aiSessions)
+    .where(eq(aiSessions.cwd, cwd))
+    .orderBy(desc(aiSessions.createdAt), desc(aiSessions.id))
+    .limit(1)
+    .get();
+}
+
 export function latestResumableSession(
   deps: RepoDeps,
   ticketId: string,

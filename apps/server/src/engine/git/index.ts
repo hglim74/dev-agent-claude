@@ -12,3 +12,4 @@ export * from './recovery.js';
 export * from './merge-sub.js';
 export * from './merge-pr.js';
 export * from './revert.js';
+export * from './stash.js';

@@ -41,7 +41,12 @@ import {
   type RepoDeps,
   type TicketRow,
 } from '../db/repos/index.js';
-import { getActiveJobForTicket, getTicketBranch, updateTicketBranch } from '../db/repos/index.js';
+import {
+  getActiveJobForTicket,
+  getTicketBranch,
+  latestSessionByCwd,
+  updateTicketBranch,
+} from '../db/repos/index.js';
 import { checkChangeScope } from '../engine/change-scope.js';
 import {
   buildAnswerResumePrompt,
@@ -62,6 +67,7 @@ import {
   parseStatusZ,
   prepareResolveMerge,
   prepareRevert,
+  stashLeftoverChanges,
   pushDefaultBranch,
   pushTicketBranch,
   subjectOf,
@@ -306,6 +312,39 @@ export class IssueFlow {
     createComment(this.repo, { ticketId, author: 'ai', kind, body, source: 'server' });
   }
 
+  /**
+   * 19 핵심 결정 7: 새 하위 티켓의 implement가 메인 worktree에서 시작하기 전, 마지막 run이 다른 티켓이고
+   * 미커밋 변경이 남아 있으면 `git stash push -u`로 보관하고 메인·이전 티켓에 note를 남긴다.
+   * 같은 티켓의 재시도는 변경을 그대로 둔다. 보관에 실패하면 run을 시작하지 않는다.
+   */
+  private async stashLeftoverForSubtask(
+    ticket: TicketRow,
+    kind: AiKind,
+    cwd: string,
+  ): Promise<JobResult | null> {
+    if (kind !== 'implement' || ticket.type !== 'subtask' || !ticket.parentId) return null;
+    if (isLegacySubtask(this.repo, ticket)) return null;
+    const last = latestSessionByCwd(this.repo, cwd);
+    if (!last || last.ticketId === ticket.id) return null;
+    const prev = getTicket(this.repo, last.ticketId);
+    if (!prev) return null;
+    const res = await stashLeftoverChanges(this.o.gitCtx, {
+      worktreePath: cwd,
+      previousKey: prev.key,
+    });
+    if (!res.ok) {
+      this.comment(ticket.id, res.message, 'error');
+      return this.fail(res.message);
+    }
+    if (!res.stashed) return null;
+    const shown = res.files.slice(0, 10).join(', ') + (res.files.length > 10 ? ' 외' : '');
+    const body = `${prev.key}가 남긴 미커밋 변경 ${res.files.length}개를 \`git stash\`(devserver: ${prev.key} 잔여 변경)로 보관하고 ${ticket.key}을(를) 깨끗한 작업 폴더에서 시작한다. 변경 파일: ${shown}`;
+    this.comment(ticket.id, body);
+    if (prev.id !== ticket.parentId) this.comment(prev.id, body);
+    this.comment(ticket.parentId, body);
+    return null;
+  }
+
   /** 되돌리기 티켓의 첫 하위 항목(`planOrder` 최소)인가 */
   private isFirstSubtask(sub: TicketRow, parent: TicketRow): boolean {
     const orders = listSubtasks(this.repo, parent.id)
@@ -520,6 +559,8 @@ export class IssueFlow {
       const wt = await this.ensureWorktree(ticket, project, eff);
       if (!wt.ok) return this.fail(`worktree 준비 실패: ${wt.message}`);
       cwd = wt.path;
+      const stashFail = await this.stashLeftoverForSubtask(ticket, kind, cwd);
+      if (stashFail) return stashFail;
     }
 
     // 09 5.3절: 하위 티켓의 해결 run — 상위 브랜치를 `--no-commit`으로 가져온 상태를 서버가 먼저 만든다.
