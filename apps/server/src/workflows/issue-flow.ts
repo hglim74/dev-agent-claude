@@ -83,6 +83,7 @@ import type { LimitCoordinator } from '../engine/limit-wait.js';
 import { detectLimit } from '../engine/limit-detect.js';
 import { readAiOutput } from '../engine/output-contract.js';
 import type { ModuleLogger } from '../logging/index.js';
+import { Masker } from '../config/secrets/index.js';
 import { portRangeOfSlot } from '../queue/test-ports.js';
 import {
   assembleFirstPrompt,
@@ -120,6 +121,8 @@ export interface IssueFlowOptions {
   personaDir?: string;
   /** 명령(verify·test·build)의 시간 상한을 시험에서 줄이기 위한 값(ms) */
   commandTimeoutMs?: number;
+  /** 실패 코멘트에 넣는 stderr 끝부분의 비밀값 마스킹용. 없으면 패턴 규칙만 적용한다 */
+  masker?: Masker;
 }
 
 /** 실행기가 판정을 마친 뒤 `onJobEnded`가 전이로 바꾸는 결과 */
@@ -305,6 +308,15 @@ export class IssueFlow {
       .filter((c) => c.status !== 'canceled' && c.planOrder !== null)
       .map((c) => c.planOrder as number);
     return orders.length > 0 && sub.planOrder === Math.min(...orders);
+  }
+
+  /** 실패 코멘트에 붙일 사유 코드·종료 코드·stderr 끝부분(마스킹·길이 제한). 화면에서 원인을 보게 한다. */
+  private failureDetail(code: string | undefined, exitCode: number | null, stderr: string): string {
+    const masker = this.o.masker ?? new Masker();
+    const lines = [`사유 코드: ${code ?? '없음'}, 종료 코드: ${exitCode ?? '없음'}`];
+    const tail = stderr.trim().slice(-600);
+    if (tail) lines.push(`stderr 끝부분:\n${masker.maskSafe(tail)}`);
+    return `\n${lines.join('\n')}`;
   }
 
   private fail(summary: string, retriesLeft = false): JobResult {
@@ -882,7 +894,7 @@ export class IssueFlow {
           });
           touchAiSession(repo, sessionId, { resumable: false });
           return this.fail(
-            `${judged.reason}${verifyTail ? `\n${verifyTail}` : ''}`,
+            `${judged.reason}${verifyTail ? `\n${verifyTail}` : ''}${this.failureDetail(judged.code, res.exitCode, res.stderrTail)}`,
             next.action === 'retry',
           );
         }
@@ -1121,7 +1133,7 @@ export class IssueFlow {
               ticketId: ticket.id,
               author: 'system',
               kind: 'error',
-              body: `실패 원인: ${result.summary.slice(0, 1500)}`,
+              body: `실패 원인: ${result.summary.slice(0, 2500)}`,
               source: 'server',
             });
           }
