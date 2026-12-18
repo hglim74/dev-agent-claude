@@ -32,7 +32,7 @@ impl_backend(서버 로직·API), impl_frontend(화면), impl_database(스키마
 impl_system(스크립트·서비스·빌드 설정), impl_network(프록시·TLS·통신·외부 연동),
 reviewer_tester(시험만 작성), tech_writer(문서만 작성), impl_general(그 밖).
 항목 하나가 두 영역 이상이면 영역별 항목으로 나누고 선행 순번을 지정한다.
-앞 항목의 결과(API, 스키마, 함수)를 쓰는 항목은 dependsOn에 반드시 지정한다.
+항목은 계획 순서대로 하나씩 같은 메인 브랜치에서 실행된다. 앞 항목의 결과(API, 스키마, 함수)를 쓰는 항목은 뒤에 두고 dependsOn에 반드시 지정한다.
 항목마다 수정·생성할 파일을 changeFiles에 적는다. 저장소 루트 기준 상대 경로 1~50개이며,
 파일 또는 /로 끝나는 폴더만 쓰고 와일드카드, .., 절대 경로는 쓰지 않는다.`;
 

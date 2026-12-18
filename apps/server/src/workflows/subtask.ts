@@ -23,6 +23,33 @@ export interface CreatedSubtasks {
   subtasks: TicketRow[];
 }
 
+/**
+ * 계획 항목을 `dependsOn` 위상 정렬(Kahn, 동순위는 `seq` 오름차순)로 늘어놓는다. 이 순서가 `planOrder`가 된다.
+ * 순환은 shared 파서가 거부하므로 가정하지 않지만, 혹시 남으면 남은 항목을 `seq` 순으로 뒤에 붙여 멈추지 않게 한다.
+ * 목록에 없는 선행 순번은 무시한다.
+ */
+export function orderPlanItems<T extends { seq: number; dependsOn: readonly number[] }>(
+  items: readonly T[],
+): T[] {
+  const bySeq = new Map(items.map((i) => [i.seq, i] as const));
+  const pending = new Map<number, Set<number>>();
+  for (const i of items) {
+    pending.set(i.seq, new Set(i.dependsOn.filter((d) => d !== i.seq && bySeq.has(d))));
+  }
+  const out: T[] = [];
+  while (pending.size > 0) {
+    let next: number | undefined;
+    for (const [seq, deps] of pending) {
+      if (deps.size === 0 && (next === undefined || seq < next)) next = seq;
+    }
+    if (next === undefined) next = Math.min(...pending.keys());
+    pending.delete(next);
+    for (const deps of pending.values()) deps.delete(next);
+    out.push(bySeq.get(next) as T);
+  }
+  return out;
+}
+
 /** 계획 이력 1건을 저장하고(이전 계획은 대체됨 표시) 항목마다 하위 티켓과 선행 관계, 첫 작업을 만든다. */
 export function createPlanAndSubtasks(
   core: TicketCore,
@@ -59,7 +86,8 @@ export function createPlanAndSubtasks(
 
   const bySeq = new Map<number, TicketRow>();
   const base = maxPlanOrder(r, parent.id);
-  const sorted = [...input.items].sort((a, b) => a.seq - b.seq);
+  // `planOrder`는 선행 관계를 지키는 위상 정렬 순서다(앞 항목의 결과를 쓰는 항목이 뒤에 온다).
+  const sorted = orderPlanItems([...input.items].sort((a, b) => a.seq - b.seq));
   sorted.forEach((item, i) => {
     const sub = createTicket(r, {
       projectId: parent.projectId,

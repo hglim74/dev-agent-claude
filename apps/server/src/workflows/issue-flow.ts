@@ -511,6 +511,29 @@ export class IssueFlow {
           .find((c) => c.author === 'ai' && c.kind === 'note');
         if (analysis) parts.push(`상위 티켓 분석:\n${analysis.body}`);
       }
+      if (parent) {
+        const siblings = listSubtasks(this.repo, parent.id);
+        const order = ticket.planOrder ?? Number.MAX_SAFE_INTEGER;
+        const doneList = siblings.filter((s) => s.id !== ticket.id && s.status === 'done');
+        const rest = siblings.filter(
+          (s) =>
+            s.id !== ticket.id &&
+            s.status !== 'done' &&
+            s.status !== 'canceled' &&
+            (s.planOrder ?? Number.MAX_SAFE_INTEGER) > order,
+        );
+        parts.push(
+          `작업 브랜치: ticket/${parent.key}(메인 티켓 브랜치). 앞 단계 하위 티켓의 commit이 이미 포함되어 있다. 이번 항목 범위만 구현한다.`,
+        );
+        parts.push(
+          `완료된 앞 단계:\n${doneList.length > 0 ? doneList.map((s) => `- ${s.key} ${s.title}`).join('\n') : '(없음)'}`,
+        );
+        if (rest.length > 0) {
+          parts.push(
+            `남은 뒤 단계(구현하지 않는다):\n${rest.map((s) => `- ${s.key} ${s.title}`).join('\n')}`,
+          );
+        }
+      }
       parts.push(`프로젝트 스택: ${project.stack}`);
     }
     return parts.join('\n\n');
