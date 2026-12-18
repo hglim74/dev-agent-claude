@@ -54,9 +54,9 @@ export const KIND_BODIES = {
   spec_optimize:
     '중복을 제거하고 남은 충돌을 확인한 뒤 spec/README.md에 읽는 순서와 문서별 한 줄 설명을 작성한다. outcome이 completed이면 data는 {changedDocs(수정한 문서 경로 배열), fixedIssues(고친 문제 문장 배열), specImpact({userBehaviorChanged: boolean, sensitiveChange: boolean, reason: 문자열})} 형태다.',
   impl_plan:
-    '승인된 spec과 코드를 읽고 구현 항목을 1~100개로 나눈다. 항목마다 80자 이내 제목, 작업 내용과 완료 기준을 담은 상세, 순번, 선행 순번, role, changeFiles를 반환한다. 소스는 바꾸지 않는다.',
+    '승인된 spec과 코드를 읽고 구현 항목을 1~100개로 나눈다. 항목마다 80자 이내 제목, 작업 내용과 완료 기준을 담은 상세, 순번, 선행 순번, role, changeFiles를 반환한다. 소스는 바꾸지 않는다. outcome이 completed이면 data는 {items: [{seq(1부터 정수), title(80자 이내), detail, dependsOn(seq 정수 배열), role(허용 값 중 하나), changeFiles(저장소 루트 기준 경로 배열)}]} 형태다.',
   implement:
-    "아래 항목 하나만 구현하고 완료 기준을 확인한다. 검증 명령 '{{verifyCommand}}'가 통과해야 한다. 바꿀 것이 없으면 noChangeReason에 이유를 쓴다.",
+    "아래 항목 하나만 구현하고 완료 기준을 확인한다. 검증 명령 '{{verifyCommand}}'가 통과해야 한다. 바꿀 것이 없으면 noChangeReason에 이유를 쓴다. outcome이 completed이면 data를 반드시 담는다(생략하면 형식 오류). data는 {noChangeReason(문자열, 바꾼 것이 없을 때만), specImpact({userBehaviorChanged: boolean, sensitiveChange: boolean, reason: 문자열}, 선택)} 형태이며, 바꾼 것이 있으면 data를 {}로 두고 한 일은 summary에 쓴다.",
   guide:
     'docs/install.md와 docs/usage.md를 실제 코드에 맞게 작성·갱신한다. outcome이 completed이면 data에 guideUpdate(updated 또는 not_needed)를 담고, not_needed이면 reason에 이유를 쓴다.',
   claude_init: 'CLAUDE.md만 작성한다.',
