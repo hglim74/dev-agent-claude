@@ -114,8 +114,8 @@ export class QueueSupervisor implements ProcessSupervisor {
       subtaskStartBlock: (_job, ticket) => {
         const b = gate.subtaskBlock(ticket);
         if (!b) return null;
-        return b.reason === 'dependency' || b.reason === 'file_overlap'
-          ? b.reason
+        return b.reason === 'dependency' || b.reason === 'sequence'
+          ? 'dependency'
           : 'subtask_start';
       },
       ...o.schedulerHooks,

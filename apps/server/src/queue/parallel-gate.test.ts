@@ -34,8 +34,8 @@ async function setup(opts: { listening?: FakeListeningPorts; maxRuns?: number } 
       subtaskStartBlock: (_j, t) => {
         const b = gate.subtaskBlock(t);
         if (!b) return null;
-        return b.reason === 'dependency' || b.reason === 'file_overlap'
-          ? b.reason
+        return b.reason === 'dependency' || b.reason === 'sequence'
+          ? 'dependency'
           : 'subtask_start';
       },
     },
@@ -121,8 +121,8 @@ describe('TS-PAR: 요청 티켓 병렬 실행', () => {
   });
 });
 
-describe('하위 티켓 병렬 허용 (19 3.2절)', () => {
-  it('겹치지 않는 하위 티켓은 동시에, 겹치는 항목은 앞 항목이 done일 때까지 file_overlap', async () => {
+describe('하위 티켓 순차 실행 (19 3.2절)', () => {
+  it('파일이 겹치지 않아도 앞 순번이 done·canceled가 될 때까지 하나씩만 착수한다', async () => {
     const { k, scheduler, gate } = await setup();
     const p = k.project();
     const { sub } = family(k, p.id);
@@ -131,23 +131,31 @@ describe('하위 티켓 병렬 허용 (19 3.2절)', () => {
     const s15 = sub(3, ['docs/help.md']);
     const s16 = sub(4, ['lib/auth.dart']);
     addRelation(k.repo, s14.id, s13.id, 'depends_on');
-    const jobs = [s13, s14, s15, s16].map((t) => k.job(t));
-    const [j13, j14, j15, j16] = jobs as [JobRow, JobRow, JobRow, JobRow];
+    const [j13, j14, j15, j16] = [s13, s14, s15, s16].map((t) => k.job(t)) as [
+      JobRow,
+      JobRow,
+      JobRow,
+      JobRow,
+    ];
     expect(scheduler.explain(j13.id)).toBeNull();
-    expect(scheduler.explain(j15.id)).toBeNull();
     expect(scheduler.explain(j14.id)).toBe('dependency');
-    expect(scheduler.explain(j16.id)).toBe('file_overlap');
+    expect(scheduler.explain(j15.id)).toBe('dependency');
+    expect(scheduler.explain(j16.id)).toBe('dependency');
     expect(gate.describe(j14)).toBe(`선행 ${s13.key} 대기`);
-    expect(gate.describe(j16)).toBe(`${s14.key}와 같은 파일(lib/auth.dart) — 순서 대기`);
+    expect(gate.describe(j15)).toBe(`앞 단계 ${s13.key} 대기`);
 
     updateTicket(k.repo, s13.id, { status: 'done', resolution: 'completed' });
     expect(scheduler.explain(j14.id)).toBeNull();
-    expect(scheduler.explain(j16.id)).toBe('file_overlap');
-    updateTicket(k.repo, s14.id, { status: 'done', resolution: 'completed' });
+    expect(scheduler.explain(j15.id)).toBe('dependency');
+    expect(gate.describe(j15)).toBe(`앞 단계 ${s14.key} 대기`);
+    updateTicket(k.repo, s14.id, { status: 'canceled', resolution: 'canceled' });
+    expect(scheduler.explain(j15.id)).toBeNull();
+    expect(scheduler.explain(j16.id)).toBe('dependency');
+    updateTicket(k.repo, s15.id, { status: 'done', resolution: 'completed' });
     expect(scheduler.explain(j16.id)).toBeNull();
   });
 
-  it('changeFiles가 없으면 앞 순번이 끝날 때까지 직렬', async () => {
+  it('changeFiles가 없어도 같은 규칙(앞 순번이 끝날 때까지 직렬)', async () => {
     const { k, scheduler } = await setup();
     const p = k.project();
     const { sub } = family(k, p.id);
@@ -155,7 +163,7 @@ describe('하위 티켓 병렬 허용 (19 3.2절)', () => {
     const b = sub(2, null);
     k.job(a);
     const jb = k.job(b);
-    expect(scheduler.explain(jb.id)).toBe('file_overlap');
+    expect(scheduler.explain(jb.id)).toBe('dependency');
     updateTicket(k.repo, a.id, { status: 'canceled', resolution: 'canceled' });
     expect(scheduler.explain(jb.id)).toBeNull();
   });

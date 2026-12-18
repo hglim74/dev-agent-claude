@@ -72,6 +72,7 @@ export interface DepTicket {
 export type SubtaskBlock =
   | { reason: 'parent_busy'; detail: string }
   | { reason: 'dependency'; detail: string; ticketKey: string }
+  | { reason: 'sequence'; detail: string; ticketKey: string }
   | { reason: 'file_overlap'; detail: string; ticketKey: string; path: string | null }
   | { reason: 'step_limit'; detail: string };
 
@@ -88,8 +89,16 @@ export interface SubtaskStartInput {
 
 const FINISHED = new Set(['done', 'canceled']);
 
+/** `a`가 `b`보다 계획 순서가 앞서는가. `planOrder`가 null이면 맨 뒤, 같으면 id(ULID, 생성 순)로 가른다. */
+function precedes(a: DepTicket, b: DepTicket): boolean {
+  const ao = a.planOrder ?? Number.POSITIVE_INFINITY;
+  const bo = b.planOrder ?? Number.POSITIVE_INFINITY;
+  if (ao !== bo) return ao < bo;
+  return a.id < b.id;
+}
+
 /**
- * 19 3.2절 1~5번을 순서대로 본다. 막혔으면 이유, 아니면 null.
+ * 19 3.2절 1~5번을 순서대로 본다(3·4번은 계획 순서 직렬). 막혔으면 이유, 아니면 null.
  * 이미 착수한 하위 티켓(`open`이 아님)은 2~5번을 다시 보지 않는다(대기 중 재배정).
  */
 export function evaluateSubtaskStart(i: SubtaskStartInput): SubtaskBlock | null {
@@ -107,22 +116,15 @@ export function evaluateSubtaskStart(i: SubtaskStartInput): SubtaskBlock | null 
   }
   if (ticket.status !== 'open') return null;
 
+  // 3·4번: 계획 순서 직렬. `changeFiles` 겹침은 보지 않는다(호환용 필드).
   for (const s of i.siblings) {
     if (FINISHED.has(s.status)) continue;
-    const earlier =
-      s.planOrder !== null && ticket.planOrder !== null ? s.planOrder < ticket.planOrder : false;
-    const started = s.status !== 'open';
-    if (!earlier && !started) continue;
-    const ov = findOverlap(ticket.changeFiles, s.changeFiles);
-    if (!ov) continue;
-    return {
-      reason: 'file_overlap',
-      ticketKey: s.key,
-      path: ov.path,
-      detail: ov.path
-        ? `${s.key}와 같은 파일(${ov.path}) — 순서 대기`
-        : `${s.key}와 겹칠 수 있음(변경 파일 알 수 없음) — 순서 대기`,
-    };
+    if (precedes(s, ticket)) {
+      return { reason: 'sequence', ticketKey: s.key, detail: `앞 단계 ${s.key} 대기` };
+    }
+    if (s.status !== 'open') {
+      return { reason: 'sequence', ticketKey: s.key, detail: `${s.key} 진행 중 — 순서 대기` };
+    }
   }
 
   const started = i.siblings.filter((s) => !FINISHED.has(s.status) && s.status !== 'open').length;

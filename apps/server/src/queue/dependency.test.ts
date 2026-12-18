@@ -83,76 +83,82 @@ describe('하위 티켓 착수 조건 (19 3.2절)', () => {
     expect(r).toMatchObject({ reason: 'dependency', detail: '선행 S-1 대기' });
   });
 
-  it('3·4. 예: 13(lib/db/)·15(docs)는 동시, 14·16(lib/auth.dart)은 순서 대기', () => {
-    const s13 = t({ key: 'S-13', planOrder: 1, changeFiles: ['lib/db/'] });
-    const s14 = t({ key: 'S-14', planOrder: 2, changeFiles: ['lib/auth.dart'] });
-    const s15 = t({ key: 'S-15', planOrder: 3, changeFiles: ['docs/help.md'] });
-    const s16 = t({ key: 'S-16', planOrder: 4, changeFiles: ['lib/auth.dart'] });
-    const all = [s13, s14, s15, s16];
-    const others = (me: DepTicket) => all.filter((x) => x.id !== me.id);
-    const run = (me: DepTicket, siblings = others(me)) =>
-      evaluateSubtaskStart({ ...base, ticket: me, parent, siblings });
-    expect(run(s13)).toBeNull();
-    expect(run(s15)).toBeNull();
-    // 14는 앞선 형제와 겹치지 않으니 착수 가능(13에 대한 의존은 dependsOn이 막는다)
-    expect(run(s14)).toBeNull();
-    // 16은 앞선 14와 겹쳐 14가 끝날 때까지 대기
-    expect(run(s16)).toMatchObject({
-      reason: 'file_overlap',
-      ticketKey: 'S-14',
-      detail: 'S-14와 같은 파일(lib/auth.dart) — 순서 대기',
+  it('3·4. 계획 순서 직렬: 앞 순서가 끝나기 전에는 파일이 겹치지 않아도 착수하지 않는다', () => {
+    const s1 = t({ key: 'S-1', planOrder: 1, changeFiles: ['a/'] });
+    const s2 = t({ key: 'S-2', planOrder: 2, changeFiles: ['b/'] });
+    const s3 = t({ key: 'S-3', planOrder: 3, changeFiles: ['c/'] });
+    const run = (me: DepTicket, all: DepTicket[]) =>
+      evaluateSubtaskStart({
+        ...base,
+        ticket: me,
+        parent,
+        siblings: all.filter((x) => x.id !== me.id),
+      });
+    // 1이 open: 첫 순서만 착수 가능
+    expect(run(s1, [s1, s2, s3])).toBeNull();
+    expect(run(s2, [s1, s2, s3])).toMatchObject({
+      reason: 'sequence',
+      ticketKey: 'S-1',
+      detail: '앞 단계 S-1 대기',
     });
-    // 14가 done이 되면 착수
-    expect(run(s16, [s13, { ...s14, status: 'done' }, s15])).toBeNull();
-    // 뒤 순번의 open 형제는 막지 않지만, 이미 착수한 형제는 순번과 무관하게 막는다
-    expect(run(s14, [{ ...s16, status: 'implementing', planOrder: 9 }])?.reason).toBe(
-      'file_overlap',
-    );
-    expect(run(s14, [{ ...s16, planOrder: 9 }])).toBeNull();
+    expect(run(s3, [s1, s2, s3])).toMatchObject({ reason: 'sequence', ticketKey: 'S-1' });
+    // 1이 implementing(질문·실패 대기 포함): 2·3 모두 막힘
+    const s1i = { ...s1, status: 'implementing' };
+    expect(run(s2, [s1i, s2, s3])).toMatchObject({ reason: 'sequence', ticketKey: 'S-1' });
+    // 1이 done: 2 착수 가능, 3은 2 때문에 막힘
+    const s1d = { ...s1, status: 'done' };
+    expect(run(s2, [s1d, s2, s3])).toBeNull();
+    expect(run(s3, [s1d, s2, s3])).toMatchObject({ reason: 'sequence', ticketKey: 'S-2' });
+    // 1이 canceled: 건너뛰고 2 착수 가능
+    expect(run(s2, [{ ...s1, status: 'canceled' }, s2, s3])).toBeNull();
   });
 
-  it('changeFiles가 알 수 없으면 앞선 형제가 끝날 때까지 직렬', () => {
-    const a = t({ key: 'S-1', planOrder: 1, changeFiles: ['a.ts'] });
-    const b = t({ key: 'S-2', planOrder: 2, changeFiles: null });
-    expect(evaluateSubtaskStart({ ...base, ticket: b, parent, siblings: [a] })).toMatchObject({
-      reason: 'file_overlap',
-      path: null,
+  it('이미 착수한 형제는 순번과 무관하게 막고, 뒤 순번의 open 형제는 막지 않는다', () => {
+    const me = t({ key: 'S-1', planOrder: 1 });
+    expect(
+      evaluateSubtaskStart({
+        ...base,
+        ticket: me,
+        parent,
+        siblings: [t({ key: 'S-9', planOrder: 9, status: 'implementing' })],
+      }),
+    ).toMatchObject({
+      reason: 'sequence',
+      ticketKey: 'S-9',
+      detail: 'S-9 진행 중 — 순서 대기',
     });
     expect(
       evaluateSubtaskStart({
         ...base,
-        ticket: b,
+        ticket: me,
         parent,
-        siblings: [{ ...a, status: 'canceled' }],
+        siblings: [t({ key: 'S-9', planOrder: 9 })],
       }),
     ).toBeNull();
   });
 
-  it('5. 완료 수 + 착수 중인 하위 수가 maxSteps 미만이어야 한다', () => {
-    const me = t({ key: 'S-3', changeFiles: ['c'] });
-    const running = [
-      t({ key: 'S-1', status: 'implementing', changeFiles: ['a'] }),
-      t({ key: 'S-2', status: 'implementing', changeFiles: ['b'] }),
+  it('planOrder가 null이면 맨 뒤로 취급한다', () => {
+    const a = t({ key: 'S-1', planOrder: 5 });
+    const n = t({ key: 'S-2', planOrder: null });
+    expect(evaluateSubtaskStart({ ...base, ticket: n, parent, siblings: [a] })).toMatchObject({
+      reason: 'sequence',
+      ticketKey: 'S-1',
+    });
+    expect(evaluateSubtaskStart({ ...base, ticket: a, parent, siblings: [n] })).toBeNull();
+  });
+
+  it('5. 완료 수(stepsSinceConfirm)가 maxSteps 미만이어야 한다', () => {
+    const me = t({ key: 'S-3', planOrder: 3 });
+    const done = [
+      t({ key: 'S-1', planOrder: 1, status: 'done' }),
+      t({ key: 'S-2', planOrder: 2, status: 'done' }),
     ];
     const p = { ...parent, stepsSinceConfirm: 2 };
-    expect(
-      evaluateSubtaskStart({
-        ticket: me,
-        parent: p,
-        siblings: running,
-        dependencies: [],
-        maxSteps: 5,
-      }),
-    ).toBeNull();
-    expect(
-      evaluateSubtaskStart({
-        ticket: me,
-        parent: p,
-        siblings: running,
-        dependencies: [],
-        maxSteps: 4,
-      }),
-    ).toMatchObject({ reason: 'step_limit' });
+    const input = { ticket: me, parent: p, siblings: done, dependencies: [] };
+    expect(evaluateSubtaskStart({ ...input, maxSteps: 3 })).toBeNull();
+    expect(evaluateSubtaskStart({ ...input, maxSteps: 2 })).toMatchObject({
+      reason: 'step_limit',
+    });
   });
 
   it('이미 착수한 하위 티켓은 2~5번을 다시 보지 않는다(질문 답 뒤 재배정)', () => {

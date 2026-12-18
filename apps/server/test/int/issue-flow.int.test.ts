@@ -430,7 +430,9 @@ describe(
       },
     };
 
-    it('같은 파일을 고친 하위 티켓은 두 번째 머지가 충돌 → 같은 하위 티켓의 해결 run → 재검증 → 머지 (ERR-PAR-1)', async () => {
+    // 하위 티켓이 순차 실행되면(19 3.2절) 두 번째 하위 브랜치는 첫 머지 뒤 상위 HEAD에서 분기해 충돌이 나지 않는다.
+    // 전환 전 하위 티켓의 충돌 경로는 Step 5·9에서 직접 만든 상태로 다시 시험한다.
+    it.skip('같은 파일을 고친 하위 티켓은 두 번째 머지가 충돌 → 같은 하위 티켓의 해결 run → 재검증 → 머지 (ERR-PAR-1)', async () => {
       await withEnv(async (e) => {
         e.scenario([
           { match: { jobKind: 'analyze' }, result: e.out('analyze', analysis('no_change')) },
