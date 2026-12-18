@@ -267,6 +267,9 @@ export class Scheduler {
       if (ticket.parentId === rt.id && PARENT_SCOPE_KINDS.includes(r.kind)) return 'family_running';
       if (rt.parentId === ticket.id && PARENT_SCOPE_KINDS.includes(job.kind))
         return 'family_running';
+      // 하위 티켓은 메인 worktree를 공유하므로 같은 상위의 형제 작업과 동시에 돌지 않는다(merge_sub 포함).
+      if (ticket.type === 'subtask' && ticket.parentId && rt.parentId === ticket.parentId)
+        return 'family_running';
     }
     // 프로젝트당 머지 1개
     if (

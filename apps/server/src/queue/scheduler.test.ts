@@ -230,6 +230,46 @@ describe('Scheduler 배정 조건 (08 3.3절)', () => {
     expect(r.blocked.get(parGuide.id)).toBe('family_running');
   });
 
+  it('같은 상위의 하위 작업은 동시에 running이 되지 않고, 다른 상위의 하위는 동시에 배정된다', async () => {
+    const { k, scheduler } = await setup();
+    const p = k.project();
+    const parA = k.ticket(p.id);
+    const parB = k.ticket(p.id);
+    const a1 = k.ticket(p.id, { type: 'subtask', parentId: parA.id, planOrder: 1 });
+    const a2 = k.ticket(p.id, { type: 'subtask', parentId: parA.id, planOrder: 2 });
+    const b1 = k.ticket(p.id, { type: 'subtask', parentId: parB.id, planOrder: 1 });
+    const ja1 = k.job(a1);
+    k.clock.advance(10);
+    const ja2 = k.job(a2);
+    k.clock.advance(10);
+    const jb1 = k.job(b1);
+    // (a) 훅 미주입이어도 같은 상위의 형제는 막힌다. (b) 다른 상위의 하위는 슬롯이 2라 함께 배정된다.
+    const r = scheduler.dispatchOnce();
+    expect(r.started.map((j) => j.id)).toEqual([ja1.id]);
+    expect(r.blocked.get(ja2.id)).toBe('family_running');
+    nextAi(k);
+    expect(scheduler.explain(ja2.id)).toBe('family_running');
+    const r2 = scheduler.dispatchOnce();
+    expect(r2.started.map((j) => j.id)).toEqual([jb1.id]);
+    expect(r2.blocked.get(ja2.id)).toBe('family_running');
+  });
+
+  it('같은 상위의 형제 하위 티켓은 merge_sub도 막는다', async () => {
+    const { k, scheduler } = await setup();
+    const p = k.project();
+    const par = k.ticket(p.id);
+    const c1 = k.ticket(p.id, { type: 'subtask', parentId: par.id, planOrder: 1 });
+    const c2 = k.ticket(p.id, { type: 'subtask', parentId: par.id, planOrder: 2 });
+    const j1 = k.job(c1);
+    k.clock.advance(10);
+    const m2 = k.job(c2, { kind: 'merge_sub' });
+    const r = scheduler.dispatchOnce();
+    // 어느 쪽이 먼저 배정되든 형제 작업은 하나만 running이다.
+    expect(r.started).toHaveLength(1);
+    const other = r.started[0]!.id === j1.id ? m2 : j1;
+    expect(r.blocked.get(other.id)).toBe('family_running');
+  });
+
   it('자가 장애 티켓은 동시에 1건(하위 포함)', async () => {
     const { k, scheduler } = await setup();
     const p = k.project();
