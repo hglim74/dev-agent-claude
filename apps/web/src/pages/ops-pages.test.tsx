@@ -86,7 +86,7 @@ const dashboard = (over: Partial<DashboardData> = {}): DashboardData => ({
 describe('순수 함수', () => {
   it('대기열 사유별 수를 한 줄로 만든다', () => {
     expect(queueReasonText({ dependency: 2, slot: 1, none: 0 })).toBe(
-      '선행 티켓 대기 2 · 실행 순서 대기 1',
+      '선행 티켓·앞 단계 대기 2 · 실행 순서 대기 1',
     );
   });
 
@@ -148,7 +148,9 @@ describe('대시보드(S-02)', () => {
     expect(waiting).toHaveAttribute('href', '/inbox');
     expect(within(waiting).getByText('2')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /^AI/ })).toHaveTextContent('2/2');
-    expect(screen.getByRole('link', { name: /대기열/ })).toHaveTextContent('선행 티켓 대기 2');
+    expect(screen.getByRole('link', { name: /대기열/ })).toHaveTextContent(
+      '선행 티켓·앞 단계 대기 2',
+    );
     expect(screen.getByRole('link', { name: /^한도/ })).toHaveTextContent('—');
     expect(screen.getByRole('link', { name: /삭제 후보/ })).toHaveTextContent('14건 23GB');
     expect(screen.queryByRole('link', { name: /자가 장애/ })).not.toBeInTheDocument();

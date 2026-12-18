@@ -67,3 +67,35 @@ describe('되돌리기 티켓 만들기', () => {
     expect(svc.branchInfo(t.key)).toMatchObject({ mergeCommitSha: SHA, state: 'merged' });
   });
 });
+
+describe('하위 티켓 브랜치 조회(19 4절)', () => {
+  it('새 하위 티켓은 404 대신 메인 티켓 브랜치를 sharedWithParent로 돌려주고 호환 하위·메인은 자기 값을 쓴다', async () => {
+    const { kit, svc, p } = await setup();
+    const main = kit.ticket(p.id);
+    const sub = kit.ticket(p.id, { type: 'subtask', parentId: main.id, planOrder: 1 });
+    expect(() => svc.branchInfo(sub.key)).toThrow();
+    upsertTicketBranch(kit.repo, {
+      ticketId: main.id,
+      branchName: `ticket/${main.key}`,
+      baseCommit: SHA,
+      headCommit: SHA,
+      state: 'active',
+    });
+    expect(svc.branchInfo(sub.key)).toMatchObject({
+      sharedWithParent: true,
+      branchName: `ticket/${main.key}`,
+    });
+    expect(svc.branchInfo(main.key)).toMatchObject({ sharedWithParent: false });
+    upsertTicketBranch(kit.repo, {
+      ticketId: sub.id,
+      branchName: `ticket/${sub.key}`,
+      baseCommit: SHA,
+      headCommit: SHA,
+      state: 'active',
+    });
+    expect(svc.branchInfo(sub.key)).toMatchObject({
+      sharedWithParent: false,
+      branchName: `ticket/${sub.key}`,
+    });
+  });
+});

@@ -668,7 +668,7 @@ export const ko = {
     script_lock: '기존 스크립트 실행 중',
     disk_blocked: '디스크 부족',
     cleanup: '디스크 정리 중',
-    dependency: '선행 티켓 대기',
+    dependency: '선행 티켓·앞 단계 대기',
     parent_busy: '상위 티켓 작업 중',
     file_overlap: '같은 파일 순서 대기',
     resource: '자원 대기',

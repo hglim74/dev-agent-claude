@@ -378,9 +378,13 @@ export class TicketService {
   /** 12 8.3절 `GET /tickets/{ticket}/branch`: 브랜치·머지·PR 기록 */
   branchInfo(ref: string): Record<string, unknown> {
     const t = this.core.resolveTicket(ref);
-    const b = getTicketBranch(this.repo, t.id);
+    let b = getTicketBranch(this.repo, t.id);
+    // 19 4절: 새 하위 티켓은 자기 브랜치가 없고 메인 티켓의 브랜치(worktree)에서 작업한다 → 메인 브랜치 정보를 돌려준다.
+    const sharedWithParent = !b && t.type === 'subtask' && t.parentId !== null;
+    if (sharedWithParent) b = getTicketBranch(this.repo, t.parentId as string);
     if (!b) throw svcError('not_found', '브랜치 기록이 없습니다.');
     return {
+      sharedWithParent,
       branchName: b.branchName,
       state: b.state,
       baseCommit: b.baseCommit,

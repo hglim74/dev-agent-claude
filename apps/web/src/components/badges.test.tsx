@@ -42,7 +42,7 @@ describe('primaryBadge (13 8.2절 순위)', () => {
 
 describe('배지 문구', () => {
   it('blockedBy 문구', () => {
-    expect(blockedByText('dependency')).toBe('선행 티켓 대기');
+    expect(blockedByText('dependency')).toBe('선행 티켓·앞 단계 대기');
     expect(blockedByText('slot', '상세')).toBe('상세');
     expect(blockedByText(null)).toBeNull();
   });
