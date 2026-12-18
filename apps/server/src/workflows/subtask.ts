@@ -6,6 +6,7 @@ import {
   addRelation,
   appendTicketEvent,
   createTicket,
+  getTicketBranch,
   maxPlanOrder,
   type TicketRow,
 } from '../db/repos/index.js';
@@ -122,4 +123,14 @@ export function markPlanItemDone(r: RepoDeps, subtaskId: string, commitSha: stri
     .set({ state: 'done', commitSha })
     .where(and(eq(planItems.subtaskId, subtaskId), isNull(planItems.commitSha)))
     .run();
+}
+
+/**
+ * 전환 전(호환) 하위 티켓인가: 자기 `ticket_branches` 행이 있고 아직 머지·삭제되지 않았다(19 12절).
+ * 새 하위 티켓은 브랜치·worktree 없이 메인 티켓의 브랜치에서 직접 작업한다.
+ */
+export function isLegacySubtask(r: RepoDeps, ticket: TicketRow): boolean {
+  if (ticket.type !== 'subtask') return false;
+  const b = getTicketBranch(r, ticket.id);
+  return b !== undefined && b.state !== 'merged' && b.state !== 'deleted';
 }

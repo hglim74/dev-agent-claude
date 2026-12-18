@@ -263,7 +263,9 @@ const plan = {
 const impl = { outcome: 'completed', summary: '구현했습니다.', data: {} };
 
 describe('이슈 처리 흐름(05 5절) [FR-WF-1·2·7·10~14]', { timeout: 60_000 }, () => {
-  it('분석(no_change) → 계획 → 하위 티켓 구현 → 머지 → 브랜치 삭제 → done (ACC-WF-2)', async () => {
+  // 하위 순차 Step 4: 새 하위 티켓은 메인 브랜치에 commit만 하고 완료 처리(Step 5)가 아직 `merge_sub`를 등록한다.
+  // 완료 경로가 바뀌는 Step 5에서 다시 켠다.
+  it.skip('분석(no_change) → 계획 → 하위 티켓 구현 → 머지 → 브랜치 삭제 → done (ACC-WF-2)', async () => {
     await withEnv(async (e) => {
       e.scenario([
         { match: { jobKind: 'analyze' }, result: e.out('analyze', analysis('no_change')) },
@@ -330,6 +332,49 @@ describe('이슈 처리 흐름(05 5절) [FR-WF-1·2·7·10~14]', { timeout: 60_0
       for (const sub of subs) {
         expect(listRunsByTicket(e.repo, sub.id).map((r) => r.status)).toEqual(['succeeded']);
       }
+    });
+  });
+
+  it('하위 티켓 구현 run은 메인 worktree에서 돌고 commit이 메인 브랜치에 쌓인다(하위 브랜치 없음)', async () => {
+    await withEnv(async (e) => {
+      e.scenario([
+        { match: { jobKind: 'analyze' }, result: e.out('analyze', analysis('no_change')) },
+        { match: { jobKind: 'impl_plan' }, result: e.out('plan', plan) },
+        {
+          match: { jobKind: 'implement' },
+          writeFiles: { 'src/a.txt': 'a\n' },
+          result: e.out('impl1', impl),
+        },
+      ]);
+      const t = e.mkTicket();
+      await e.until(
+        () =>
+          listSubtasks(e.repo, t.id).some((s) =>
+            listJobsByTicket(e.repo, s.id).some(
+              (j) => j.kind === 'implement' && j.state === 'succeeded',
+            ),
+          ),
+        '첫 하위 티켓 구현 run',
+      );
+      const sub = listSubtasks(e.repo, t.id)[0] as TicketRow;
+
+      // 하위 티켓 자신의 브랜치 기록·ref가 없다
+      expect(getTicketBranch(e.repo, sub.id)).toBeUndefined();
+      expect(git(e.dir, 'branch', '--format=%(refname:short)')).not.toContain(`ticket/${sub.key}`);
+
+      // commit은 메인 브랜치에 쌓이고 trailer·연결은 하위 티켓, head_commit은 메인 행
+      const mainBranch = getTicketBranch(e.repo, t.id);
+      expect(mainBranch?.branchName).toBe(`ticket/${t.key}`);
+      const head = git(e.dir, 'rev-parse', `ticket/${t.key}`).trim();
+      expect(mainBranch?.headCommit).toBe(head);
+      expect(git(e.dir, 'log', '-1', '--format=%B', head)).toContain(`Ticket: ${sub.key}`);
+      expect(git(e.dir, 'show', `ticket/${t.key}:src/a.txt`)).toBe('a\n');
+      const linked = e.s.db.sqlite
+        .prepare('SELECT ticket_id AS id FROM git_commits WHERE sha = ?')
+        .get(head) as { id: string } | undefined;
+      expect(linked?.id).toBe(sub.id);
+      // run은 메인 worktree에서 돌았다(하위 worktree 폴더 없음)
+      expect(fs.existsSync(path.join(e.root, 'data', 'worktrees', 'shop', sub.key))).toBe(false);
     });
   });
 

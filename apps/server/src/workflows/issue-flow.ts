@@ -41,7 +41,7 @@ import {
   type RepoDeps,
   type TicketRow,
 } from '../db/repos/index.js';
-import { getActiveJobForTicket, getTicketBranch } from '../db/repos/index.js';
+import { getActiveJobForTicket, getTicketBranch, updateTicketBranch } from '../db/repos/index.js';
 import { checkChangeScope } from '../engine/change-scope.js';
 import {
   buildAnswerResumePrompt,
@@ -92,7 +92,7 @@ import {
 } from '../prompts/index.js';
 import type { WorkflowEvent } from './events.js';
 import { guideDocFacts, guideMaterials } from './new-dev-flow.js';
-import { createPlanAndSubtasks, markPlanItemDone } from './subtask.js';
+import { createPlanAndSubtasks, isLegacySubtask, markPlanItemDone } from './subtask.js';
 import { Outbox, type TicketCore } from './ticket-core.js';
 import type { WorkflowContext } from './types.js';
 
@@ -126,7 +126,14 @@ export interface IssueFlowOptions {
 type Outcome =
   | { kind: 'analyze'; runId: string; data: AnalyzeData; summary: string }
   | { kind: 'impl_plan'; runId: string; data: unknown; summary: string }
-  | { kind: 'implement'; runId: string; summary: string; commitSha: string | null }
+  | {
+      kind: 'implement';
+      runId: string;
+      summary: string;
+      commitSha: string | null;
+      /** run 전 HEAD — 새 하위 티켓의 spec 승인 범위(`headBefore..commitSha`)에 쓴다 */
+      headBefore: string | null;
+    }
   | {
       kind: 'guide';
       runId: string;
@@ -335,6 +342,10 @@ export class IssueFlow {
     eff: EffectiveSettings,
   ): Promise<{ ok: true; path: string } | { ok: false; message: string }> {
     const parent = ticket.parentId ? getTicket(this.repo, ticket.parentId) : undefined;
+    // 19 3절: 새 하위 티켓은 자기 브랜치·worktree 없이 메인 티켓의 worktree를 그대로 쓴다.
+    if (parent && ticket.type === 'subtask' && !isLegacySubtask(this.repo, ticket)) {
+      return this.ensureWorktree(parent, project, eff);
+    }
     if (parent) {
       const pr = await this.ensureWorktree(parent, project, eff);
       if (!pr.ok) return pr;
@@ -514,7 +525,12 @@ export class IssueFlow {
     // 09 5.3절: 하위 티켓의 해결 run — 상위 브랜치를 `--no-commit`으로 가져온 상태를 서버가 먼저 만든다.
     let resolveMode = false;
     let resolveInfo = '';
-    if (kind === 'implement' && ticket.type === 'subtask' && ticket.parentId) {
+    if (
+      kind === 'implement' &&
+      ticket.type === 'subtask' &&
+      ticket.parentId &&
+      isLegacySubtask(repo, ticket)
+    ) {
       const payload = parseResolvePayload(job);
       const inMerge =
         (await operationInProgress(this.o.gitCtx.git, cwd, fs.existsSync)) === 'MERGE_HEAD';
@@ -630,6 +646,7 @@ export class IssueFlow {
     let judged: JudgeResult | null = null;
     let lastRunId = '';
     let outcome: Outcome | null = null;
+    let outcomeHeadBefore: string | null = null;
     let failureReason = '';
 
     for (let round = 0; round < 2; round++) {
@@ -651,6 +668,7 @@ export class IssueFlow {
         model,
         headBefore,
       });
+      outcomeHeadBefore = headBefore;
       lastRunId = run.id;
       const res = await this.o.ai.run({
         runId: run.id,
@@ -764,7 +782,12 @@ export class IssueFlow {
       if (willCommit && unresolved) {
         commit = { ok: false, message: unresolved };
       } else if (willCommit) {
-        const branch = getTicketBranch(repo, ticket.id);
+        // 새 하위 티켓은 메인 티켓의 브랜치에 commit한다(commit 연결·trailer는 하위 티켓, head_commit은 메인 행).
+        const mainTicket =
+          ticket.type === 'subtask' && ticket.parentId && !isLegacySubtask(repo, ticket)
+            ? getTicket(repo, ticket.parentId)
+            : undefined;
+        const branch = getTicketBranch(repo, (mainTicket ?? ticket).id);
         const c = await commitWorktree(this.o.gitCtx, {
           projectId: project.id,
           worktreePath: cwd,
@@ -789,6 +812,7 @@ export class IssueFlow {
         });
         commit = c.ok ? { ok: true } : { ok: false, message: c.message };
         commitSha = c.ok ? c.sha : null;
+        if (c.ok && mainTicket) updateTicketBranch(repo, mainTicket.id, { headCommit: c.sha });
       }
 
       judged = judgeRun({
@@ -914,7 +938,13 @@ export class IssueFlow {
                       update: guideUpdate,
                       reason: str(data?.['reason']),
                     }
-                  : { kind, runId: run.id, summary: env.summary, commitSha };
+                  : {
+                      kind,
+                      runId: run.id,
+                      summary: env.summary,
+                      commitSha,
+                      headBefore: outcomeHeadBefore,
+                    };
           break;
         }
       }
