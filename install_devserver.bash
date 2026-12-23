@@ -962,6 +962,24 @@ for t in json.load(sys.stdin) or []:
   (( DRY_RUN )) && tid="<터널 ID>"
   [[ -n $tid ]] || die "터널 ID를 찾지 못했습니다(cloudflared tunnel list 확인)."
   ok "터널 ID: $tid"
+  # 기존 터널을 재사용하면 인증 JSON이 이 호스트에 없을 수 있음(tunnel create 때만 생성됨)
+  if (( ! DRY_RUN )) && [[ ! -f $SVC_HOME/.cloudflared/${tid}.json ]]; then
+    warn "터널 인증 파일이 없습니다: $SVC_HOME/.cloudflared/${tid}.json (다른 곳에서 만든 터널)"
+    run cloudflared tunnel token --cred-file "$SVC_HOME/.cloudflared/${tid}.json" devserver >/dev/null \
+      || die "터널 인증 파일을 받지 못했습니다(cloudflared tunnel token --cred-file 확인)."
+    ok "터널 인증 파일을 다시 받았습니다."
+  fi
+  # 다른 기기의 커넥터가 남아 있으면 요청이 나뉘어 간헐적으로 404가 남
+  local conns=""
+  (( DRY_RUN )) || conns="$(cloudflared tunnel list -o json 2>/dev/null | python3 -c 'import json,sys
+for t in json.load(sys.stdin) or []:
+    if t.get("name")=="devserver": print(len(t.get("connections") or [])); break' 2>/dev/null || true)"
+  if [[ -n $conns && $conns != 0 ]] && ! systemctl is-active cloudflared >/dev/null 2>&1; then
+    warn "이 터널에 이미 다른 커넥터가 연결되어 있습니다(cloudflared tunnel info devserver 확인)."
+    guide "그 기기의 cloudflared를 끄지 않으면 요청이 나뉘어 '${DOMAIN}'이 간헐적으로 404를 냅니다." \
+          "  그 기기에서: sudo systemctl disable --now cloudflared"
+    pause_for_human
+  fi
   if ! run cloudflared tunnel route dns devserver "$DOMAIN"; then
     warn "DNS 레코드(CNAME) 생성에 실패했습니다."
     guide "Cloudflare 대시보드 → ${apex} → DNS → Records 에서 '${DOMAIN%%.*}' 레코드를 확인합니다." \
