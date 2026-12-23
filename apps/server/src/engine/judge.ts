@@ -20,6 +20,7 @@ export type FailureCode =
   | 'kind_check'
   | 'budget'
   | 'verify'
+  | 'verify_unavailable'
   | 'commit';
 
 export interface JudgeResult {
@@ -61,8 +62,8 @@ export interface JudgeInput {
   outOfScopeFiles: readonly string[];
   /** 8. 유형별 검사 */
   kindCheck: KindCheck;
-  /** 9. 검증 명령(실행 안 했으면 ran=false) */
-  verify: { ran: boolean; exitCode: number | null };
+  /** 9. 검증 명령(실행 안 했으면 ran=false). `tail`은 명령 없음(127·126) 판별에 쓴다 */
+  verify: { ran: boolean; exitCode: number | null; tail?: string };
   /** 10. */
   commit: { ok: boolean; message?: string };
 }
@@ -132,10 +133,33 @@ export function judgeRun(i: JudgeInput): JudgeResult {
   }
   if (!i.kindCheck.ok) return fail('kind_check', i.kindCheck.reason);
   if (i.verify.ran && i.verify.exitCode !== 0) {
+    // 검증 도구가 서버에 없으면 코드 문제가 아니다. AI 재시도로 고칠 수 없으니 재시도 없이 멈춘다.
+    const unavailable = verifyUnavailableReason(i.verify.exitCode, i.verify.tail ?? '');
+    if (unavailable) return fail('verify_unavailable', unavailable, { consumesRetry: false });
     return fail('verify', `검증 명령 실패(종료 코드 ${String(i.verify.exitCode)})`);
   }
   if (!i.commit.ok) return fail('commit', i.commit.message ?? 'commit 실패');
   return { verdict: 'succeeded', reason: '성공', consumesRetry: false };
+}
+
+const MISSING_CMD_RE =
+  /(?:^|\n)[^\n]*?([\w./+-]+): (?:command not found|No such file or directory)/;
+const NO_EXEC_RE = /(?:^|\n)[^\n]*?([\w./+-]+): Permission denied/;
+
+/**
+ * 검증 명령을 실행조차 못 했는가(bash의 127 명령 없음·126 실행 불가). 아니면 null.
+ * 이 경우 검증을 통과한 것도, 코드가 틀린 것도 아니므로 성공으로도 일반 실패로도 보지 않는다.
+ */
+export function verifyUnavailableReason(exitCode: number | null, tail: string): string | null {
+  if (exitCode === 127) {
+    const cmd = MISSING_CMD_RE.exec(tail)?.[1];
+    return `검증 명령을 실행할 수 없음: ${cmd ?? '명령'}을(를) 찾을 수 없습니다(종료 코드 127). 서버 PATH에 도구를 설치한 뒤 재시도하세요.`;
+  }
+  if (exitCode === 126) {
+    const cmd = NO_EXEC_RE.exec(tail)?.[1];
+    return `검증 명령을 실행할 수 없음: ${cmd ?? '명령'} 실행 권한이 없습니다(종료 코드 126). 권한을 고친 뒤 재시도하세요.`;
+  }
+  return null;
 }
 
 /** 7.1절 7번의 상시 범위 밖 경로(어느 유형에서도). */

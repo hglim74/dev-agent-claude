@@ -811,7 +811,10 @@ export class IssueFlow {
       });
 
       // 검증 명령(7.2절): implement는 항상, 변경이 없으면 건너뛴다(변경 없음 사유 인정 시).
-      let verify = { ran: false, exitCode: null as number | null };
+      let verify: { ran: boolean; exitCode: number | null; tail?: string } = {
+        ran: false,
+        exitCode: null,
+      };
       let verifyTail = '';
       if (
         output?.ok &&
@@ -824,7 +827,7 @@ export class IssueFlow {
         (changed.length > 0 || kind !== 'implement')
       ) {
         const v = await this.runCommand(ctx, cwd, verifyCommand, this.timeoutMs(eff));
-        verify = { ran: true, exitCode: v.timedOut ? null : v.code };
+        verify = { ran: true, exitCode: v.timedOut ? null : v.code, tail: v.tail };
         verifyTail = v.tail;
       }
 
@@ -965,6 +968,7 @@ export class IssueFlow {
           finishRun(repo, run.id, {
             status: 'failed',
             exitCode: res.exitCode,
+            verifyExitCode: verify.ran ? verify.exitCode : null,
             turns: s.turns,
             costUsd: s.costUsd,
             failureSummary: judged.reason,

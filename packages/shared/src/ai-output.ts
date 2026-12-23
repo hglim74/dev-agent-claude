@@ -256,7 +256,11 @@ export function normalizeImplPlan(data: z.infer<typeof ImplPlanDataSchema>): {
 }
 
 export const ImplementDataSchema = z.object({
-  noChangeReason: z.string().optional(),
+  // AI가 "해당 없음"을 null로 보내는 일이 잦다(2026-12-23 운영 형식 오류 4회). 없음과 같게 본다.
+  noChangeReason: z
+    .string()
+    .nullish()
+    .transform((v) => v ?? undefined),
   specImpact: SpecImpactSchema.optional(),
 });
 

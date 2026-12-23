@@ -56,7 +56,7 @@ export const KIND_BODIES = {
   impl_plan:
     '승인된 spec과 코드를 읽고 구현 항목을 1~100개로 나눈다. 항목마다 80자 이내 제목, 작업 내용과 완료 기준을 담은 상세, 순번, 선행 순번, role, changeFiles를 반환한다. 소스는 바꾸지 않는다.',
   implement:
-    "아래 항목 하나만 구현하고 완료 기준을 확인한다. 검증 명령 '{{verifyCommand}}'가 통과해야 한다. 바꿀 것이 없으면 noChangeReason에 이유를 쓴다.",
+    "아래 항목 하나만 구현하고 완료 기준을 확인한다. 검증 명령 '{{verifyCommand}}'가 통과해야 한다. 바꿀 것이 없으면 noChangeReason에 이유를 쓴다. 검증 명령은 서버가 다시 실행해 판정하므로, 이 환경에서 실행하지 못했다는 이유로 완료를 미루지 않는다. outcome이 completed이면 data는 반드시 담는다: 바꾼 것이 있으면 {}, 없으면 {noChangeReason(이유 문자열)} 형태다.",
   guide:
     'docs/install.md와 docs/usage.md를 실제 코드에 맞게 작성·갱신한다. outcome이 completed이면 data에 guideUpdate(updated 또는 not_needed)를 담고, not_needed이면 reason에 이유를 쓴다.',
   claude_init: 'CLAUDE.md만 작성한다.',

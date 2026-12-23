@@ -336,6 +336,42 @@ describe('판정(08 7.1)', () => {
     );
     expect(judgeRun(ji({ commit: { ok: false } })).code).toBe('commit');
   });
+  it('검증 명령을 실행조차 못 하면(127·126) 성공도 재시도도 아닌 실패', () => {
+    const missing = judgeRun(
+      ji({
+        verify: { ran: true, exitCode: 127, tail: 'bash: line 1: flutter: command not found\n' },
+      }),
+    );
+    expect(missing).toMatchObject({
+      verdict: 'failed',
+      code: 'verify_unavailable',
+      consumesRetry: false,
+    });
+    expect(missing.reason).toContain('flutter');
+    expect(decideNext(missing, { retryCount: 0, maxRetries: 2 }).action).not.toBe('retry');
+    expect(
+      judgeRun(
+        ji({ verify: { ran: true, exitCode: 126, tail: 'bash: ./x.sh: Permission denied' } }),
+      ).code,
+    ).toBe('verify_unavailable');
+    expect(
+      judgeRun(ji({ verify: { ran: true, exitCode: 1, tail: 'command not found' } })).code,
+    ).toBe('verify');
+  });
+  it('implement data: noChangeReason null은 없음과 같고, data 자체가 없으면 형식 오류', () => {
+    const read = (data: unknown) =>
+      readAiOutput('implement', {
+        ...emptySummary(),
+        sawResult: true,
+        structuredOutput: {
+          outcome: 'completed',
+          summary: 's',
+          ...(data === undefined ? {} : { data }),
+        },
+      });
+    expect(read({ noChangeReason: null, verification: { x: 'y' } }).ok).toBe(true);
+    expect(read(undefined).ok).toBe(false);
+  });
   it('유형별 검사·검증 실행 조건·상시 범위 밖', () => {
     expect(
       checkKindSpecific({
