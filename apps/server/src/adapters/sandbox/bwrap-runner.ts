@@ -121,6 +121,7 @@ export class BwrapRunner implements SandboxRunner {
       a.push('--ro-bind-try', '/run/systemd/resolve', '/run/systemd/resolve');
     }
     for (const t of spec.toolPaths ?? []) a.push('--ro-bind-try', t, t);
+    for (const t of spec.toolWritePaths ?? []) a.push('--bind-try', t, t);
 
     // 프로젝트 `.git`: worktree의 `.git` 파일이 가리키는 곳이라 같은 경로로 둔다.
     const gitDir = spec.projectGitDir;
@@ -192,6 +193,11 @@ export class BwrapRunner implements SandboxRunner {
     for (const [name, p] of paths) {
       if (p !== undefined && !isAbs(p))
         throw new SandboxError(`${name}은(는) 정규화된 절대 경로여야 합니다: ${p}`);
+    }
+    for (const t of spec.toolWritePaths ?? []) {
+      if (!isAbs(t) || t === '/' || t === spec.homeDir) {
+        throw new SandboxError(`쓰기 도구 경로가 올바르지 않습니다: ${t}`);
+      }
     }
     if (spec.workDir === '/' || spec.workDir === spec.homeDir) {
       throw new SandboxError('작업 폴더로 `/`나 홈 전체를 쓸 수 없습니다.');

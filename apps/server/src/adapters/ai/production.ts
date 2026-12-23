@@ -78,6 +78,66 @@ function commandDir(command: string, pathEnv: string | undefined): string | unde
   return undefined;
 }
 
+/**
+ * 서버 PATH·환경 변수에 있는 홈 아래 개발 도구(Flutter·Android SDK·JDK 등)를 샌드박스에서도 보이게 한다.
+ * 샌드박스 홈은 빈 tmpfs라 그대로 두면 `verifyCommand`의 도구를 AI가 실행하지 못한다(2026-12-23 운영 NADUFIT).
+ * - PATH의 홈 아래 폴더: 그 폴더만 읽기 전용으로 보이고 PATH에 넣는다(상위를 열면 `~/.local`처럼 데이터가 보인다).
+ * - Flutter SDK(`bin/flutter`·`bin/internal/shared.sh`): SDK 루트 전체가 필요하고 실행마다 `bin/cache`에 쓰므로,
+ *   루트는 읽기 전용, `bin/cache`와 호스트와 같은 경로의 pub 캐시(`~/.pub-cache`)는 읽기·쓰기로 둔다.
+ * - `JAVA_HOME`·`ANDROID_HOME`·`ANDROID_SDK_ROOT`: 읽기 전용.
+ * 홈 자체나 `protect`(서버 데이터·설정 폴더)를 포함하는 경로는 어느 경우에도 보이지 않는다.
+ */
+export function toolchainMounts(
+  homeDir: string,
+  baseEnv: Record<string, string | undefined>,
+  protect: readonly string[],
+  exists: (p: string) => boolean = existsSync,
+): { ro: string[]; rw: string[]; pathDirs: string[] } {
+  const ro = new Set<string>();
+  const rw = new Set<string>();
+  const pathDirs: string[] = [];
+  const contains = (parent: string, child: string): boolean => {
+    const rel = path.relative(parent, child);
+    return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+  };
+  const safe = (p: string): boolean =>
+    path.isAbsolute(p) &&
+    p !== '/' &&
+    !contains(p, homeDir) &&
+    !protect.some((x) => contains(p, x)) &&
+    exists(p);
+  for (const raw of (baseEnv.PATH ?? '').split(':')) {
+    if (!raw) continue;
+    const d = path.normalize(raw);
+    if (!contains(homeDir, d) || !safe(d) || pathDirs.includes(d)) continue;
+    pathDirs.push(d);
+    const flutterRoot = path.dirname(d);
+    if (
+      path.basename(d) === 'bin' &&
+      exists(path.join(d, 'flutter')) &&
+      exists(path.join(d, 'internal', 'shared.sh')) &&
+      safe(flutterRoot)
+    ) {
+      ro.add(flutterRoot);
+      rw.add(path.join(d, 'cache'));
+      const pubCache = path.join(homeDir, '.pub-cache');
+      try {
+        mkdirSync(pubCache, { recursive: true });
+        rw.add(pubCache);
+      } catch {
+        // 만들지 못하면 pub 캐시 없이 실행한다(flutter가 pub get에서 실패를 알린다)
+      }
+    } else {
+      ro.add(d);
+    }
+  }
+  for (const k of ['JAVA_HOME', 'ANDROID_HOME', 'ANDROID_SDK_ROOT']) {
+    const v = baseEnv[k];
+    if (v && safe(path.normalize(v))) ro.add(path.normalize(v));
+  }
+  return { ro: [...ro], rw: [...rw], pathDirs };
+}
+
 export function buildAiSandboxSpec(
   o: {
     dataRoot: string;
@@ -101,15 +161,21 @@ export function buildAiSandboxSpec(
   tools.add(localBin);
   // `--add-dir`로 읽을 폴더도 보여야 한다(읽기 전용)
   for (const d of cmd.run?.addDirs ?? []) if (path.isAbsolute(d)) tools.add(path.normalize(d));
+  const chain = toolchainMounts(o.homeDir, o.baseEnv, [
+    o.dataRoot,
+    ...(o.baseEnv.DEVSERVER_CONFIG_DIR ? [o.baseEnv.DEVSERVER_CONFIG_DIR] : []),
+  ]);
+  for (const t of chain.ro) tools.add(t);
 
   const spec: SandboxSpec = {
     profile: 'P-AI',
     workDir: cmd.cwd,
     homeDir: o.homeDir,
     toolPaths: [...tools],
-    pathDirs: [localBin],
+    pathDirs: [localBin, ...chain.pathDirs.filter((d) => d !== localBin)],
     env: cmd.env,
   };
+  if (chain.rw.length > 0) spec.toolWritePaths = chain.rw;
   const gitDir = resolveProjectGitDir(cmd.cwd);
   if (gitDir !== undefined) spec.projectGitDir = gitDir;
   if (cmd.run?.logDir) {

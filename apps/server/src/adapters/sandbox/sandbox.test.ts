@@ -56,6 +56,20 @@ describe('bwrap 인자 조립 (SEC-18~20)', () => {
     expect(has(w.args, '--ro-bind', '/', '/')).toBe(false);
   });
 
+  it('쓰기 도구 경로는 읽기 전용 도구 뒤에 rw로 덮는다', () => {
+    const a = wrap({
+      ...spec(),
+      toolPaths: ['/home/u/sdk/flutter'],
+      toolWritePaths: ['/home/u/sdk/flutter/bin/cache'],
+    }).args;
+    const ro = a.indexOf('/home/u/sdk/flutter');
+    const rw = a.indexOf('/home/u/sdk/flutter/bin/cache');
+    expect(a[ro - 1]).toBe('--ro-bind-try');
+    expect(a[rw - 1]).toBe('--bind-try');
+    expect(rw).toBeGreaterThan(ro);
+    expect(() => wrap({ ...spec(), toolWritePaths: ['/home/u'] })).toThrow();
+  });
+
   it('P-AI: 작업 폴더 rw, .git ro, 첨부 ro, 캐시·claude-config rw(settings.json은 ro)', () => {
     const a = wrap(spec()).args;
     expect(has(a, '--bind', '/data/worktrees/p/T-1', '/data/worktrees/p/T-1')).toBe(true);

@@ -6,7 +6,7 @@ import { FakeClock } from '../host/clock.js';
 import { FakeSpawner } from '../process/spawn.js';
 import type { SandboxRunner, SandboxSpec, WrapInput } from '../sandbox/types.js';
 import type { AiRunRequest } from './claude-adapter.js';
-import { createProductionAiAdapter, resolveProjectGitDir } from './production.js';
+import { createProductionAiAdapter, resolveProjectGitDir, toolchainMounts } from './production.js';
 
 const SID = '11111111-2222-4333-8444-555555555555';
 const OK = '{"type":"result","is_error":false,"result":"ok","num_turns":1}\n';
@@ -171,5 +171,41 @@ describe('createProductionAiAdapter', () => {
       addDirs: ['/x'],
     });
     expect(seen).toEqual({ logDir: path.join(root, 'l'), readOnly: true, addDirs: ['/x'] });
+  });
+});
+
+describe('toolchainMounts', () => {
+  it('Flutter SDK는 루트 ro·bin/cache와 pub 캐시 rw, 다른 PATH 폴더는 그 폴더만, 데이터 폴더는 가린다', () => {
+    const home = dir();
+    const flutterBin = path.join(home, 'sdk', 'flutter', 'bin');
+    mkdirSync(path.join(flutterBin, 'internal'), { recursive: true });
+    mkdirSync(path.join(flutterBin, 'cache'));
+    writeFileSync(path.join(flutterBin, 'flutter'), '');
+    writeFileSync(path.join(flutterBin, 'internal', 'shared.sh'), '');
+    const localBin = path.join(home, '.local', 'bin');
+    const dataRoot = path.join(home, '.local', 'share', 'devserver');
+    const platformTools = path.join(home, 'android-sdk', 'platform-tools');
+    for (const d of [localBin, dataRoot, platformTools]) mkdirSync(d, { recursive: true });
+
+    const m = toolchainMounts(
+      home,
+      {
+        PATH: [localBin, flutterBin, platformTools, dataRoot, home, '/usr/bin'].join(':'),
+        ANDROID_HOME: path.join(home, 'android-sdk'),
+        JAVA_HOME: path.join(home, 'nojdk'),
+      },
+      [dataRoot],
+    );
+    expect(m.pathDirs).toEqual([localBin, flutterBin, platformTools]);
+    expect(m.ro).toEqual([
+      localBin,
+      path.join(home, 'sdk', 'flutter'),
+      platformTools,
+      path.join(home, 'android-sdk'),
+    ]);
+    expect(m.rw).toEqual([path.join(flutterBin, 'cache'), path.join(home, '.pub-cache')]);
+    expect(existsSync(path.join(home, '.pub-cache'))).toBe(true);
+    // 데이터 폴더를 포함하는 상위(`~/.local`)는 어떤 경로로도 보이지 않는다
+    expect(toolchainMounts(home, { PATH: path.join(home, '.local') }, [dataRoot]).ro).toEqual([]);
   });
 });

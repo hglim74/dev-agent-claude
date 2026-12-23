@@ -97,7 +97,20 @@ export function buildClaudeArgs(input: BuildClaudeArgsInput): BuiltClaudeArgs {
 }
 
 // 08 4.3절: 환경 변수는 허용 목록만 전달한다. `server.env`의 비밀값은 전달하지 않는다.
-const ALLOWED_NAMES = new Set(['PATH', 'HOME', 'USER', 'SHELL', 'LANG', 'LC_ALL', 'TZ', 'TERM']);
+// 도구 위치(`JAVA_HOME`·`ANDROID_HOME`·`ANDROID_SDK_ROOT`)는 비밀이 아니고 Flutter·Gradle이 찾는다.
+const ALLOWED_NAMES = new Set([
+  'PATH',
+  'HOME',
+  'USER',
+  'SHELL',
+  'LANG',
+  'LC_ALL',
+  'TZ',
+  'TERM',
+  'JAVA_HOME',
+  'ANDROID_HOME',
+  'ANDROID_SDK_ROOT',
+]);
 const ALLOWED_PREFIXES = ['ANTHROPIC_', 'CLAUDE_'];
 
 export const PORT_COUNT = 100;

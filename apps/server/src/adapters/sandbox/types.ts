@@ -22,6 +22,11 @@ export interface SandboxSpec {
   uploadKeyDir?: string;
   /** 읽기 전용으로 보일 도구 경로(`claude`·Node·JDK·Flutter·Android SDK 등). 없는 경로는 건너뛴다. */
   toolPaths?: readonly string[];
+  /**
+   * 읽기·쓰기로 보일 도구 경로. 실행할 때마다 자기 폴더에 쓰는 도구용(Flutter SDK의 `bin/cache`, 호스트와 같은
+   * 경로여야 SDK 패키지 설정이 다시 쓰이지 않는 pub 캐시). `toolPaths` 뒤에 마운트해 읽기 전용을 덮는다.
+   */
+  toolWritePaths?: readonly string[];
   /** 샌드박스 안 `PATH` 앞에 붙일 도구 폴더(예: `~/.local/bin`). `toolPaths`로도 보이게 해야 한다. */
   pathDirs?: readonly string[];
   /** 프로젝트 폴더에서 직접 실행하는 작업에서 빈 파일로 덮을 비밀 파일(작업 폴더 안 절대 경로) */
