@@ -1,10 +1,12 @@
 import {
   createNotification,
   getProject,
+  getServerState,
   getTicket,
   resumeJob,
   retargetWaitingJob,
   setJobWaitReason,
+  setServerState,
   type JobRow,
   type RepoDeps,
   type ResourcePauseInput,
@@ -19,6 +21,10 @@ import { Outbox, type TicketCore } from './ticket-core.js';
 
 // 큐·엔진(`queue/`·`engine/`)은 workflows를 import할 수 없으므로(02 6.2절), 작업 쪽 사건을 티켓 전이로 잇는
 // 일은 이 다리가 한다. 서버 중단은 T-C-07, 한도 해제는 T-C-03의 재개(`limit_resumed`)다.
+
+const AI_BLOCKED_KEY = 'ai_blocked';
+/** 실행 환경 오류가 켠 `ai_blocked`의 source. 기동 때 이 source의 차단만 푼다(main.ts) */
+export const ENV_BLOCK_SOURCE = 'environment';
 
 export interface QueueBridge {
   runnerHooks: RunnerHooks;
@@ -77,6 +83,70 @@ export function createQueueBridge(core: TicketCore, log: ModuleLogger): QueueBri
         jobId: job.id,
         ticketId: job.ticketId,
       });
+    }
+  };
+
+  // 08 7.4절·ERR-AUTH-1~3: 실행 환경 오류(인증 실패 등). `ai_blocked`(source `environment`)를 켜 AI 배정을 멈추고,
+  // 작업은 재시도 횟수 없이 큐에 남는다(3회 연속이면 조치 대기). 차단은 서버 재시작 때 풀린다(`claude.env`를 다시 읽는다).
+  const onEnvironmentInterrupted = (
+    job: JobRow,
+    info: { consecutive: number; stopped: boolean; reason: string },
+  ): void => {
+    try {
+      const cur = getServerState(core.repo, AI_BLOCKED_KEY);
+      if (cur === undefined) {
+        setServerState(core.repo, AI_BLOCKED_KEY, {
+          blocked: true,
+          source: ENV_BLOCK_SOURCE,
+          reason: info.reason,
+          at: core.repo.clock.now(),
+        });
+        createNotification(core.repo, {
+          event: 'action_required',
+          projectId: job.projectId,
+          ticketId: job.ticketId,
+          title: `AI 작업을 멈췄습니다: ${info.reason}`,
+          dedupeKey: `system:ai_env_blocked:${job.id}:${info.consecutive}`,
+        });
+      }
+    } catch (err) {
+      log.warn('queue.bridge_env_block_failed', 'AI 실행 환경 차단을 기록하지 못했습니다.', {
+        err,
+        jobId: job.id,
+      });
+    }
+    const outbox = new Outbox();
+    try {
+      core.tx((r) => {
+        const row = getTicket(r, job.ticketId);
+        if (!row) return;
+        core.applyTransition(
+          r,
+          row,
+          { type: 'server_interrupted', consecutive: info.consecutive },
+          core.buildContext(r, row),
+          { userId: null, outbox },
+        );
+        core.systemComment(
+          r,
+          row.id,
+          info.stopped
+            ? `실행 환경 오류가 연속 ${info.consecutive}회 발생해 자동 재개를 멈췄습니다(${info.reason}). 원인을 해결한 뒤 "재시도"하세요.`
+            : `실행 환경 오류로 실행이 끊겼습니다(${info.reason}). 재시도 횟수는 쓰지 않습니다. 원인(예: claude.env 토큰)을 고친 뒤 서버를 다시 시작하면 이어서 실행합니다.`,
+          'error',
+        );
+      });
+      core.flush(outbox);
+    } catch (err) {
+      log.warn(
+        'queue.bridge_env_interrupt_failed',
+        '실행 환경 오류를 티켓에 반영하지 못했습니다.',
+        {
+          err,
+          jobId: job.id,
+          ticketId: job.ticketId,
+        },
+      );
     }
   };
 
@@ -186,7 +256,7 @@ export function createQueueBridge(core: TicketCore, log: ModuleLogger): QueueBri
   };
 
   return {
-    runnerHooks: { onServerInterrupted, onResourcePaused },
+    runnerHooks: { onServerInterrupted, onEnvironmentInterrupted, onResourcePaused },
     recoveryHooks: { onServerInterrupted, onLimitReleased },
     monitorHooks: { onResumed, onLongWait },
   };

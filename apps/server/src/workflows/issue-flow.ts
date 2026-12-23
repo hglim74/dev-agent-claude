@@ -78,6 +78,7 @@ import { hasOrigin, operationInProgress } from '../engine/git/util.js';
 import { assignPersona } from '../engine/persona/index.js';
 import { decideNext, type RetryDecision } from '../engine/retry.js';
 import { checkKindSpecific, judgeRun, shouldRunVerify, type JudgeResult } from '../engine/judge.js';
+import { classifyEnvError } from '../engine/env-errors.js';
 import type {
   ExecutorMap,
   JobContext,
@@ -882,7 +883,17 @@ export class IssueFlow {
       judged = judgeRun({
         abortKind,
         limitReached: limit.reached,
-        envError: null,
+        // 08 7.4절: 인증 실패 등 실행 환경 오류는 티켓 실패가 아니라 `interrupted`(environment)
+        envError:
+          res.outcome === 'exited'
+            ? classifyEnvError({
+                exitCode: res.exitCode,
+                sawResponseEvent: s.sawResponseEvent,
+                stderrTail: res.stderrTail,
+                resultText: s.resultText,
+                isError: s.isError,
+              })
+            : null,
         adapterOutcome: res.outcome,
         exitCode: res.exitCode,
         sawResult: s.sawResult,
@@ -903,6 +914,11 @@ export class IssueFlow {
             interruptReason: judged.interruptReason ?? 'server',
             exitCode: res.exitCode,
           });
+          if (judged.envError) {
+            // 응답 없이 끝난 세션은 이어 쓰지 않는다(환경을 고친 뒤 새 세션으로).
+            touchAiSession(repo, sessionId, { resumable: false });
+            return { status: 'interrupted', reason: 'environment', detail: judged.reason };
+          }
           return {
             status: 'interrupted',
             reason: judged.interruptReason ?? 'server',

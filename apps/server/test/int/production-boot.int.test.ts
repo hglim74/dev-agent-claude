@@ -7,7 +7,7 @@ import { FakeNotifier } from '../../src/adapters/host/sd-notify.js';
 import { FakeProcessTable } from '../../src/adapters/host/process-table.js';
 import type { AiAdapter } from '../../src/adapters/ai/claude-adapter.js';
 import type { ServerEnv } from '../../src/config/index.js';
-import { getServerState } from '../../src/db/repos/index.js';
+import { getServerState, setServerState } from '../../src/db/repos/index.js';
 import { startServer, type RunningServer, type StartOptions } from '../../src/main.js';
 import { buildProductionStartOptions } from '../../src/production-options.js';
 import { getTestRoot } from '../harness/test-root.js';
@@ -130,6 +130,41 @@ describe('기동 시 실행기 등록 로그', () => {
         blocked: true,
         source: 'config',
       });
+    } finally {
+      await s.stop();
+    }
+  });
+
+  it('재기동하면 이전 실행 환경 오류(environment) 차단은 풀고, 샌드박스 차단은 남긴다', async () => {
+    const env = makeEnv();
+    const repoOf = (s: RunningServer) => ({
+      db: s.db.db,
+      clock: new FakeClock(),
+      ids: new SequentialIdGen(),
+    });
+    let s = await boot(env, {});
+    setServerState(repoOf(s), 'ai_blocked', {
+      blocked: true,
+      source: 'environment',
+      reason: 'claude 인증에 실패함',
+      at: 0,
+    });
+    await s.stop();
+    s = await boot(env, {});
+    try {
+      expect(getServerState(repoOf(s), 'ai_blocked')).toBeUndefined();
+      setServerState(repoOf(s), 'ai_blocked', {
+        blocked: true,
+        source: 'sandbox',
+        reason: 'x',
+        at: 0,
+      });
+    } finally {
+      await s.stop();
+    }
+    s = await boot(env, {});
+    try {
+      expect(getServerState(repoOf(s), 'ai_blocked')?.value).toMatchObject({ source: 'sandbox' });
     } finally {
       await s.stop();
     }

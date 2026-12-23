@@ -420,6 +420,25 @@ describe('재시도·환경 오류(ERR-RTY·ERR-AUTH)', () => {
     expect(
       classifyEnvError({ ...p, stderrTail: 'Invalid API key · Please run /login' })?.kind,
     ).toBe('auth_failed');
+    // claude가 결과 이벤트(is_error)로 돌려주는 401(예전 토큰·폐기된 토큰)
+    expect(
+      classifyEnvError({
+        exitCode: 1,
+        sawResponseEvent: true,
+        stderrTail: '',
+        isError: true,
+        resultText: 'Failed to authenticate. API Error: 401 Invalid bearer token',
+      })?.kind,
+    ).toBe('auth_failed');
+    expect(
+      classifyEnvError({
+        exitCode: 0,
+        sawResponseEvent: true,
+        stderrTail: '',
+        isError: true,
+        resultText: 'Failed to authenticate. API Error: 401 Invalid bearer token',
+      })?.kind,
+    ).toBe('auth_failed');
     expect(
       classifyEnvError({ ...p, stderrTail: 'error: unknown option --json-schema' })?.kind,
     ).toBe('option_missing');

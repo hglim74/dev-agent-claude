@@ -14,6 +14,7 @@ import {
   type RepoDeps,
   type ResourcePauseInput,
 } from '../db/repos/index.js';
+import { ENV_ERROR_LIMIT } from './env-errors.js';
 import type { ModuleLogger } from '../logging/index.js';
 
 // 08 2.3·2.4절·3.4절: 작업 실행 틀. 스케줄러가 배정한 작업을 종류별 실행기(`JobExecutor`)에 넘기고,
@@ -44,7 +45,12 @@ export type JobResult =
       reason: Exclude<JobRow['waitReason'], null>;
       notBeforeAt?: number | null;
     }
-  | { status: 'interrupted'; reason: 'stop' | 'cancel' | 'server' | 'environment' | 'resource' }
+  | {
+      status: 'interrupted';
+      reason: 'stop' | 'cancel' | 'server' | 'environment' | 'resource';
+      /** `environment`일 때 원인 1줄(`ai_blocked.reason`·코멘트) */
+      detail?: string;
+    }
   | { status: 'canceled' };
 
 export interface JobContext {
@@ -69,6 +75,14 @@ export type ExecutorMap = Partial<Record<JobRow['kind'], JobExecutor>>;
 export interface RunnerHooks {
   /** 서버 중단으로 작업이 `queued`(또는 3회 연속이면 `waiting`)로 바뀐 직후. 티켓 전이(T-C-07)를 잇는다. */
   onServerInterrupted?(job: JobRow, info: { consecutive: number; stopped: boolean }): void;
+  /**
+   * 실행 환경 오류(08 7.4절)로 작업이 `queued`(3회 연속이면 `waiting`)로 바뀐 직후.
+   * `ai_blocked`를 켜고 티켓 전이·코멘트를 잇는다.
+   */
+  onEnvironmentInterrupted?(
+    job: JobRow,
+    info: { consecutive: number; stopped: boolean; reason: string },
+  ): void;
   /** 자원 일시정지(19 7.2절)를 `jobs`에 기록한 직후. 티켓 `waitingFor=resource`(T-C-11)와 시스템 코멘트를 잇는다. */
   onResourcePaused?(job: JobRow, info: ResourcePauseInput): void;
   /** 작업 결과를 `jobs`에 반영한 직후(서버 중단 제외). 티켓 전이·다음 작업 등록(08 2.4절)을 잇는다. */
@@ -233,6 +247,11 @@ export class JobRunner {
       this.interruptForServer(cur);
       return;
     }
+    if (result.status === 'interrupted' && result.reason === 'environment') {
+      this.pendingPause.delete(jobId);
+      this.interruptForEnvironment(cur, result.detail ?? 'AI 실행 환경 오류');
+      return;
+    }
     const pause = this.pendingPause.get(jobId);
     this.pendingPause.delete(jobId);
     if (pause && result.status === 'interrupted' && result.reason === 'resource') {
@@ -260,7 +279,7 @@ export class JobRunner {
       case 'interrupted':
         if (result.reason === 'cancel') finishJob(this.repo, jobId, 'canceled');
         else {
-          // stop·environment, 그리고 자원 일시정지 정보 없이 남은 경우 모두 사람 조치 대기
+          // stop, 그리고 자원 일시정지 정보 없이 남은 경우 모두 사람 조치 대기
           if (result.reason === 'resource') {
             this.log.warn(
               'job.resource_unhandled',
@@ -328,6 +347,27 @@ export class JobRunner {
       });
     } catch (err) {
       this.log.error('job.hook_failed', '서버 중단 후처리 오류', { err, jobId: job.id });
+    }
+  }
+
+  /**
+   * 08 7.4절: 실행 환경 오류는 티켓의 실패가 아니다. 재시도 횟수를 쓰지 않고 `queued`·`queue_rank=0`으로 되돌린다.
+   * 같은 작업에서 연속 3회면 `waiting`(`action`). 연속 횟수는 서버 중단과 같은 `interrupt_count`로 센다.
+   */
+  private interruptForEnvironment(job: JobRow, reason: string): void {
+    for (const run of listRunningRunsOfJob(this.repo, job.id)) {
+      finishRun(this.repo, run.id, { status: 'interrupted', interruptReason: 'environment' });
+    }
+    const res = interruptJobForServer(this.repo, job.id, ENV_ERROR_LIMIT);
+    if (!res) return;
+    try {
+      this.hooks.onEnvironmentInterrupted?.(res.job, {
+        consecutive: res.consecutive,
+        stopped: res.stopped,
+        reason,
+      });
+    } catch (err) {
+      this.log.error('job.hook_failed', '환경 오류 후처리 오류', { err, jobId: job.id });
     }
   }
 

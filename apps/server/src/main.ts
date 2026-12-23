@@ -52,7 +52,11 @@ import {
 import { IssueFlow } from './workflows/issue-flow.js';
 import { SpecFlow } from './workflows/spec/generate.js';
 import { PausedWorktrees, ProjectGitMutex } from './engine/git/index.js';
-import { createQueueBridge, createScriptLockHooks } from './workflows/queue-bridge.js';
+import {
+  ENV_BLOCK_SOURCE,
+  createQueueBridge,
+  createScriptLockHooks,
+} from './workflows/queue-bridge.js';
 import {
   FlockHolder,
   FlockProbe,
@@ -63,7 +67,12 @@ import { SystemSpawner } from './adapters/process/spawn.js';
 import { ExecGitBundler, type GitBundler } from './adapters/process/git-bundle.js';
 import { BackupService } from './backup/index.js';
 import { listProjects } from './db/repos/projects.js';
-import { createNotification, setServerState } from './db/repos/index.js';
+import {
+  createNotification,
+  deleteServerState,
+  getServerState,
+  setServerState,
+} from './db/repos/index.js';
 import os from 'node:os';
 import type { AiAdapter } from './adapters/ai/claude-adapter.js';
 import { SystemGhCli, SystemGitCli, type GhCli, type GitCli } from './adapters/git/index.js';
@@ -661,6 +670,12 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
   if (wdMs !== null) wdTimer = clock.setTimer(wdTick, wdMs);
 
   await notifier.notify('READY=1', `STATUS=listening on ${BIND_HOST}:${port}`);
+  // 기동 때 `claude.env`를 다시 읽었으므로 이전 실행의 설정·실행 환경 오류 차단은 푼다(아직 문제면 아래·다음 run에서 다시 켜진다).
+  // 샌드박스 차단은 게이트가 곧 다시 점검해 스스로 정리한다.
+  const prevBlock = getServerState<{ source?: string }>(repoDeps, 'ai_blocked')?.value;
+  if (prevBlock?.source === 'config' || prevBlock?.source === ENV_BLOCK_SOURCE) {
+    deleteServerState(repoDeps, 'ai_blocked');
+  }
   if (o.aiConfigError) {
     const reason = o.aiConfigError;
     serverLog

@@ -14,6 +14,7 @@ import {
   createComment,
   createTicket,
   getOpenDecisionRequest,
+  getServerState,
   getTicket,
   listComments,
   listJobsByTicket,
@@ -309,6 +310,53 @@ describe('이슈 흐름 분기 보완', { timeout: 60_000 }, () => {
         '한도 대기',
       );
       expect(getTicket(e.repo, t.id)?.waitingFor).not.toBe('none');
+    });
+  });
+
+  it('claude 인증 실패(401)는 티켓 실패가 아니라 ai_blocked와 재시도 없는 재대기로 바뀐다', async () => {
+    await withEnv(async (e) => {
+      const authFail = path.join(e.root, 'auth-401.jsonl');
+      fs.writeFileSync(
+        authFail,
+        [
+          { type: 'system', subtype: 'init', session_id: '00000000-0000-4000-8000-000000000011' },
+          {
+            type: 'result',
+            subtype: 'success',
+            is_error: true,
+            result: 'Failed to authenticate. API Error: 401 Invalid bearer token',
+            session_id: '00000000-0000-4000-8000-000000000011',
+            num_turns: 0,
+            total_cost_usd: 0,
+          },
+        ]
+          .map((l) => JSON.stringify(l))
+          .join('\n') + '\n',
+      );
+      e.scenario([
+        { match: { jobKind: 'analyze' }, result: authFail, exitCode: 1 },
+        { match: { jobKind: 'analyze' }, result: authFail, exitCode: 1 },
+      ]);
+      const t = e.mkTicket();
+      await e.until(
+        () => getServerState<{ source?: string }>(e.repo, 'ai_blocked') !== undefined,
+        'AI 차단',
+      );
+      expect(getServerState<{ source?: string }>(e.repo, 'ai_blocked')?.value.source).toBe(
+        'environment',
+      );
+      await e.until(
+        () => listJobsByTicket(e.repo, t.id).some((j) => j.state === 'queued'),
+        '작업 재대기',
+      );
+      const job = listJobsByTicket(e.repo, t.id).find((j) => j.kind === 'analyze')!;
+      expect(job).toMatchObject({ state: 'queued', retryCount: 0, interruptCount: 1 });
+      expect(getTicket(e.repo, t.id)?.waitingFor).toBe('none');
+      expect(errorsOf(e, t.id).join(' ')).toContain('claude 인증에 실패함');
+      // 차단 중에는 다시 배정하지 않는다(재시도로 토큰 오류를 반복하지 않음)
+      e.clock.advance(60_000);
+      await new Promise((r) => setTimeout(r, 200));
+      expect(e.callKinds().filter((k) => k === 'analyze')).toHaveLength(1);
     });
   });
 

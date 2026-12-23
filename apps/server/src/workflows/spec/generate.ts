@@ -46,6 +46,7 @@ import {
   type GitContext,
 } from '../../engine/git/index.js';
 import { checkKindSpecific, judgeRun, type JudgeResult } from '../../engine/judge.js';
+import { classifyEnvError } from '../../engine/env-errors.js';
 import type {
   ExecutorMap,
   JobContext,
@@ -535,7 +536,17 @@ export class SpecFlow {
       const judged: JudgeResult = judgeRun({
         abortKind,
         limitReached: limit.reached,
-        envError: null,
+        // 08 7.4절: 인증 실패 등 실행 환경 오류는 티켓 실패가 아니라 `interrupted`(environment)
+        envError:
+          res.outcome === 'exited'
+            ? classifyEnvError({
+          exitCode: res.exitCode,
+          sawResponseEvent: s.sawResponseEvent,
+          stderrTail: res.stderrTail,
+          resultText: s.resultText,
+          isError: s.isError,
+        })
+            : null,
         adapterOutcome: res.outcome,
         exitCode: res.exitCode,
         sawResult: s.sawResult,
@@ -555,9 +566,12 @@ export class SpecFlow {
             interruptReason: judged.interruptReason ?? 'server',
             exitCode: res.exitCode,
           });
+          if (judged.envError) touchAiSession(repo, sessionId, { resumable: false });
           return {
             t: 'end',
-            result: { status: 'interrupted', reason: judged.interruptReason ?? 'server' },
+            result: judged.envError
+              ? { status: 'interrupted', reason: 'environment', detail: judged.reason }
+              : { status: 'interrupted', reason: judged.interruptReason ?? 'server' },
           };
         case 'limit_reached': {
           finishRun(repo, run.id, {

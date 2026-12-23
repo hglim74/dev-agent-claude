@@ -27,7 +27,7 @@ export interface EnvErrorProbe {
 }
 
 const AUTH_RE =
-  /(invalid[\s_-]*(api[\s_-]*)?key|authentication[\s_-]*(failed|error)|not\s+(logged|signed)\s*in|please\s+(run\s+)?.{0,20}(login|\/login)|oauth\s+token\s+(has\s+)?(expired|revoked)|token\s+(has\s+)?(expired|revoked)|401\b.{0,40}unauthorized|unauthorized.{0,40}\b401|credentials?\s+(are\s+)?(invalid|expired))/i;
+  /(invalid[\s_-]*(api[\s_-]*)?key|invalid[\s_-]*bearer[\s_-]*token|failed\s+to\s+authenticate|api\s+error:?\s*401\b|authentication[\s_-]*(failed|error)|not\s+(logged|signed)\s*in|please\s+(run\s+)?.{0,20}(login|\/login)|oauth\s+token\s+(has\s+)?(expired|revoked)|token\s+(has\s+)?(expired|revoked)|401\b.{0,40}unauthorized|unauthorized.{0,40}\b401|credentials?\s+(are\s+)?(invalid|expired))/i;
 const OPTION_RE =
   /(?:unknown\s+option|unrecognized\s+(?:option|argument)|unknown\s+argument)\s*:?\s*['"`]?(--[\w-]+)/i;
 

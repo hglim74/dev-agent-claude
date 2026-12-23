@@ -86,11 +86,6 @@ describe('JobRunner 결과 반영 (08 2.4절)', () => {
       },
     ],
     [
-      'interrupted(실행 환경)',
-      { status: 'interrupted', reason: 'environment' },
-      (j) => expect(j.waitReason).toBe('action'),
-    ],
-    [
       'interrupted(자원, 일시정지 기록 없음)',
       { status: 'interrupted', reason: 'resource' },
       (j) => expect(j.waitReason).toBe('action'),
@@ -173,6 +168,46 @@ describe('JobRunner 결과 반영 (08 2.4절)', () => {
     ex.finish(s.job.id, { status: 'succeeded' });
     await Promise.all([s.done, again]);
     expect(runner.isActive(s.job.id)).toBe(false);
+  });
+});
+
+describe('JobRunner 실행 환경 오류 (08 7.4절)', () => {
+  it('interrupted(environment): run을 environment로, 작업을 queued·rank 0으로, 재시도 횟수는 그대로', async () => {
+    const seen: unknown[] = [];
+    const ended: unknown[] = [];
+    const { k, ex, runner } = await setup({
+      onEnvironmentInterrupted: (j, info) => seen.push([j.id, info]),
+      onJobEnded: (j) => ended.push(j.id),
+    });
+    const { job, run, done } = start(k, runner, {}, true);
+    ex.finish(job.id, { status: 'interrupted', reason: 'environment', detail: '인증 실패' });
+    await done;
+    expect(getJob(k.repo, job.id)).toMatchObject({
+      state: 'queued',
+      queueRank: 0,
+      interruptCount: 1,
+      retryCount: 0,
+    });
+    expect(getRun(k.repo, run!.id)).toMatchObject({
+      status: 'interrupted',
+      interruptReason: 'environment',
+    });
+    expect(seen).toEqual([[job.id, { consecutive: 1, stopped: false, reason: '인증 실패' }]]);
+    expect(ended).toEqual([]);
+  });
+
+  it('연속 3회째면 waiting(action)으로 멈춘다', async () => {
+    const seen: unknown[] = [];
+    const { k, ex, runner } = await setup({ onEnvironmentInterrupted: (_j, i) => seen.push(i) });
+    const { job, done } = start(k, runner, { interruptCount: 2 });
+    ex.finish(job.id, { status: 'interrupted', reason: 'environment' });
+    await done;
+    expect(getJob(k.repo, job.id)).toMatchObject({
+      state: 'waiting',
+      waitReason: 'action',
+      interruptCount: 3,
+    });
+    expect(seen).toEqual([{ consecutive: 3, stopped: true, reason: 'AI 실행 환경 오류' }]);
   });
 });
 
