@@ -254,7 +254,7 @@ import에서는 `slug`가 폴더 이름과 달라도 된다. 폴더 경로는 �
 | `resources.disk.assignGb` | 새 배정에 필요한 디스크 여유 | 숫자 1~500(GB) | 5 | G | A7 |
 | `resources.disk.pauseGb` | 일시정지 기준 디스크 여유 | 숫자 1~500(GB) | 2 | G | A7 |
 | `resources.disk.resumeGb` | 재개·배정 중단 해제 디스크 여유 | 숫자 1~500(GB) | 6 | G | A7 |
-| `personas.<식별자>.instructions` | 페르소나별 추가 지침. 식별자는 18 2절의 12개. 프로젝트 값은 전역 값을 대체(18 7절) | 문자열(0~4,000자) | 빈 값 | G P | A6 |
+| `personas.<식별자>.instructions` | 페르소나별 추가 지침. 식별자는 18 2절의 12개와 미팅 역할 3개(`meeting_dev`·`meeting_planner`·`meeting_qa`, 18 11절). 프로젝트 값은 전역 값을 대체(18 7절) | 문자열(0~4,000자) | 빈 값 | G P | A6 |
 | `cleanup.startGb` | 정리 회차를 시작하는 디스크 여유(20 2절) | 숫자 7~500(GB) | 15 | G | A7 |
 | `cleanup.targetGb` | 정리 회차를 끝내는 디스크 여유 | 숫자 8~1000(GB) | 20 | G | A7 |
 | `cleanup.autoDelete` | 허용 목록 자동 삭제(`false`면 미리보기·후보 보고만) | boolean | `true` | G | A7 |
