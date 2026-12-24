@@ -1,6 +1,6 @@
 # 07. 데이터 모델 및 저장소 설계
 
-이 문서는 SQLite 스키마, 상태 enum, 저장 위치와 동기화 규칙, 마이그레이션, 삭제·보관 정책을 정의한다. 용어와 ID(`INH-xx`)는 `spec/01-overview.md`, 경로·프로세스·설정 계층은 `spec/02-architecture.md`, 기능은 `spec/requirements/03-projects.md`(FR-PRJ), `04-tickets.md`(FR-TKT), `05-workflows.md`(FR-WF), `06-spec-docs.md`(FR-SPEC)를 따른다. 새 기능이 저장하는 값의 의미와 판정 규칙은 `spec/design/18-agent-personas.md`(FR-AGT), `spec/design/19-scheduling-resources.md`(FR-SCH), `spec/operations/20-disk-cleanup.md`(FR-CLN), `spec/operations/21-self-healing.md`(FR-HEAL)가 단일 출처이며(이하 18~21), 이 문서는 저장 구조만 정한다.
+이 문서는 SQLite 스키마, 상태 enum, 저장 위치와 동기화 규칙, 마이그레이션, 삭제·보관 정책을 정의한다. 용어와 ID(`INH-xx`)는 `spec/01-overview.md`, 경로·프로세스·설정 계층은 `spec/02-architecture.md`, 기능은 `spec/requirements/03-projects.md`(FR-PRJ), `04-tickets.md`(FR-TKT), `05-workflows.md`(FR-WF), `06-spec-docs.md`(FR-SPEC)를 따른다. 새 기능이 저장하는 값의 의미와 판정 규칙은 `spec/design/18-agent-personas.md`(FR-AGT), `spec/design/19-scheduling-resources.md`(FR-SCH), `spec/operations/20-disk-cleanup.md`(FR-CLN), `spec/operations/21-self-healing.md`(FR-HEAL)가 단일 출처이며(이하 18~21), 이 문서는 저장 구조만 정한다. 미팅룸의 값의 의미와 판정 규칙은 `spec/requirements/23-meeting-rooms.md`(FR-MTG, 이하 23)가 단일 출처다.
 
 실행·판정 규칙(Step 8), Git 절차(Step 9), 배포 절차(Step 10), 인증·비밀값 암호화(Step 11), API·이벤트 형식(Step 12), 로그 보존·백업 주기(Step 14)는 각 담당 문서가 정의한다. 담당 문서가 컬럼이나 enum 값을 더 필요로 하면 5절의 마이그레이션으로 추가하고 이 문서를 함께 고친다.
 
@@ -35,6 +35,7 @@ erDiagram
     projects ||--o{ spec_documents : "색인"
     projects ||--o{ git_commits : "commit"
     projects ||--o{ trash_entries : "휴지통"
+    projects ||--o{ meeting_rooms : "미팅룸"
 
     tickets ||--o{ tickets : "상위·하위"
     tickets ||--o{ ticket_relations : "의존·연관"
@@ -73,6 +74,15 @@ erDiagram
     tickets ||--o{ incidents : "오류 발생 이력"
     tickets ||--o{ self_updates : "운영 반영 이력"
     approvals ||--o{ self_updates : "반영 승인"
+
+    meeting_rooms ||--o{ meeting_messages : "발언"
+    meeting_rooms ||--o{ meeting_runs : "미팅 run"
+    meeting_rooms ||--o{ meeting_summaries : "정리본 버전"
+    meeting_runs ||--o{ meeting_messages : "응답 생성"
+    meeting_runs ||--o| meeting_summaries : "정리 생성"
+    meeting_summaries ||--o{ meeting_action_items : "action item"
+    meeting_messages ||--o{ meeting_action_items : "출처 발언"
+    tickets ||--o| meeting_action_items : "연결 티켓"
 
     audit_logs }o..o| projects : "감사(FK 없음)"
 ```
@@ -139,6 +149,7 @@ CREATE TABLE projects (
   slug_released INTEGER NOT NULL DEFAULT 0 CHECK (slug_released IN (0,1)),
                                                -- setup에서 취소하면 1: slug·접두어 재사용 허용
   next_ticket_no INTEGER NOT NULL DEFAULT 1,
+  next_meeting_no INTEGER NOT NULL DEFAULT 1,  -- 미팅 키 번호 할당(23 1.4절). 티켓 번호와 별도
   name TEXT NOT NULL,
   description TEXT NOT NULL DEFAULT '',
   stack TEXT NOT NULL CHECK (stack IN ('flutter','android','node','other')),
@@ -981,9 +992,159 @@ CREATE INDEX ix_self_updates_ticket ON self_updates(ticket_id, requested_at);
 - 지문별 발생 횟수·최초·최근 시각은 `incidents`를 집계한다. 수정 세대는 `tickets.fix_generation`, 취소 후 30일 억제는 같은 지문 티켓의 `completed_at`으로 판정한다. 90일 보관으로 지워진 발생분은 횟수에서 빠진다.
 - 티켓 생성 상한(21 4.3절)은 `fingerprint`가 있는 `tickets.created_at`, 자동 반영·롤백 횟수 상한(21 6.2절)은 `self_updates`의 `mode`·`result`·`requested_at`으로 센다.
 
-### 3.12 상태 enum 요약
+### 3.12 미팅룸 (23)
 
-값은 `packages/shared`에 한 번만 정의하고 서버·웹·DB `CHECK`가 같은 목록을 쓴다.
+```sql
+CREATE TABLE meeting_rooms (                    -- 프로젝트별 미팅룸(23 3절)
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE RESTRICT,
+  number INTEGER NOT NULL,                     -- projects.next_meeting_no에서 할당. 재사용하지 않는다
+  key TEXT NOT NULL,                           -- <접두어>-M<number>. 예: SHOP-M3
+  title TEXT NOT NULL,                         -- 1~60자(Zod). 프로젝트 안 중복 허용
+  agenda TEXT NOT NULL DEFAULT '',             -- 안건 0~2,000자(Zod)
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','closed')),
+  last_seq INTEGER NOT NULL DEFAULT 0,         -- 마지막 발언 순서. 발언 수 상한 500(Zod·서버)에도 쓴다
+  last_message_at INTEGER,
+  created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,                 -- 이름 변경·상태 변경 시각
+  closed_at INTEGER,                           -- closed 진입 시각. 재개하면 NULL
+  UNIQUE (project_id, number),
+  UNIQUE (key),
+  CHECK ((status = 'closed') = (closed_at IS NOT NULL))
+) STRICT;
+CREATE INDEX ix_meeting_rooms_list ON meeting_rooms(project_id, status, created_at DESC);
+
+CREATE TABLE meeting_runs (                     -- 역할 응답·정리 1건 = claude 호출 1회(23 4.4절). runs와 별도
+  id TEXT PRIMARY KEY,
+  room_id TEXT NOT NULL REFERENCES meeting_rooms(id) ON DELETE CASCADE,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE RESTRICT,
+  purpose TEXT NOT NULL CHECK (purpose IN ('reply','summary')),
+  role TEXT CHECK (role IN ('dev','planner','qa')),            -- summary는 NULL(진행자 지침)
+  trigger_message_id TEXT REFERENCES meeting_messages(id) ON DELETE SET NULL,  -- 응답을 부른 관리자 발언
+  status TEXT NOT NULL DEFAULT 'queued' CHECK (status IN
+    ('queued','running','ok','failed','timeout','canceled','interrupted')),
+  wait_reason TEXT CHECK (wait_reason IN ('slot','resource','limit')),  -- queued만(23 9.3절)
+  interrupt_reason TEXT CHECK (interrupt_reason IN ('stop','cancel','server','environment','resource')),
+  wait_notified_at INTEGER,                    -- "대기가 길어지고 있습니다" 시스템 발언을 남긴 시각(1회)
+  model TEXT,
+  config_json TEXT CHECK (config_json IS NULL OR json_valid(config_json)),  -- 유효 설정·맥락 구성 스냅샷
+  log_dir TEXT,                                -- logs/meetings/<meeting-run-id>. 시작 전이면 NULL
+  exit_code INTEGER,
+  input_tokens INTEGER,                        -- 보고값 없으면 NULL
+  output_tokens INTEGER,
+  cost_usd REAL,
+  failure_summary TEXT,
+  queued_at INTEGER NOT NULL,
+  started_at INTEGER,
+  ended_at INTEGER,
+  CHECK ((purpose = 'reply') = (role IS NOT NULL)),
+  CHECK (purpose = 'reply' OR trigger_message_id IS NULL),
+  CHECK ((status = 'queued') = (started_at IS NULL)),
+  CHECK (wait_reason IS NULL OR status = 'queued'),
+  CHECK (interrupt_reason IS NULL OR status = 'interrupted')
+) STRICT;
+CREATE INDEX ix_meeting_runs_room ON meeting_runs(room_id, queued_at);
+CREATE INDEX ix_meeting_runs_active ON meeting_runs(status, queued_at) WHERE status IN ('queued','running');
+CREATE INDEX ix_meeting_runs_stats ON meeting_runs(project_id, started_at, status);
+CREATE UNIQUE INDEX ux_meeting_runs_room_running ON meeting_runs(room_id) WHERE status = 'running';  -- 방당 응답 1개씩 순차
+
+CREATE TABLE meeting_messages (                 -- 발언(23 4절)
+  id TEXT PRIMARY KEY,
+  room_id TEXT NOT NULL REFERENCES meeting_rooms(id) ON DELETE CASCADE,
+  seq INTEGER NOT NULL,                        -- 방 안 순서. 1부터, 빈 번호 없이 증가
+  speaker TEXT NOT NULL CHECK (speaker IN ('admin','dev','planner','qa','system')),
+  body TEXT NOT NULL DEFAULT '',               -- Markdown. 비밀값 가림 후 저장. 관리자 1~4,000자·AI 응답 1~3,000자(Zod)
+  status TEXT NOT NULL DEFAULT 'done' CHECK (status IN
+    ('pending','streaming','done','partial','failed')),
+                                               -- admin: pending(AI 응답 대기)·done. AI: pending(실행 대기)·streaming·done(완료)·
+                                               -- partial(부분 응답 보존)·failed(받은 텍스트 없음). system: done
+  stop_reason TEXT CHECK (stop_reason IN ('error','timeout','canceled','interrupted','resource','environment')),
+                                               -- partial·failed의 중단 사유(23 9.2절). "응답이 중단됨(사유)" 표시
+  truncated INTEGER NOT NULL DEFAULT 0 CHECK (truncated IN (0,1)),          -- 3,000자 초과로 생략(23 4.3절)
+  context_trimmed INTEGER NOT NULL DEFAULT 0 CHECK (context_trimmed IN (0,1)),  -- "맥락 일부 생략"(23 5.1절)
+  mentions_json TEXT CHECK (mentions_json IS NULL OR json_valid(mentions_json)),
+                                               -- admin만. 호출할 역할 목록(고정 순서). 전체 호출은 ["planner","dev","qa"]
+  trigger_message_id TEXT REFERENCES meeting_messages(id) ON DELETE SET NULL,  -- AI만. 응답한 관리자 발언
+  attempt_no INTEGER NOT NULL DEFAULT 1,       -- AI만. "다시 응답"마다 +1, 상한 4(첫 응답 + 3회, 23 9.2절)
+  run_id TEXT REFERENCES meeting_runs(id) ON DELETE SET NULL,
+  meta_json TEXT CHECK (meta_json IS NULL OR json_valid(meta_json)),
+                                               -- system: 생성한 티켓키 목록, 대기 사유 등
+  created_by TEXT REFERENCES users(id) ON DELETE SET NULL,   -- admin 발언만
+  created_at INTEGER NOT NULL,
+  completed_at INTEGER,
+  UNIQUE (room_id, seq),
+  CHECK (speaker IN ('dev','planner','qa') OR (status IN ('pending','done') AND run_id IS NULL AND stop_reason IS NULL)),
+  CHECK (speaker <> 'system' OR status = 'done'),
+  CHECK (speaker = 'admin' OR mentions_json IS NULL),
+  CHECK (speaker IN ('dev','planner','qa') OR (trigger_message_id IS NULL AND attempt_no = 1)),
+  CHECK ((status IN ('partial','failed')) = (stop_reason IS NOT NULL)),
+  CHECK (status NOT IN ('done','partial') OR length(body) > 0)   -- 받은 텍스트 없으면 failed(빈 발언을 만들지 않음, 23 9.2절)
+) STRICT;
+CREATE UNIQUE INDEX ux_meeting_messages_attempt ON meeting_messages(trigger_message_id, speaker, attempt_no)
+  WHERE trigger_message_id IS NOT NULL;
+CREATE INDEX ix_meeting_messages_pending ON meeting_messages(room_id, seq) WHERE status = 'pending';
+CREATE INDEX ix_meeting_messages_run ON meeting_messages(run_id) WHERE run_id IS NOT NULL;
+
+CREATE TABLE meeting_summaries (                -- 정리본 버전(23 6절). 성공한 정리만 행이 된다
+  id TEXT PRIMARY KEY,
+  room_id TEXT NOT NULL REFERENCES meeting_rooms(id) ON DELETE CASCADE,
+  version INTEGER NOT NULL,                    -- 1부터. "다시 정리"마다 +1. 최대 20개 보존(서버 규칙)
+  run_id TEXT REFERENCES meeting_runs(id) ON DELETE SET NULL,
+  decisions_json TEXT NOT NULL CHECK (json_valid(decisions_json)),
+                                               -- [{text, evidenceMessageIds[]}]. 비어 있으면 "결정 없음"
+  open_issues_json TEXT NOT NULL CHECK (json_valid(open_issues_json)),
+                                               -- [{text, roles[], evidenceMessageIds[]}]. "후보 한도로 제외" 항목 포함
+  covered_seq INTEGER NOT NULL,                -- 정리에 포함한 마지막 발언 seq
+  created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at INTEGER NOT NULL,
+  UNIQUE (room_id, version)
+) STRICT;
+
+CREATE TABLE meeting_action_items (             -- action item 후보와 티켓 연결(23 6.2·7·8절)
+  id TEXT PRIMARY KEY,
+  room_id TEXT NOT NULL REFERENCES meeting_rooms(id) ON DELETE CASCADE,
+  summary_id TEXT NOT NULL REFERENCES meeting_summaries(id) ON DELETE CASCADE,
+  item_no INTEGER NOT NULL,                    -- 정리본 안 항목 번호. 1~10
+  source_message_id TEXT REFERENCES meeting_messages(id) ON DELETE SET NULL,  -- 주 근거 발언
+  evidence_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(evidence_json)), -- 근거 발언 ID 전체
+  title TEXT NOT NULL,                         -- 1~120자(Zod). 정리본 원본값. 편집해도 바꾸지 않는다
+  description TEXT NOT NULL DEFAULT '',
+  suggested_type TEXT CHECK (suggested_type IN ('new_dev','enhancement','issue')),  -- NULL = 관리자가 고름. release 없음
+  suggested_priority TEXT NOT NULL DEFAULT 'medium' CHECK (suggested_priority IN ('urgent','high','medium','low')),
+  state TEXT NOT NULL DEFAULT 'candidate' CHECK (state IN ('candidate','linked','dismissed')),
+  ticket_id TEXT UNIQUE REFERENCES tickets(id) ON DELETE RESTRICT,   -- 항목당 티켓 1개(중복 방지, 23 8.1절)
+  approved_json TEXT CHECK (approved_json IS NULL OR json_valid(approved_json)),
+                                               -- 승인 시점의 최종 {title, description, type, priority}
+  linked_at INTEGER,
+  linked_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  dismissed_at INTEGER,
+  last_error TEXT,                             -- 마지막 티켓 생성 실패 사유(23 MTG-F9). 성공하면 NULL
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  UNIQUE (summary_id, item_no),
+  CHECK ((state = 'linked') = (ticket_id IS NOT NULL)),
+  CHECK ((state = 'linked') = (linked_at IS NOT NULL)),
+  CHECK ((state = 'linked') = (approved_json IS NOT NULL)),
+  CHECK ((state = 'dismissed') = (dismissed_at IS NOT NULL))
+) STRICT;
+CREATE INDEX ix_meeting_items_room ON meeting_action_items(room_id, state);
+CREATE INDEX ix_meeting_items_title ON meeting_action_items(room_id, title) WHERE state = 'linked';
+```
+
+- 번호·키: 미팅룸 생성 트랜잭션에서 `projects.next_meeting_no`를 읽고 1 올려 `number`·`key`를 정한다. 방은 삭제하지 않으므로 번호는 재사용되지 않는다. 키 접두어는 방 생성 시점의 `projects.ticket_prefix`다.
+- 상한(23 3.2·4.1절): 프로젝트당 `open` 10개·전체 100개, 방당 발언 500건·`pending` 관리자 발언 3건, "다시 응답" 역할당 3회는 서버가 저장 트랜잭션에서 검사한다(DB `CHECK`는 불변식만 둔다, 1절). `meeting_messages.seq`는 `meeting_rooms.last_seq`를 올려 정한다.
+- 발언 상태(23 9절): 관리자 발언은 저장 즉시 `done`이며, 방에서 다른 응답이 진행 중이면 `pending`으로 저장하고 응답이 끝나면 `done`으로 바꾼다. AI 발언은 미팅 run 시작 전 `pending`(자원·슬롯 대기), 스트리밍 중 `streaming`, 끝나면 `done`·`partial`·`failed`다. 오류·시간 초과로 끊겨도 받은 텍스트는 그대로 `partial`로 저장하고 사유를 `stop_reason`에 둔다. "다시 응답"은 이전 행을 지우지 않고 같은 `trigger_message_id`·역할의 새 행(`attempt_no`+1)을 만든다. 서버 재시작 때 `streaming`·`running`은 `partial`+`interrupted`(받은 텍스트 없으면 `failed`)로 바꾸고 자동 재시도하지 않는다(MTG-E10).
+- 미팅 run: 티켓 `jobs`·`runs`와 별도 표다. `runs`·`jobs`가 `ticket_id NOT NULL`이고 티켓 진행률·재시도·성공률 집계(04 9절)에 들어가기 때문이다. 동시 실행 상한 공유와 낮은 우선순위, 자원 부족 시 먼저 정지하는 순서는 19가 정한다. 이 표는 `queued`(`wait_reason`)·`interrupted`(`interrupt_reason='resource'`) 값만 저장한다. 같은 방은 `ux_meeting_runs_room_running`으로 응답을 한 번에 1개만 실행한다(23 4.1절의 순차 처리). `meeting_runs.status` `ok`는 23 4.4절의 결과 `ok`다.
+- 정리본: 성공한 정리만 `meeting_summaries` 행이 된다. 시간 초과·실패는 `meeting_runs`에만 남고 이전 버전은 영향받지 않는다(MTG-D7). 이전 버전에서 연결된 항목의 "연결됨 이월" 표시(23 6.2절)는 행을 복사하지 않고 조회 시 같은 방의 `state='linked'` 항목을 모아 보여 준다(`ticket_id` 유일 제약 때문에 복사하지 않는다).
+- 티켓 연결(23 7절): 한 트랜잭션에서 `tickets` 행 삽입, `meeting_action_items`의 `state='linked'`·`ticket_id`·`approved_json`·`linked_at`·`linked_by` 갱신(`WHERE state = 'candidate'` 조건부), 티켓 타임라인 시스템 코멘트("미팅 SHOP-M1에서 생성", `comments.author='system'`·`kind='note'`·`dedupe_key='meeting-item:<항목 ID>'`), 미팅룸 시스템 발언("SHOP-31 생성", `meta_json`에 티켓키), `ticket_events`, `events`를 쓴다(SY-1). 항목 ID 기준 조건부 갱신과 `ticket_id` 유일 제약으로 이중 클릭·두 탭·재전송에서도 티켓은 1개다(MTG-G1~G3). 항목별로 별도 트랜잭션이라 중간 실패 시 앞 항목은 연결되고 나머지는 `candidate`로 남으며, 실패한 항목에는 `last_error`를 쓴다(MTG-F9).
+- 티켓 → 미팅 방향("미팅 연결" 필드, 23 7.3절)은 `tickets`에 열을 더하지 않고 `meeting_action_items.ticket_id`(유일 인덱스)로 조회한다: 항목 → `summary_id`(버전)·`item_no` → `room_id`(미팅 키). 티켓 설명 끝의 링크 문구는 생성 시점 텍스트다. `release` 유형 티켓은 연결되지 않으므로 `suggested_type`·`approved_json.type`에 `release`를 두지 않는다.
+- `title`·`description`의 편집은 승인 전에는 서버에 저장하지 않고(승인 확인 화면의 값), 승인하면 `approved_json`에 최종값을 남긴다. 정리본 원본(`title` 등)은 바뀌지 않는다(MTG-F2). 같은 제목 경고(MTG-G7)는 `ix_meeting_items_title`로 조회한다.
+- 로그: 미팅 run의 프롬프트·원본 출력은 `<dataRoot>/logs/meetings/<meeting-run-id>/`에 두고 `meeting_runs.log_dir`에 상대 경로를 저장한다(4.1절). 발언 본문은 DB가 원본이다.
+
+### 3.13 상태 enum 요약
+
+값은 `packages/shared`에 한 번만 정의하고 서버·웹·DB `CHECK`가 같은 목록을 쓴다. 미팅 action item의 상태는 23이 정한 `candidate`·`linked`·`dismissed`를 쓴다("승인"은 `candidate`→`linked`로 가는 한 트랜잭션 안의 동작이라 별도 `approved` 상태를 두지 않는다. 항목을 거절하는 동작은 "제외"이며 `dismissed`로 저장하고 `candidate`로 되돌릴 수 있다(23 8.2절)).
 
 | enum | 값 | 원본 |
 |---|---|---|
@@ -1005,10 +1166,19 @@ CREATE INDEX ix_self_updates_ticket ON self_updates(ticket_id, requested_at);
 | `spec_documents.approval_status` | `draft`, `in_review`, `approved`, `deprecated` | 06 8.1절 |
 | `jobs.state` | `queued`, `running`, `waiting`, `succeeded`, `failed`, `canceled` | 이 문서 |
 | `runs.status` | `running`, `succeeded`, `failed`, `interrupted`, `limit_reached`, `needs_decision` | 이 문서 |
+| `meeting_rooms.status` | `open`, `closed` | 23 3.1절 |
+| `meeting_messages.speaker` | `admin`, `dev`, `planner`, `qa`, `system` | 23 1.4·4.2절 |
+| `meeting_messages.status` | `pending`, `streaming`, `done`, `partial`, `failed` | 이 문서, 23 9.2절 |
+| `meeting_messages.stop_reason` | `error`, `timeout`, `canceled`, `interrupted`, `resource`, `environment` | 이 문서, 23 9절 |
+| `meeting_runs.purpose` / `role` | `reply`, `summary` / `dev`, `planner`, `qa` | 23 4.4·6.1절 |
+| `meeting_runs.status` | `queued`, `running`, `ok`, `failed`, `timeout`, `canceled`, `interrupted` | 23 4.4절 |
+| `meeting_runs.wait_reason` | `slot`, `resource`, `limit` | 23 9.3절 |
+| `meeting_action_items.state` | `candidate`, `linked`, `dismissed` | 23 8.2절 |
+| `meeting_action_items.suggested_type` | `new_dev`, `enhancement`, `issue`(또는 NULL) | 23 7.2절 |
 
-### 3.13 외래키 삭제 동작
+### 3.14 외래키 삭제 동작
 
-삭제 시 동작의 기준: 프로젝트 행은 지우지 않으므로 `projects` 참조는 `RESTRICT`, 티켓에 속한 데이터는 `CASCADE`, 참고용 연결(작성자, run 링크 등)은 `SET NULL`이다.
+삭제 시 동작의 기준: 프로젝트 행은 지우지 않으므로 `projects` 참조는 `RESTRICT`, 티켓에 속한 데이터는 `CASCADE`, 참고용 연결(작성자, run 링크 등)은 `SET NULL`이다. 미팅 데이터는 미팅룸에 속하므로 `meeting_rooms`가 `CASCADE`의 기준이다. 미팅 항목이 가리키는 티켓(`meeting_action_items.ticket_id`)은 링크가 조용히 사라지지 않도록 `RESTRICT`다. 티켓은 개별 삭제가 없고 프로젝트 물리 삭제(6절)에서만 지워지며, 그때는 미팅룸을 먼저 지운다.
 
 | 테이블 | `CASCADE` | `SET NULL` | `RESTRICT` |
 |---|---|---|---|
@@ -1046,6 +1216,11 @@ CREATE INDEX ix_self_updates_ticket ON self_updates(ticket_id, requested_at);
 | `cleanup_items` | `run_id` | `approved_by` | — |
 | `cleanup_locks` | `run_id` | — | `project_id` |
 | `incidents` | — | `ticket_id` | — |
+| `meeting_rooms` | — | `created_by` | `project_id` |
+| `meeting_runs` | `room_id` | `trigger_message_id` | `project_id` |
+| `meeting_messages` | `room_id` | `trigger_message_id`, `run_id`, `created_by` | — |
+| `meeting_summaries` | `room_id` | `run_id`, `created_by` | — |
+| `meeting_action_items` | `room_id`, `summary_id` | `source_message_id`, `linked_by` | `ticket_id` |
 | `self_updates` | — | `ticket_id`, `approval_id` | — |
 
 ## 4. 저장 위치와 동기화
@@ -1064,6 +1239,8 @@ CREATE INDEX ix_self_updates_ticket ON self_updates(ticket_id, requested_at);
 | 첨부 파일 | `<dataRoot>/attachments/<project-slug>/` | `attachments` 메타데이터 | 백업 필수 |
 | 빌드 산출물(AAB 등) | `<dataRoot>/artifacts/<slug>/<티켓키>/<attempt_no>/`(worktree 산출물의 보관 사본, 10 6절) | `releases.artifact_path`, `artifact_sha256` | 10 6절·14 7.1절 |
 | 디스크 정리 회차·항목·승인 | **DB** | `cleanup_runs`·`cleanup_items`·`cleanup_locks` | DB 백업 |
+| 미팅룸·발언·정리본·action item·미팅 run 요약 | **DB** | `meeting_rooms`·`meeting_messages`·`meeting_summaries`·`meeting_action_items`·`meeting_runs` | **DB 백업 필수** |
+| 미팅 run의 프롬프트·원본 출력 | `<dataRoot>/logs/meetings/<meeting-run-id>/` | `meeting_runs.log_dir`, 종료 코드·토큰·비용 | Step 14 |
 | 정리 기록용 예약 파일(200MB) | `<dataRoot>/cleanup-reserve` | 저장하지 않음 | 백업 제외 |
 | 업데이트 요청·진행·관찰·중단 기록 | `<dataRoot>/update/`의 `request.json`·`status.json`·`observe.json`·`outage.json`(21 8·9절) | `self_updates`, `tickets.apply_state` | 백업 제외 |
 | 기동 비밀값 | `/home/hennylim/.config/devserver/server.env` | `secret_refs`(이름·위치만) | 관리자가 별도 보관 |
@@ -1085,6 +1262,7 @@ CREATE INDEX ix_self_updates_ticket ON self_updates(ticket_id, requested_at);
 | SY-8 | 파일 경로 | `dataRoot` 안의 경로는 상대 경로로, 프로젝트 폴더·worktree는 절대 경로로 저장한다. 정리 대상 경로(`cleanup_*`)는 `dataRoot` 안이어도 절대 경로다. |
 | SY-9 | 디스크 정리 삭제 | `cleanup_items`를 `deleting`으로 commit한 뒤 삭제한다(SY-4와 순서가 반대). 기록을 쓸 수 없으면 삭제하지 않는다. |
 | SY-10 | 운영 반영 결과 | 서버는 기동 때와 진행 중에 `status.json`을 읽어 `self_updates`를 요청 ID로 갱신(없으면 삽입)하고 `apply_state`·코멘트·알림을 한 트랜잭션으로 쓴다. 롤백에서 DB를 복원했으면 복원 전에 만든 행이 없을 수 있기 때문이다. |
+| SY-11 | 미팅 티켓화·응답 | 항목마다 티켓 삽입, 항목 `linked` 갱신(`state='candidate'` 조건부), 시스템 코멘트·시스템 발언, `ticket_events`, `events`를 **한 트랜잭션**으로 쓴다. 미팅 run 실행은 트랜잭션 밖이다. 발언은 응답을 받는 동안 `streaming`으로 갱신하고, 끝나면 `done`·`partial`·`failed`와 `meeting_runs`의 종료 값을 한 트랜잭션으로 쓴다(23 9.2절). |
 
 ## 5. 스키마 마이그레이션
 
@@ -1105,6 +1283,8 @@ CREATE INDEX ix_self_updates_ticket ON self_updates(ticket_id, requested_at);
 |---|---|---|
 | 티켓, 하위 티켓 | 프로젝트가 있는 동안 | 개별 삭제 없음. 취소만 가능 |
 | 코멘트 | 같음 | 관리자 `note` 삭제는 `deleted_at` 설정 + `comment_revisions` 보존 |
+| 미팅룸·발언·정리본·action item·미팅 run 행 | 프로젝트가 있는 동안 | 개별 삭제 없음. 종료(`closed`)만 가능하다(23 3.1절). 정리본은 방당 최대 20버전이며 넘으면 서버가 가장 오래된 버전 중 연결 항목(`state='linked'`)이 없는 것부터 삭제한다(항목은 `CASCADE`). 연결 항목이 있는 버전은 삭제하지 않는다 |
+| 미팅 run 로그 파일 | Step 14 | 파일을 지워도 행은 남기고 "로그 만료" 표시 |
 | 첨부 | 같음 | 사용자가 지우면 `deleted_at`, 30일 후 파일과 행 삭제 |
 | 삭제된 프로젝트 | 30일 | 30일 후 아래 순서로 물리 삭제 |
 | `setup`에서 취소한 프로젝트 | 계속 | 설정 티켓·run 로그를 보존(03 4.3절). 물리 삭제하지 않음 |
@@ -1123,10 +1303,11 @@ CREATE INDEX ix_self_updates_ticket ON self_updates(ticket_id, requested_at);
 
 **삭제된 프로젝트의 물리 삭제**(한 트랜잭션, 대상: `status='deleted' AND slug_released=0 AND purged_at IS NULL AND deleted_at < 지금-30일`):
 
-1. 해당 프로젝트의 `tickets` 행을 삭제한다(티켓에 속한 데이터가 `CASCADE`로 삭제된다).
-2. `notifications`, `spec_approvals`, `spec_documents`, `git_commits`(`spec_revisions` 포함), `settings`, `secret_refs`, `wizard_steps`, `wizard_artifacts`와 처리가 끝난(`purged_at`이 있는) `trash_entries`를 삭제한다.
-3. `projects` 행은 남기고 `purged_at`을 기록한다. `slug`·접두어 중복 검사(FR-PRJ-1)에 필요하기 때문이다.
-4. 트랜잭션 후 첨부 폴더, 산출물 폴더(`artifacts/<slug>/`), 해당 run 로그 폴더를 삭제한다. 프로젝트 폴더와 GitHub 저장소는 건드리지 않는다.
+1. 해당 프로젝트의 `meeting_rooms` 행을 먼저 삭제한다(발언·미팅 run·정리본·action item이 `CASCADE`로 삭제된다). `meeting_action_items.ticket_id`가 `RESTRICT`이므로 이 단계가 티켓 삭제보다 앞서야 한다.
+2. 해당 프로젝트의 `tickets` 행을 삭제한다(티켓에 속한 데이터가 `CASCADE`로 삭제된다).
+3. `notifications`, `spec_approvals`, `spec_documents`, `git_commits`(`spec_revisions` 포함), `settings`, `secret_refs`, `wizard_steps`, `wizard_artifacts`와 처리가 끝난(`purged_at`이 있는) `trash_entries`를 삭제한다.
+4. `projects` 행은 남기고 `purged_at`을 기록한다. `slug`·접두어 중복 검사(FR-PRJ-1)에 필요하기 때문이다.
+5. 트랜잭션 후 첨부 폴더, 산출물 폴더(`artifacts/<slug>/`), 해당 run·미팅 run 로그 폴더를 삭제한다. 프로젝트 폴더와 GitHub 저장소는 건드리지 않는다.
 
 ## 7. 기능 대응 확인표
 
@@ -1253,3 +1434,15 @@ CREATE INDEX ix_self_updates_ticket ON self_updates(ticket_id, requested_at);
 | FR-HEAL-8 반영 절차 | `self_updates`, `<dataRoot>/update/` |
 | FR-HEAL-9 롤백·보고 | `self_updates.result`·`failure_summary`, `settings`(`selfHeal.autoApply`), `comments`, `audit_logs`(`selfheal.*`) |
 | FR-HEAL-10 기동 불가 감지 | `<dataRoot>/update/outage.json` → `incidents`(`DET-3`) |
+
+### 7.9 미팅룸(23)
+
+| 기능 | 저장 위치 |
+|---|---|
+| FR-MTG-1 미팅룸 관리(생성·이름·종료·재개·상한) | `meeting_rooms`(`status`·`closed_at`·`updated_at`·`number`·`key`), `projects.next_meeting_no`, `audit_logs`. 방 수 상한은 서버 검사 |
+| FR-MTG-2 발언과 AI 3역할 응답 | `meeting_messages`(`speaker`·`status`·`mentions_json`·`trigger_message_id`·`attempt_no`·`run_id`), `meeting_runs`(`purpose='reply'`·`role`·`status`·토큰·비용), `meeting_rooms.last_seq` |
+| FR-MTG-3 프로젝트 맥락 | 저장하지 않음(응답마다 조립). 구성·생략 결과는 `meeting_runs.config_json`, `meeting_messages.context_trimmed`, 읽기 전용은 인자·샌드박스(08) |
+| FR-MTG-4 회의 정리본 | `meeting_summaries`(`version`·`decisions_json`·`open_issues_json`·`run_id`), `meeting_runs`(`purpose='summary'`) |
+| FR-MTG-5 action item 티켓화 | `meeting_action_items`(`suggested_type`·`suggested_priority`·`approved_json`·`ticket_id`·`state`), `tickets`, `comments`(시스템 코멘트), `meeting_messages`(시스템 발언), `ticket_events`, `audit_logs` |
+| FR-MTG-6 중복 방지·상태 표시 | `ticket_id` 유일 제약, `state='candidate'` 조건부 갱신, `ix_meeting_items_title`(같은 제목 경고), 연결 티켓 상태는 `tickets.status`·`waiting_for` 조인 |
+| FR-MTG-7 오류·빈 값·권한 | `meeting_messages.status`·`stop_reason`·`body` `CHECK`(빈 발언 없음), `meeting_runs.status`·`wait_reason`·`interrupt_reason`·`wait_notified_at`, 인증은 `auth_sessions`, 길이·상한은 Zod·서버 |
