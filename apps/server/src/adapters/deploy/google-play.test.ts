@@ -249,6 +249,8 @@ describe('서비스 계정 파일 경로 제한 (10 9.1절, SEC-29)', () => {
     const h = home();
     const wide = path.join(h, '.config', 'devserver', 'wide.json');
     fs.writeFileSync(wide, sa, { mode: 0o644 });
+    // 서버(UMask=0077)에서 실행되면 mode가 0600으로 줄어든다. umask와 무관하게 넓힌다.
+    fs.chmodSync(wide, 0o644);
     expect(() => loadServiceAccount(wide, h)).toThrow(/600/);
     const bad = path.join(h, '.config', 'devserver', 'bad.json');
     fs.writeFileSync(bad, '{"client_email":"x","private_key":1}', { mode: 0o600 });
