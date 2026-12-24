@@ -15,6 +15,13 @@
       "when": 1781308800000,
       "tag": "0001_part2_activity",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1781395200000,
+      "tag": "0002_meeting_rooms",
+      "breakpoints": true
     }
   ]
 }
