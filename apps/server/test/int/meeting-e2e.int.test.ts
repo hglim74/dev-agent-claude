@@ -324,12 +324,13 @@ describe('미팅 종단 흐름(가짜 claude) [ACC-MTG-1]', () => {
       const all = (await c.call('GET', `/tickets?projectId=${p.id}&limit=100`)).json<any>();
       expect(all.items).toHaveLength(3);
 
-      // 미팅 run은 읽기 전용 도구만 쓴다 (ACC-MTG-3)
+      // 미팅 run은 읽기 전용 도구만 쓴다 (ACC-MTG-3).
+      // 승인으로 만든 티켓은 바로 분석 작업이 시작되므로, 프롬프트에 "작업 유형:"이 없는(jobKind=null) 미팅 run만 센다.
       const calls = readFileSync(callLog, 'utf8')
         .trim()
         .split('\n')
         .map((l) => JSON.parse(l))
-        .filter((l) => Array.isArray(l.args));
+        .filter((l) => Array.isArray(l.args) && l.jobKind === null);
       expect(calls.length).toBe(4);
       for (const call of calls) {
         const i = call.args.indexOf('--allowedTools');
