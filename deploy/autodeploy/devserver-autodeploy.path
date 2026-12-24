@@ -1,0 +1,9 @@
+[Unit]
+Description=devserver 자동 반영 요청 감시(main 병합 → post-merge 훅)
+
+[Path]
+PathExists=@REQUEST_FILE@
+Unit=devserver-autodeploy.service
+
+[Install]
+WantedBy=default.target

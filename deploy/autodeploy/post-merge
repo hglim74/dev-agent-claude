@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# 시스템 저장소의 메인 worktree에서 main에 병합(서버의 PR 병합 뒤 fast-forward 포함)되면 자동 반영을 요청한다.
+# 서버 프로세스 안에서도 실행되므로 요청 파일만 만들고 바로 끝낸다(실제 반영은 devserver-autodeploy.path).
+# ticket worktree(같은 hooks를 공유)나 다른 브랜치의 병합은 무시한다.
+[[ "$(git rev-parse --abbrev-ref HEAD 2>/dev/null)" == "${AUTODEPLOY_BRANCH:-main}" ]] || exit 0
+[[ "$(git rev-parse --git-dir 2>/dev/null)" == "$(git rev-parse --git-common-dir 2>/dev/null)" ]] || exit 0
+
+server_env="${DEVSERVER_CONFIG_DIR:-$HOME/.config/devserver}/server.env"
+data_root="$(sed -n 's/^[[:space:]]*DATA_ROOT[[:space:]]*=[[:space:]]*//p' "$server_env" 2>/dev/null | tail -n 1)"
+data_root="${data_root:-$HOME/.local/share/devserver}"
+mkdir -p "$data_root/update" 2>/dev/null && date +%s >"$data_root/update/autodeploy.request" 2>/dev/null
+exit 0

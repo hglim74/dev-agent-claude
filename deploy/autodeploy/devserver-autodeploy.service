@@ -1,0 +1,11 @@
+[Unit]
+Description=devserver 자동 반영(clone·빌드·시험 기동·전환·점검·롤백)
+After=network-online.target
+
+[Service]
+Type=oneshot
+Environment=DEVSERVER_CONFIG_DIR=%h/.config/devserver
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=@SCRIPT@ run
+UMask=0077
+TimeoutStartSec=infinity
