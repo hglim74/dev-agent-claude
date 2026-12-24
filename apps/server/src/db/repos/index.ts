@@ -21,3 +21,4 @@ export * from './ops-queries.js';
 export * from './selfheal.js';
 export * from './releases.js';
 export * from './meeting.js';
+export * from './meeting-run.js';

@@ -151,6 +151,10 @@ export interface AppendMeetingMessageInput {
   status?: MeetingMessageRow['status'];
   mentions?: string[] | null;
   createdBy?: string | null;
+  /** AI 발언: 응답한 관리자 발언·시도 번호·run */
+  triggerMessageId?: string | null;
+  attemptNo?: number;
+  runId?: string | null;
 }
 
 /** 발언을 방 마지막 순서(seq) 다음으로 붙인다. 보관된 방·발언 수 상한은 거부한다. */
@@ -183,6 +187,9 @@ export function appendMeetingMessage(
         status: input.status ?? 'done',
         mentionsJson: isAdmin && input.mentions ? JSON.stringify(input.mentions) : null,
         createdBy: isAdmin ? (input.createdBy ?? null) : null,
+        triggerMessageId: isAdmin ? null : (input.triggerMessageId ?? null),
+        attemptNo: isAdmin ? 1 : (input.attemptNo ?? 1),
+        runId: input.runId ?? null,
         createdAt: now,
         completedAt: (input.status ?? 'done') === 'pending' ? null : now,
       })

@@ -45,6 +45,9 @@ export interface AiRunRequest {
   maxBudgetUsd?: number | null;
   readOnly?: boolean;
   addDirs?: readonly string[];
+  /** run 전체·무출력 제한 재정의(미팅 run은 120초·60초, 08 13.6절). 없으면 어댑터 기본값 */
+  runTimeoutMs?: number;
+  noOutputTimeoutMs?: number;
   portSlot?: number | null;
   /** `claude.env`의 인증 토큰 등 */
   claudeEnv?: Record<string, string>;
@@ -217,7 +220,7 @@ export class ClaudeCliAdapter implements AiAdapter {
       t.noOutput?.cancel();
       t.noOutput = clock.setTimer(
         () => terminate('timed_out_no_output'),
-        this.opts.noOutputTimeoutMs ?? NO_OUTPUT_TIMEOUT_MS,
+        req.noOutputTimeoutMs ?? this.opts.noOutputTimeoutMs ?? NO_OUTPUT_TIMEOUT_MS,
       );
     };
 
@@ -263,7 +266,10 @@ export class ClaudeCliAdapter implements AiAdapter {
       });
       armNoOutput();
       timers.push(
-        clock.setTimer(() => terminate('timed_out_run'), this.opts.runTimeoutMs ?? RUN_TIMEOUT_MS),
+        clock.setTimer(
+          () => terminate('timed_out_run'),
+          req.runTimeoutMs ?? this.opts.runTimeoutMs ?? RUN_TIMEOUT_MS,
+        ),
       );
       const every = this.opts.progressIntervalMs ?? PROGRESS_INTERVAL_MS;
       const scheduleProgress = (): void => {
