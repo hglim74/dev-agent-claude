@@ -101,6 +101,13 @@ export function AppShell(): ReactNode {
     },
     { key: 'inbox', label: ko.nav.inbox, icon: '❓', to: () => '/inbox', badge: inboxCount },
     { key: 'tickets', label: ko.nav.tickets, icon: '☰', to: () => baseTickets },
+    {
+      key: 'meetings',
+      label: ko.nav.meetings,
+      icon: '💬',
+      scoped: true,
+      to: (s) => scopedPath(s, 'meetings'),
+    },
     { key: 'spec', label: ko.nav.spec, icon: '▤', scoped: true, to: (s) => scopedPath(s, 'spec') },
     {
       key: 'release',

@@ -1693,3 +1693,81 @@ input[type='checkbox'] {
     padding-bottom: 6rem;
   }
 }
+
+/* ── 미팅룸(S-29·S-30) ─────────────── */
+.meeting-new {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: flex-end;
+  margin: 12px 0;
+}
+.meeting-rooms {
+  list-style: none;
+  padding: 0;
+}
+.meeting-rooms li {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+}
+.meeting-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+@media (min-width: 1200px) {
+  .meeting-layout {
+    grid-template-columns: minmax(0, 1fr) 400px;
+  }
+}
+.meeting-thread {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 12px;
+}
+.meeting-msg {
+  border: 1px solid var(--border);
+  border-left-width: 6px;
+  border-radius: 6px;
+  background: var(--surface);
+  padding: 8px 12px;
+  margin: 8px 0;
+}
+.meeting-role-planner {
+  border-left-color: #7c3aed;
+}
+.meeting-role-dev {
+  border-left-color: #0f766e;
+}
+.meeting-role-qa {
+  border-left-color: #b45309;
+}
+.meeting-role-admin {
+  border-left-color: var(--primary);
+}
+.meeting-body {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 4px 0;
+}
+.meeting-status {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+.meeting-failed {
+  color: var(--danger);
+}
+.meeting-input textarea {
+  width: 100%;
+  box-sizing: border-box;
+}
+.meeting-items {
+  list-style: none;
+  padding: 0;
+}
+.meeting-item {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px 12px;
+  margin: 8px 0;
+}

@@ -4,3 +4,4 @@ export * from './tickets.js';
 export * from './activity.js';
 export * from './vcs.js';
 export * from './ops.js';
+export * from './meeting.js';

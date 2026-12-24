@@ -1,6 +1,6 @@
 # 16. 예외 처리, 엣지 케이스, 수용 기준
 
-이 문서는 예외 상황의 처리 규칙(`ERR-*`)과 기능 완료 판정 기준(`ACC-*`)을 모은다. 용어와 ID는 `spec/01-overview.md`(`R*`, `KPI-*`, `UC-*`), 프로젝트는 `spec/requirements/03-projects.md`, 티켓·코멘트는 `04-tickets.md`, 상태·전이(`T-*`, `holdReason`)는 `05-workflows.md`, spec 문서는 `06-spec-docs.md`, 실행 엔진은 `spec/design/08-agent-engine.md`, Git은 `09-git-github.md`, 배포는 `10-release-deploy.md`, 보안(`SEC-*`)은 `spec/operations/11-security.md`를 따른다. API 오류 코드는 `spec/design/12-api.md`, 디스크·백업은 `spec/operations/14-nfr-logging.md`, 장애 시 전환은 `15-deployment-migration.md`를 참조한다. 역할은 `spec/design/18-agent-personas.md`, 병렬·자원은 `19-scheduling-resources.md`, 디스크 정리는 `spec/operations/20-disk-cleanup.md`, 자가 장애·운영 반영은 `21-self-healing.md`를 따른다(이하 18~21). 폐기한 ID는 다른 뜻으로 다시 쓰지 않는다.
+이 문서는 예외 상황의 처리 규칙(`ERR-*`)과 기능 완료 판정 기준(`ACC-*`)을 모은다. 용어와 ID는 `spec/01-overview.md`(`R*`, `KPI-*`, `UC-*`), 프로젝트는 `spec/requirements/03-projects.md`, 티켓·코멘트는 `04-tickets.md`, 상태·전이(`T-*`, `holdReason`)는 `05-workflows.md`, spec 문서는 `06-spec-docs.md`, 실행 엔진은 `spec/design/08-agent-engine.md`, Git은 `09-git-github.md`, 배포는 `10-release-deploy.md`, 보안(`SEC-*`)은 `spec/operations/11-security.md`를 따른다. API 오류 코드는 `spec/design/12-api.md`, 디스크·백업은 `spec/operations/14-nfr-logging.md`, 장애 시 전환은 `15-deployment-migration.md`를 참조한다. 역할은 `spec/design/18-agent-personas.md`, 병렬·자원은 `19-scheduling-resources.md`, 디스크 정리는 `spec/operations/20-disk-cleanup.md`, 자가 장애·운영 반영은 `21-self-healing.md`를 따른다(이하 18~21). 미팅룸(`FR-MTG-*`, `MTG-*`)은 `spec/requirements/23-meeting-rooms.md`, 미팅 run 실행은 08 13절, 미팅 API·오류 코드는 12 11.7~11.9절을 따른다. 폐기한 ID는 다른 뜻으로 다시 쓰지 않는다.
 
 ## 1. 예외 처리 공통 규칙
 
@@ -206,6 +206,30 @@ ERR-RES-3의 종료 때 서버가 SIGTERM을 먼저 받더라도 cgroup `memory.
 | ERR-APL-8 | 승인 사이에 대상 변경, 보호 파일 미확인, 반영 중 배정 재개 요청 | `C`·`M` 대조, `acknowledgeProtected`, 배정 상태 | `409 stale_target`·`protected_files_unconfirmed`·`update_in_progress`, 상태 불변 | S-28에 최신 diff·보호 파일 목록 | 다시 확인 후 승인, 반영 종료 대기 |
 | ERR-APL-9 | 24시간 안에 롤백 2회 | 롤백 이력 | `selfHeal.autoApply=false` | 알림, 감사 로그 `selfheal.autoapply_off` | 원인 해결 후 재인증하고 다시 켬 |
 
+### 2.16 미팅룸 (FR-MTG)
+
+미팅룸의 예외는 티켓이 아니라 미팅룸·미팅 run에 속하므로 CR-1을 적용하지 않는다. 티켓의 `status`·`waitingFor`·`holdReason`·재시도 횟수·`action_required` 알림을 바꾸지 않고(08 13.9절), 결과는 발언의 `status`·`stopReason`·`waitReason`과 시스템 발언으로 표현한다. 미팅 run은 자동 재시도가 0회이며 재시도는 관리자의 "다시 응답"·"다시 정리"뿐이다. 요구는 23 9절의 `MTG-E1~E10`, 실행은 08 13절, 오류 코드는 12 11.7·11.9절이 정하고 이 절은 그 값을 판정 가능한 형태로 모은다. "표시" 열의 괄호는 근거 발언·이벤트 값이다.
+
+| ID | 상황 | 감지 | 자동 처리 | 표시 | 복구 |
+|---|---|---|---|---|---|
+| ERR-MTG-1 | AI 응답 실패, 받은 텍스트 없음(종료 코드 ≠ 0, 결과 이벤트 없음, 오류 결과, 빈 `reply`, 최대 턴·예산 도달) | 08 13.9절 5·7번 | run `failed`. 빈 발언을 만들지 않고 AI 발언은 `failed`(`stopReason=error`). 같은 발언의 뒤 역할은 계속하며 앞 응답을 "응답 없음"으로 받는다. 재시도 0회 | "응답이 중단됨(사유)" 실패 표시, `retryable=true`. 티켓·`waitingFor` 불변 | "다시 응답"(MTG-E3, MTG-H7) |
+| ERR-MTG-2 | AI 응답 실패, 받은 텍스트 있음(부분 응답) | 08 13.9절 5번, 받은 텍스트가 공백이 아님 | 받은 텍스트를 비밀값 가림 후 3,000자까지 **그대로 저장**, AI 발언 `partial`. 나머지 역할은 계속한다 | 본문 + "응답이 중단됨(사유)". 이전 부분 응답은 다시 응답 뒤에도 남는다 | "다시 응답"은 새 발언(`attemptNo`+1)을 만들고 이전 발언을 덮어쓰지 않는다(MTG-H5) |
+| ERR-MTG-3 | 응답 시간 초과(응답 120초, 정리 180초) | `claude` spawn부터 센 run 전체 시간(08 13.6절). 슬롯 대기 시간은 제외 | SIGTERM → 20초 → SIGKILL(시작부터 최대 140초, 정리는 200초). run `timeout`, 응답은 SIGTERM 시점까지 받은 텍스트로 `partial`·`failed`(`stopReason=timeout`). 정리는 새 버전·항목 0건, 이전 버전 불변 | 응답은 `timeout` 표시, 정리는 `meeting.run.updated`의 `failureSummary`와 "다시 정리" 안내 | "다시 응답"·"다시 정리"(횟수 상한 없음, MTG-H6, MTG-D7) |
+| ERR-MTG-4 | 무출력 60초(첫 출력 전 또는 이후) | stdout 무출력 타이머(08 13.6절) | 종료 절차 후 `failed`("응답 없음"), 받은 텍스트가 있으면 `partial` | ERR-MTG-1·2와 같음 | "다시 응답" |
+| ERR-MTG-5 | 정리 출력 계약 위반 또는 관리자 발언 0건에서 정리 요청 | 08 13.9절 6번, `422 nothing_to_summarize` | 위반이면 run `failed`, 정리본·항목 0건. 발언 0건이면 run을 만들지 않는다. 방당 정리 run 1개 초과 요청은 `409 summary_in_progress` | "정리할 발언이 없습니다" 등 사유. 이전 버전은 그대로 조회 | "다시 정리"(MTG-D2, MTG-D7) |
+| ERR-MTG-6 | `closed` 방에 발언·다시 응답·정리 요청 | `409 meeting_closed` | 아무것도 저장하지 않는다(발언·미팅 run 0건) | "종료된 미팅룸입니다. 재개하세요". 입력은 클라이언트가 보존 | 방 재개 후 재전송(MTG-E5, MTG-H4). 이름 변경·조회·미연결 항목의 티켓화는 허용 |
+| ERR-MTG-7 | 응답 진행 중 방 종료 | `close` 요청 | 방은 즉시 `closed`, `draining=true`. 진행 중 응답은 시간 제한까지 끝내 저장한 뒤 `draining=false`, 대기 중(`queued`) 응답은 `canceled`로 닫는다 | 방 머리글에 종료 중 표시, 취소된 응답은 `canceled` | 재개 후 "다시 응답"(MTG-H12) |
+| ERR-MTG-8 | 프로젝트가 `archived`·`setup`·`deleted` | 쓰기 요청의 프로젝트 상태 | `archived` 방은 조회만 되고 쓰기는 `409 project_read_only`, `setup`은 `409 project_not_active`, `deleted` 프로젝트의 방은 `404`. `queued` 미팅 run은 `canceled`, 실행 중 run은 끝까지 둔다(08 13.7절) | 사유 표시. 티켓화도 같은 코드로 거부 | 프로젝트 `unarchive`(MTG-A7, MTG-F10) |
+| ERR-MTG-9 | 같은 항목의 중복 티켓 생성(이중 클릭, 네트워크 재전송, 두 탭 동시 승인) | 항목 `state='candidate'` 조건부 갱신(0행), `ticket_id` 유일 제약, `Idempotency-Key` | 티켓은 항목당 1개. 같은 키 재전송은 저장한 응답을 재생. 키가 달라도 늦은 쪽은 `already_linked`·`error.code=meeting_item_linked`로 건너뛴다. 항목 ID가 멱등 기준 | "이미 SHOP-31에 연결됨". 선택 상자 비활성 | 불필요. 잘못 만든 티켓은 티켓 취소로 처리하며 링크는 남는다(MTG-G1~G3, MTG-G5) |
+| ERR-MTG-10 | 같은 방에 제목이 같은 연결 항목이 있는 새 후보를 승인 | 앞뒤 공백 제거·대소문자 무시 제목 비교, `confirmDuplicateTitle` 없음 | 해당 항목만 `needs_confirmation`, 티켓 0건. 차단이 아니라 경고이며 다른 항목은 계속 | "SHOP-31과 같은 제목입니다" 확인 창 | 확인 후 `confirmDuplicateTitle=true`로 그 항목만 재전송(MTG-G7) |
+| ERR-MTG-11 | 티켓 생성 중 일부 항목 실패(DB 오류 등), 항목 값 검증 실패 | 항목별 트랜잭션 결과 | 실패 항목은 롤백하고 `candidate`로 남으며 `lastError`를 쓴다. 검증 실패(제목 비어 있음·121자, `type=release`)는 `invalid`. 다른 항목은 영향이 없고 링크 없는 고아 티켓은 0건 | 항목별 `failed`(`ticket_create_failed`)·`invalid` 사유 | 남은 항목만 **새 `Idempotency-Key`**로 재승인(같은 키는 `failed` 응답을 재생한다)(MTG-F3, MTG-F8, MTG-F9) |
+| ERR-MTG-12 | 서버 재시작 중 진행 중이던 발언 run | 기동 시 `meeting_runs`의 `running`, `process.json`의 PID·시작 시각 대조(08 13.8절·3.4절) | 잔존 프로세스를 종료하고 run `interrupted`(`server`), AI 발언 `partial` 또는 `failed`(`stopReason=interrupted`)로 받은 텍스트를 보존. 자동 재시도 0회. `queued` run은 그대로 두어 재시작 후 정상 배정, 발언·`pending` 대기 발언도 사라지지 않는다. 방당 `running` run은 항상 1개 이하 | "응답이 중단됨(서버 재시작)" + "다시 응답" | "다시 응답"(MTG-E10, MTG-H11). `interrupt_count`·ERR-RST-3 상한은 미팅 run에 적용하지 않는다 |
+| ERR-MTG-13 | 자원 부족으로 실행 중 미팅 run 정지 | 19의 자원 측정, 08 13.8절 | 티켓 run보다 **먼저** 멈춘다. run `interrupted`(`resource`), 받은 텍스트 보존, 자동 재시작 안 함. 같은 발언의 뒤 역할 run은 `queued`로 남아 정상 배정을 기다린다 | `stopReason=resource` + "다시 응답" 안내 | 자원 회복 뒤 "다시 응답"(ERR-RES-*와 순서 규칙 공유) |
+| ERR-MTG-14 | 슬롯·자원·사용량 한도로 미팅 run을 시작하지 못함 | `wait_reason`=`slot`·`resource`·`limit`(08 13.7절) | 발언은 저장하고 AI 발언 `pending`(`waitReason`) 유지. 티켓 run은 멈추지 않고 우선하며 기아 방지 승격은 없다. 동시 미팅 run은 `max(1, maxConcurrentRuns−1)`개. 사용량 한도는 받은 텍스트가 없으면 `queued(limit)`로 되돌려 `resume_at` 뒤 자동 시작하고 `maxLimitWaits`(24) 초과 시 `failed`("사용량 한도 대기 초과"), 받은 텍스트가 있으면 `partial` | "자원 부족으로 대기 중(사유)". 대기 10분 초과 시 "대기가 길어지고 있습니다" 시스템 발언 방당 1회 | 자동 시작. 관리자는 `pending` 응답을 `cancel`할 수 있다(MTG-E7, MTG-H8, MTG-H10) |
+| ERR-MTG-15 | `claude` 인증 실패·CLI 없음·필수 옵션 또는 미팅 지시문 누락 | 08 13.9절 3번(7.4절) | 재시도 없이 run `interrupted`(`environment`), `ai_blocked` 기록·알림은 기존 규칙. 관리자 발언은 보존 | "AI 실행 환경 점검 필요" 시스템 발언 1건 | 환경 복구(ERR-AUTH-*) 뒤 "다시 응답"(MTG-E9) |
+| ERR-MTG-16 | 입력·상한 위반: 빈 발언, 4,001자 이상 발언, 방 수·발언 500건·대기 발언 3건 초과, 다시 응답 4회째, 이름 비어 있음·61자 | 서버 검증 | `400 validation_failed`(빈 발언·4,001자는 자르지 않음, `actual`·`max` 포함) 또는 `422 meeting_limit`·`meeting_retry_limit`. 발언·미팅 run 0건 | 어느 상한인지와 수치(10·100·500·3)를 표시. 입력 내용 보존 | 내용 수정, 방 종료·정리 후 새 방, "새 발언으로 다시 요청하세요"(MTG-E1, E2, E8, MTG-H9) |
+| ERR-MTG-17 | 비로그인·세션 만료·2단계 인증 미완료, 다른 프로젝트 또는 없는 미팅 키 | 인증 미들웨어, 프로젝트 소속 검사 | 모든 미팅룸 API·`GET /events`의 미팅 이벤트가 `401 unauthenticated`. 다른 프로젝트 방은 `404 not_found`로 존재 여부를 알려 주지 않는다. 본문에 방 정보 없음 | 로그인 화면으로 이동 | 재로그인(MTG-E4, MTG-E6, SEC-2) |
+
 ## 3. 자동 반복 상한 일람
 
 | 반복 | 상한 | 상한 도달 시 |
@@ -226,6 +250,8 @@ ERR-RES-3의 종료 때 서버가 SIGTERM을 먼저 받더라도 cgroup `memory.
 | 자가 장애 수정 | 티켓당 AI run 15회, 같은 지문 수정 세대 2 | `action`/`failed` 또는 `paused` |
 | 반영 전 작업 종료 대기 | 30분 × (최초 1회 + 재시도 3회) | `approval_waiting` |
 | 자동 반영·롤백 | 반영 1시간 1회·24시간 3회, 24시간 롤백 2회 | 승인 대기 / `selfHeal.autoApply=false` |
+| 미팅 run 자동 재시도 | 0회(수동 "다시 응답"은 발언·역할당 3회, "다시 정리"는 상한 없음) | 발언은 `partial`·`failed`로 남고 `422 meeting_retry_limit` |
+| 미팅 run 사용량 한도 대기 | `maxLimitWaits`(기본 24) | run `failed`("사용량 한도 대기 초과"), 티켓 상태 불변 |
 
 반려, 수동 단계의 재확인, 릴리즈 "다시 시작"은 사람의 버튼으로만 반복되므로 상한이 없다.
 
@@ -234,7 +260,7 @@ ERR-RES-3의 종료 때 서버가 SIGTERM을 먼저 받더라도 cgroup `memory.
 ### 4.1 판정 규칙
 
 - 기준 1건은 Then의 모든 항목이 관찰되면 **통과**다. 일부만 되면 실패다.
-- 기능 영역은 해당 영역의 `ACC-*`가 전부 통과해야 완료다. 초기 버전 인수는 4.2~4.14절 전부와 KPI-1~10 통과다.
+- 기능 영역은 해당 영역의 `ACC-*`가 전부 통과해야 완료다. 초기 버전 인수는 4.2~4.15절 전부와 KPI-1~10 통과다.
 - `claude`·GitHub·Play·Slack 실패 주입은 모의 어댑터로, 메모리·부하·디스크 값은 측정값 주입으로 한다. `ACC-REL-1`과 `ACC-WF-1`은 실제 서비스(시험용 저장소, Play `internal` 트랙)로 각 1회 추가 확인한다. 시험 방법은 Step 17이 정한다.
 
 ### 4.2 접속·보안·화면
@@ -353,6 +379,27 @@ ERR-RES-3의 종료 때 서버가 SIGTERM을 먼저 받더라도 cgroup `memory.
 | ACC-HEAL-5 | `low` 티켓의 수정이 `apps/server/src/http/auth/`를 변경, 별도로 `high` 티켓의 수정 | 티켓이 `done` | 둘 다 `approval_waiting`, 자동 반영 0건 | R24.2, KPI-10 |
 | ACC-HEAL-6 | 기동 직후 종료하는 새 버전(시험 기동은 통과) | 자동 반영 | 120초 점검 실패 후 이전 버전 복귀, `rolled_back`, 등급 `high` 이상, 알림 | R24.2, ERR-APL-4 |
 
+### 4.15 미팅룸
+
+기준 ID는 23 4~9절의 `MTG-*`를 모은 종단 시나리오이며 `MTG-*`의 개별 조건과 모순되면 `MTG-*`가 우선한다. 모든 시나리오는 모의 `claude` 어댑터와 측정값 주입으로 시험한다(4.1절). "5초"는 FR-TKT-7과 같은 화면 반영 기준이다.
+
+| ID | Given | When | Then | 원문·FR |
+|---|---|---|---|---|
+| ACC-MTG-1 | `active` 프로젝트 `shop-app`(접두어 `SHOP`), 방 0개, 미완료 티켓 3건과 `spec/README.md`가 있음. 모의 AI는 응답 정상 | 방 "출시 전 점검"을 만들고 멘션 없이 "로그인 기능을 추가하려 한다"를 전송한 뒤 "정리하기"를 누르고, 후보 3개 중 2개를 선택해 "티켓 만들기"로 승인 | ① 방 `SHOP-M1`이 `open`으로 생기고 첫 줄 시스템 발언 "미팅룸 생성"(`seq` 1). ② 관리자 발언 1건 뒤 `planner` → `dev` → `qa` 순서의 응답 3건이 `done`으로 저장되고 역할 표시가 서로 다르다. 각 응답은 저장·도착 후 5초 이내에 열려 있는 화면에 반영된다. ③ 미팅 run 3건(`reply`)이 역할·시각과 함께 기록되고 어떤 티켓의 run 수도 변하지 않는다. ④ 정리본 v1이 결정사항·미결 쟁점·action item 후보(3개 이하, 항목마다 근거 발언 링크) 영역으로 생기고 미팅 run `summary` 1건이 추가된다. ⑤ 티켓이 정확히 2개 생성되어 `SHOP-n` 키를 받고 선택하지 않은 항목은 `candidate`로 남는다. ⑥ 티켓 상세의 "미팅 출처"에 `SHOP-M1`·v1·항목 번호 링크와 타임라인 시스템 코멘트 "미팅 SHOP-M1에서 생성", 방에 시스템 발언 "SHOP-n 생성"과 항목의 티켓 링크·상태가 보인다. 생성 티켓의 `origin=admin`, 유형은 `new_dev`·`enhancement`·`issue` 중 하나로 일반 워크플로우의 시작 상태이며 승인 절차를 건너뛰지 않는다 | DEV-25, FR-MTG-1·2·4·5 (MTG-A1, B1, B9, D1, F1, F5, F6) |
+| ACC-MTG-2 | `open` 방 | `@qa @dev 비교해줘`, `@dev @dev`, `@pm 의견은?`, `@qa 위험은?`을 차례로 전송 | 응답 역할은 차례로 `dev`→`qa`(입력 순서와 무관) 2건, `dev` 1건, 3개 역할 전체 3건, `qa` 1건이다. 호출되지 않은 역할의 미팅 run은 0건이다. 응답이 3,000자를 넘으면 3,000자에서 잘리고 "(길이 제한으로 생략)"이 붙는다 | FR-MTG-2 (MTG-B2~B6) |
+| ACC-MTG-3 | 미완료 티켓 40건, 한 발언에 `SHOP-12`와 없는 `SHOP-99`가 포함, 대화 이력 20,000자 초과, 프로젝트에 비밀값 패턴이 들어간 문서 1건 | 응답 생성 전후로 프로젝트 `git status`·브랜치·티켓 상태를 비교 | 맥락의 티켓 요약은 30건까지, `SHOP-12`는 본문 4,000자 이내로 포함, `SHOP-99`는 무시되고 응답에 "SHOP-99를 찾지 못함", 오래된 발언부터 빠지고 "맥락 일부 생략" 표시, 마지막 관리자 발언은 포함된다. 비밀값은 가려지거나 해당 문서가 제외된다. 전후 파일·브랜치·티켓 상태 변화 0건이고 미팅 run은 쓰기·셸 도구 없이 실행된다(`--allowedTools Read,Grep,Glob`). spec 문서가 없는 신규 프로젝트도 오류 없이 응답한다 | FR-MTG-3 (MTG-C1~C5) |
+| ACC-MTG-4 | 관리자 발언 3건·AI 응답 9건의 방 | "정리하기"를 누르고 후보 12개가 나올 만한 대화로 한 번 더 "다시 정리" | v1이 결정사항·미결 쟁점·후보 3개 영역을 채워 생기고, 후보는 최대 10개이며 초과분은 미결 쟁점에 "후보 한도로 제외"로 적힌다. v2가 생기고 v1이 조회되며 v1에서 연결된 항목은 v2에 "연결됨"으로 이월되고 후보로 다시 나오지 않는다. 합의가 없는 대화는 "결정 없음"·후보 0개로 오류 없이 생성된다. 관리자 발언 0건이면 `422 nothing_to_summarize`로 run 0건 | FR-MTG-4 (MTG-D1~D5) |
+| ACC-MTG-5 | 후보 3개의 정리본 v1 | 1번 제목을 "OTP 로그인 추가"로 편집, 2번 제목을 121자로 편집, 3번에 `type=release` 지정, 선택 0개 승인도 별도로 시도 | 확인 미리보기(`items/preview`)는 아무것도 쓰지 않는다. 승인 결과는 1번 `created`(티켓 제목=편집값, 정리본 원본 제목 불변), 2번·3번 `invalid`로 해당 항목만 거부되고 다른 항목에 영향이 없다. 선택 0개는 `400 validation_failed`로 티켓 0건. 항목 "버그 수정" 성격의 추천 유형은 `issue`이며 `enhancement`로 바꿀 수 있고 판단 불가면 `enhancement`다. 릴리즈 유형은 선택지에 없다. 웹 버튼 외(AI·코멘트·Slack)로는 승인되지 않는다 | FR-MTG-5 (MTG-F2~F4, F7, F8) |
+| ACC-MTG-6 | 항목 하나가 이미 `SHOP-31`에 연결됨, 별도로 `candidate` 항목 1개 | ① 연결 항목을 다시 승인 ② 후보를 두 탭에서 동시 승인 ③ 같은 승인 요청을 같은 `Idempotency-Key`로 2회 전송 ④ v2의 새 후보를 v1 연결 항목과 같은 제목으로 승인 | ① 티켓 0건 생성, "이미 SHOP-31에 연결됨" ② 티켓 정확히 1개, 늦은 쪽은 `already_linked` ③ 티켓 1개, 같은 응답 재생 ④ `needs_confirmation`(확인 전 티켓 0건), `confirmDuplicateTitle=true`로 확인한 뒤에만 생성. 어느 경우에도 한 항목에 연결된 티켓은 1개 이하다 | FR-MTG-6 (MTG-G1~G3, G7) |
+| ACC-MTG-7 | `SHOP-31`에 연결된 항목, 정리본 v1에 `candidate` 항목 1개 | 연결 티켓을 `done`으로, 다른 연결 티켓을 `canceled`로 바꾸고, 후보를 "제외"한 뒤 "되돌리기" | 항목의 티켓 상태 표시가 변경 후 5초 이내 새로 고침 없이 갱신되고 링크는 유지된다. `canceled` 연결 항목은 `linked`로 남고 "취소됨"으로 표시되며 같은 항목으로 다시 만들 수 없다(`already_linked`). 제외는 `dismissed`(회색), 되돌리기는 `candidate`로 복귀해 승인 가능하며 `linked` 항목의 제외·복원은 `409 meeting_item_linked`다. 방 목록의 "후보 N개 / 연결 M개"가 같은 5초 안에 맞는다 | FR-MTG-6 (MTG-G4~G6) |
+| ACC-MTG-8 | 전체 호출 중 모의 `dev`가 80초 뒤 오류로 끝남(받은 텍스트 600자), 별도로 응답이 120초 초과, 받은 텍스트 없는 실패 | 각각 실행 | `planner`는 정상 `done`, `dev`는 600자가 `partial`로 보존되고 "응답이 중단됨"이 표시되며, 뒤 역할 `qa`는 `dev`를 "응답 없음"으로 보고 정상 `done`으로 이어 간다. "다시 응답"은 새 `dev` 발언을 만들고 이전 부분 응답이 남는다. 120초 초과는 `timeout`+부분 보존, 받은 텍스트 없는 실패는 빈 발언 0건. 같은 응답의 "다시 응답"은 3회까지 되고 4회째는 `422 meeting_retry_limit`("새 발언으로 다시 요청하세요"). 이 실패들로 티켓의 `status`·`waitingFor`·알림이 바뀐 것 0건 | FR-MTG-2·7 (MTG-H5~H7, H9, B9) |
+| ACC-MTG-9 | `maxConcurrentRuns=2`, 슬롯 2개를 티켓 run이 모두 사용 중, 실행 가능한 티켓 후보 1건 대기 | 방에서 발언을 전송하고 슬롯이 비는 시점을 만든다. 별도로 10분 이상 대기시킨다 | 발언은 저장되고 AI 발언이 `pending`(`waitReason=slot`)이며 티켓 run은 멈추지 않는다. 슬롯이 비면 대기 티켓이 미팅 run보다 먼저 시작되고, 그다음 슬롯이 남을 때 미팅 run이 자동 시작한다. 동시 `running` 미팅 run은 `max(1, 2−1)=1`개를 넘지 않는다. 대기 10분 초과에서 시스템 발언 "대기가 길어지고 있습니다"가 정확히 1회 남고 `pending` 응답을 취소하면 `canceled`로 닫힌다 | FR-MTG-7 (MTG-H8, H10) |
+| ACC-MTG-10 | 응답 진행 중인 방(뒤 역할 run `queued`, 대기 발언 1건) | 서버를 강제 종료 후 재시작. 별도로 자원 정지 상황(`M` 주입)과 응답 도중 방 종료를 각각 실행 | 재시작: 진행 중이던 응답이 `interrupted`(서버)와 받은 부분 텍스트로 남고 자동 재시도 0회, `queued` run·`pending` 발언은 유지되어 재시작 후 정상 배정되며 "다시 응답"으로 재시도된다. 자원 정지: 미팅 run이 티켓 run보다 먼저 `interrupted(resource)`로 멈추고 자동 재시작하지 않는다. 방 종료: 진행 중 응답은 끝까지 저장된 뒤 `draining=false`가 되고 대기 응답은 `canceled`다 | FR-MTG-7 (MTG-E10, H11, H12) |
+| ACC-MTG-11 | 로그아웃 상태, 다른 프로젝트의 방 키, `closed` 방, `archived` 프로젝트 | 미팅룸 API `GET`·`POST`를 호출하고, `closed` 방에 `@dev` 발언·정리를 전송, `archived` 프로젝트에 생성·발언·승인 | 비로그인은 모두 `401`로 본문에 방 정보 0건. 다른 프로젝트 방은 `404`. `closed` 방은 `409 meeting_closed`로 발언·미팅 run 0건이고 입력이 보존되며 재개 후에는 전송된다. `archived`는 조회만 되고 쓰기는 `409 project_read_only`(티켓화 포함). 방이 하나도 없는 프로젝트는 오류 없이 빈 목록과 "미팅룸 만들기" 안내를 보인다 | FR-MTG-1·7 (MTG-A4, A7, A8, E4~E6) |
+| ACC-MTG-12 | `open` 방 10개, 전체 100개, 한 방의 발언 500건, 대기 발언 3건 상태를 각각 준비 | 각 상태에서 생성·재개·발언, 4,000자·4,001자 발언, 공백만의 발언, 60자·61자 이름을 시도 | 상한 초과는 `422 meeting_limit`으로 어느 상한인지와 수치(10·100·500·3)를 표시하고 방·발언·run 0건이다. 1개를 종료하면 생성되고, 재개도 열린 방이 10개이면 거부된다. 4,000자·60자는 통과, 4,001자·61자·공백만은 `400 validation_failed`로 거부되며 입력은 자르지 않고 보존한다. 이름 변경은 키를 바꾸지 않고 종료된 방도 가능하다 | FR-MTG-1·2·7 (MTG-A2, A3, A5, A6, B7, B8, B10, E1, E2, E8) |
+| ACC-MTG-13 | 모의 `claude` 인증 실패 상태 | 방에서 발언 전송 | 재시도 없이 "AI 실행 환경 점검 필요" 시스템 발언 1건, `stopReason=environment`, 관리자 발언 보존, 기존 실행 환경 알림 규칙이 적용된다. 환경 복구 뒤 "다시 응답"이 성공한다 | FR-MTG-7 (MTG-E9) |
+| ACC-MTG-14 | 티켓 생성을 3개 항목 승인 중 2번째에서 실패하도록 주입 | 3개 항목을 승인하고, 이어서 새 `Idempotency-Key`로 재승인 | 1번은 `created`, 2번 `failed`·3번도 `candidate`로 남고 실패 사유(`lastError`)가 표시되며 링크 없는 고아 티켓은 0건이다. 재승인으로 남은 항목만 만들어지고 이미 연결된 1번은 중복 생성되지 않는다. 승인 직전 프로젝트가 `archived`가 되면 승인은 거부된다 | FR-MTG-5·6 (MTG-F9, F10) |
+
 ## 5. 원문 요구사항 대응
 
 `spec/01-overview.md` 7절의 모든 ID(R01~R24)에 수용 기준이 1개 이상 있다.
@@ -389,3 +436,15 @@ R18~R24(`요구사항2.md`):
 | R21 | ACC-PAR-1·3 | R24.1 | ACC-HEAL-2 |
 | R21.1 | ACC-PAR-2 | R24.2 | ACC-HEAL-4·5·6 |
 | R22 | ACC-RES-1·2 | | |
+
+DEV-25(미팅룸, `spec/requirements/23-meeting-rooms.md`)의 모든 `FR-MTG-*`는 ACC 또는 ERR이 1개 이상 있다.
+
+| FR | 수용 기준 | 예외 처리 |
+|---|---|---|
+| FR-MTG-1 | ACC-MTG-1·11·12 | ERR-MTG-8·16·17 |
+| FR-MTG-2 | ACC-MTG-1·2·8·12 | ERR-MTG-1~4·12·16 |
+| FR-MTG-3 | ACC-MTG-3 | — (읽기 전용 위반 시도는 11 12절, SEC-43~47) |
+| FR-MTG-4 | ACC-MTG-1·4 | ERR-MTG-3·5 |
+| FR-MTG-5 | ACC-MTG-1·5·14 | ERR-MTG-11 |
+| FR-MTG-6 | ACC-MTG-6·7·14 | ERR-MTG-9·10 |
+| FR-MTG-7 | ACC-MTG-8~13 | ERR-MTG-6·7·13~17 |

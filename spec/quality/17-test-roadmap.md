@@ -74,6 +74,7 @@
 | TS-PAR | 병렬 | 의존 없는 티켓 2건 동시 `running`, 같은 티켓 중복 배정 거부, 같은 상위의 하위 티켓 순차 실행·메인 브랜치 직접 commit·잔여 변경 stash, 전환 전 하위 티켓의 `merge_sub` 호환(충돌→해결 run→재검증, 도중 서버 종료 후 재기동), 시험 포트 `20000~21599` 분리·`exclusiveTests` | ERR-PAR-1~7 |
 | TS-RES | 자원 | `ResourceProbe` 시계열 주입: 정지 선정 순서, 비상 정지, 회복 구간(정지와 재개 기준 사이)에서 변화 없음, 30초에 1개 재개, `retry_count` 불변·미커밋 파일 유지, `merge`·`deploy`·릴리즈 `build`·`test` 정지 금지, 측정 실패 시 연속 횟수 0, OOM 종료는 `memory.events` 대조 | ERR-RES-1~7 |
 | TS-CLN | 디스크 정리 | 임시 루트의 가짜 홈·가짜 프로젝트 폴더(3.4절)에서 시작·종료(15GB 미만 시작, 20GB 종료), 허용 목록만 삭제, 후보 승인(재인증·`409`), 삭제 직전 재검사, 삭제 도중 강제 종료 후 `.devserver-del-*` 정리, 권한 도우미 없음 | ERR-CLN-1~9 |
+| TS-MTG | 미팅룸 | 모의 `claude`로 3역할 순차 응답·멘션 해석, 읽기 전용(미팅 전후 프로젝트 `git status` 동일), 맥락 한도·마스킹, 정리본 버전, 항목 승인의 멱등·부분 실패, 슬롯·자원 대기와 자원 정지, 재시작 복구, 로그인 없음 401 | ERR-MTG-1~17 |
 | TS-HEAL | 자가 장애 | 장애 주입 → 60초 이내 티켓·알림, 지문 병합, 폭주 상한(1시간 3건 등), 대상 프로젝트 시험 실패·GitHub 503·사용량 한도는 티켓 0건, 로그 속 지시문 무시, 기본 프로젝트 삭제 `409 system_project`, 저장소 없음은 `setup` | ERR-HEAL-1~6 |
 | TS-APL | 운영 반영 | 가짜 updater·`systemctl`·상태 점검(`HealthPort`)으로 단계별 실패 주입(태그·빌드·시험 기동·백업·전환·점검), 자동 롤백, 롤백 점검 실패, updater 중간 종료 후 재시작, 24시간 롤백 2회면 `selfHeal.autoApply=false` | ERR-APL-1~9 |
 
@@ -97,6 +98,7 @@ E2E 파일 이름은 `ACC` ID를 따른다(예: `acc-tkt-4.spec.ts`). `claude`·
 | ACC-PAR-1~3 | 통합 시험 TS-PAR(가짜 `claude` 2개 동시 실행). PAR-3은 같은 파일을 고치는 시나리오 파일 2개 |
 | ACC-RES-1·2 | 통합 시험 TS-RES(`ResourceProbe` 시계열 주입). 시험 시간은 `Clock`으로 가속하며 실제 대기 0초 |
 | ACC-CLN-1~3 | 통합 시험 TS-CLN(임시 루트). CLN-2의 재인증·승인은 E2E로 1회 더 확인 |
+| ACC-MTG-1~14 | 통합 시험 TS-MTG와 E2E(모의 `claude`). ACC-MTG-6의 동시 승인은 브라우저 컨텍스트 2개, 읽기 전용은 미팅 전후 폴더 비교 |
 | ACC-HEAL-1~6 | 통합 시험 TS-HEAL·TS-APL. HEAL-6은 가짜 새 버전을 기동 직후 종료하게 만들어 확인, 실제 호스트 연습은 6.3절 RT-8(M3) |
 
 13의 `UT-1~5`도 E2E에 포함한다(`UT-3`은 두 브라우저 컨텍스트, `UT-5`는 axe 심각·치명 위반 0건).
@@ -274,15 +276,16 @@ flowchart LR
 | FR-ENG | FR-ENG-1~15 | — | FR-ENG-16 | — |
 | FR-GIT | FR-GIT-1, 2, 4~11, 13, 15~17 | — | FR-GIT-12, 14, 18 | FR-GIT-3 |
 | FR-REL | — | — | — | FR-REL-1~14 |
-| FR-UI | FR-UI-1~9, 11~14, 17~26 | FR-UI-10, 15 | FR-UI-27, 28 | FR-UI-16 |
-| FR-AGT | FR-AGT-1, 2, 4, 8~11 | FR-AGT-3, 5~7 | — | — |
+| FR-UI | FR-UI-1~9, 11~14, 17~26 | FR-UI-10, 15 | FR-UI-27~30 | FR-UI-16 |
+| FR-AGT | FR-AGT-1, 2, 4, 8~11 | FR-AGT-3, 5~7 | FR-AGT-12~16 | — |
+| FR-MTG | — | — | FR-MTG-1~7 | — |
 | FR-SCH | FR-SCH-1~3, 6~12 | FR-SCH-4, 5 | — | — |
 | FR-CLN | FR-CLN-1~4, 6~9 | — | FR-CLN-5(DM-8 해결 시) | — |
 | FR-HEAL | — | — | FR-HEAL-1~10 | — |
-| SEC | SEC-1~33, 37 | — | SEC-38~42 | SEC-34~36 |
+| SEC | SEC-1~33, 37 | — | SEC-38~47 | SEC-34~36 |
 | NFR | NFR-1~14, 16, 18~20, 22~25 | — | NFR-26~28 | NFR-15, 17, 21 |
 | KPI | KPI-1, 3, 4, 5, 7, 8, 9 | — | KPI-2, 10 | KPI-6, 그리고 KPI-1~10 전체 재판정 |
-| ACC | ACC-WEB-1, 3, 4, ACC-PRJ-1~4, ACC-TKT-1, 2, 4, ACC-WF-2, 5, ACC-LOG-1, 2, ACC-ENG-1~7, ACC-SLK-1, 2, ACC-PAR-1, 2, ACC-RES-1, 2, ACC-CLN-1~3 | ACC-WEB-2, 5, ACC-TKT-3, ACC-WF-1, ACC-SPEC-1, 2, ACC-AGT-1, 2, ACC-PAR-3 | ACC-WF-3, 4, ACC-HEAL-1~6 | ACC-REL-1~4 |
+| ACC | ACC-WEB-1, 3, 4, ACC-PRJ-1~4, ACC-TKT-1, 2, 4, ACC-WF-2, 5, ACC-LOG-1, 2, ACC-ENG-1~7, ACC-SLK-1, 2, ACC-PAR-1, 2, ACC-RES-1, 2, ACC-CLN-1~3 | ACC-WEB-2, 5, ACC-TKT-3, ACC-WF-1, ACC-SPEC-1, 2, ACC-AGT-1, 2, ACC-PAR-3 | ACC-WF-3, 4, ACC-HEAL-1~6, ACC-MTG-1~14 | ACC-REL-1~4 |
 
 - M0에 배정한 `FR-*`·`SEC-*`·`NFR-*`·`KPI-*`는 없다.
 - 새 기능의 배치 이유: 자원·정리·페르소나(기본 배정)는 엔진 기본 동작이라 M1, 구현 계획의 역할·하위 티켓 병합은 계획 단계가 생기는 M2, 자가 장애·운영 반영은 서버가 자기 저장소를 개발하는 M3(15 10절) 이후에만 의미가 있다. FR-ENG-16(시스템 작업)은 정리 부분을 M1의 TS-CLN에서 먼저 확인하고 운영 반영을 더한 M3에서 전체를 판정한다. FR-PRJ-16~19(기본 프로젝트)는 M1 설치에서 등록·삭제 거부(`409 system_project`)를 시험하고, 자가 장애와 이어지는 `ACC-HEAL-1`은 M3에서 판정한다. FR-CLN-5·SEC-42는 DM-8이 풀리지 않으면 판정하지 않고 "도우미 없음" 경로(ERR-CLN-5)만 M1에서 시험하며, 이 경우 M4 인수 목록에 "미판정: DM-8"로 남긴다.

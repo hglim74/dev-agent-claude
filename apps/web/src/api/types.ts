@@ -1,4 +1,6 @@
 import type {
+  MeetingRoom as SharedMeetingRoom,
+  MeetingSummary as SharedMeetingSummary,
   ApplyState,
   BlockedBy,
   Grade,
@@ -11,6 +13,7 @@ import type {
   TicketStatus,
   TicketType,
   WaitingFor,
+  TicketMeetingSource,
 } from '@devserver/shared';
 
 // 이 단계에서 쓰는 API 응답 모양(12절). 이후 화면 단계에서 필요한 만큼 늘린다.
@@ -192,6 +195,8 @@ export interface Ticket extends TicketSummary {
   changeFiles: string[] | null;
   incident: IncidentInfo | null;
   allowedActions: TicketAction[];
+  /** 미팅 action item에서 만든 티켓이면 출처(04 2.7절) */
+  meeting?: TicketMeetingSource | null;
 }
 
 export interface TicketComment {
@@ -830,3 +835,29 @@ export interface ReleaseRollout {
 }
 
 export type RolloutAction = 'increase' | 'halt' | 'resume' | 'complete';
+
+// ---- 미팅룸(12 미팅 API) ----
+
+export type {
+  ApproveItemsResponse,
+  ItemResult,
+  MeetingActionItem,
+  MeetingMessage,
+  MeetingRoom,
+  MeetingSummary,
+  SendMeetingMessageResponse,
+} from '@devserver/shared';
+
+export interface MeetingRoomList {
+  items: SharedMeetingRoom[];
+  limits: {
+    openRooms: { count: number; max: number };
+    totalRooms: { count: number; max: number };
+  };
+}
+
+/** 정리본 조회 응답의 결정·미해결 항목(서버가 저장한 줄 단위 값, 본문만 쓴다) */
+export interface MeetingSummaryView extends Omit<SharedMeetingSummary, 'decisions' | 'openIssues'> {
+  decisions: { text?: string }[];
+  openIssues: { text?: string }[];
+}

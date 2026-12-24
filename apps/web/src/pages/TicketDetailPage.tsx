@@ -318,6 +318,7 @@ function PersonaSelect(props: { ticket: Ticket }): ReactNode {
 
 function Props(props: { ticket: Ticket }): ReactNode {
   const { ticket: t } = props;
+  const { projects } = useProjectScope();
   const rows: [string, ReactNode][] = [
     [ko.ticketDetail.status, STATUS_LABELS[t.status]],
     [ko.ticketDetail.wait, ko.tickets.waitingFor[t.waitingFor] ?? ko.ticketDetail.none],
@@ -345,6 +346,19 @@ function Props(props: { ticket: Ticket }): ReactNode {
     ],
     [ko.ticketDetail.origin, ko.tickets.origin[t.origin] ?? t.origin],
   ];
+  const slug = projects.find((x) => x.id === t.projectId)?.slug;
+  if (t.meeting && slug) {
+    const m = t.meeting;
+    rows.push([
+      ko.meeting.sourceLabel,
+      <Link
+        key="meeting"
+        to={`/p/${encodeURIComponent(slug)}/meetings/${encodeURIComponent(m.meetingKey)}?item=${encodeURIComponent(m.itemId)}`}
+      >
+        {ko.meeting.source(m.meetingKey, m.summaryVersion, m.itemNo)}
+      </Link>,
+    ]);
+  }
   if (t.type === 'subtask') {
     rows.push([
       ko.ticketDetail.persona,

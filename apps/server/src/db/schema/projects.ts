@@ -18,6 +18,7 @@ export const projects = sqliteTable('projects', {
   ticketPrefix: text('ticket_prefix').notNull(),
   slugReleased: integer('slug_released').notNull().default(0),
   nextTicketNo: integer('next_ticket_no').notNull().default(1),
+  nextMeetingNo: integer('next_meeting_no').notNull().default(1),
   name: text('name').notNull(),
   description: text('description').notNull().default(''),
   stack: text('stack', { enum: PROJECT_STACKS }).notNull(),

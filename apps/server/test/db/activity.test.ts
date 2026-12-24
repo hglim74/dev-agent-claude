@@ -257,6 +257,8 @@ describe('0001 마이그레이션', () => {
     const h = openDb({ file: ':memory:' });
     expect((await runMigrations(h, { migrationsFolder: dir })).applied).toEqual([first.tag]);
     const deps: RepoDeps = { db: h.db, clock: new FakeClock(), ids: new SequentialIdGen() };
+    // 0002가 더하는 열은 현재 Drizzle 스키마가 읽으므로, 이 시험은 0001까지만 적용하고 열을 직접 더해 둔다.
+    h.sqlite.exec('ALTER TABLE projects ADD COLUMN next_meeting_no INTEGER NOT NULL DEFAULT 1');
     const { ticket } = scene(deps);
     appendTicketEvent(deps, {
       ticketId: ticket.id,
@@ -273,7 +275,22 @@ describe('0001 마이그레이션', () => {
       "INSERT INTO plan_items (id, plan_id, seq, title, detail_json) VALUES ('pi', 'pl', 1, 'x', '{}')",
     );
     // 나머지 마이그레이션 적용(foreign_keys=OFF 구간에서 테이블 재작성)
-    expect((await runMigrations(h)).applied).toEqual(['0001_part2_activity']);
+    const second = journal[1]!;
+    fs.copyFileSync(
+      path.join(MIGRATIONS_DIR, `${second.tag}.sql`),
+      path.join(dir, `${second.tag}.sql`),
+    );
+    fs.writeFileSync(
+      path.join(dir, 'meta', '_journal.json'),
+      JSON.stringify({
+        version: '7',
+        dialect: 'sqlite',
+        entries: [first, second].map((e) => ({ ...e, version: '6', breakpoints: true })),
+      }),
+    );
+    expect((await runMigrations(h, { migrationsFolder: dir })).applied).toEqual([
+      '0001_part2_activity',
+    ]);
     expect(h.sqlite.pragma('foreign_keys', { simple: true })).toBe(1);
     expect(listTicketEvents(deps, ticket.id)).toHaveLength(1);
     expect(h.sqlite.prepare('SELECT count(*) c FROM plans').get()).toEqual({ c: 1 });

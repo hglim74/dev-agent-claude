@@ -10,5 +10,9 @@ export const qk = {
   ticket: (key: string) => ['tickets', 'detail', key] as const,
   ticketExtra: (key: string, what: string) => ['tickets', 'detail', key, what] as const,
   comments: (key: string) => ['comment', 'list', key] as const,
+  meetings: (project: string) => ['meeting', 'list', project] as const,
+  meeting: (project: string, id: string) => ['meeting', 'room', project, id] as const,
+  meetingMessages: (project: string, id: string) => ['meeting', 'messages', project, id] as const,
+  meetingSummary: (project: string, id: string) => ['meeting', 'summary', project, id] as const,
   systemStatus: ['system', 'status'] as const,
 };

@@ -9,6 +9,7 @@ import {
   type AddSubtaskRequest,
   type CreateTicketRequest,
   type TicketAction,
+  type TicketMeetingSource,
   type TicketListQuery,
   type UpdateTicketRequest,
 } from '@devserver/shared';
@@ -43,6 +44,7 @@ import {
   sortValueOf,
   updateTicket,
   getTicketBranch,
+  getTicketMeetingSource,
   type TicketFilter,
   type TicketPatch,
   type TicketRow,
@@ -80,6 +82,8 @@ export type TicketDetail = TicketSummaryDto &
     changeFiles: string[] | null;
     pause: null;
     incident: null;
+    /** 미팅 action item 확정으로 만든 티켓의 출처(04 2.7절). 그 밖의 티켓은 null */
+    meeting: TicketMeetingSource | null;
     allowedActions: TicketAction[];
   };
 
@@ -192,6 +196,7 @@ export class TicketService {
       changeFiles: t.changeFilesJson ? (JSON.parse(t.changeFilesJson) as string[]) : null,
       pause: null,
       incident: null,
+      meeting: getTicketMeetingSource(r, t.id) ?? null,
       allowedActions: this.allowedActions(t),
     };
   }
@@ -281,6 +286,8 @@ export class TicketService {
     input: CreateTicketRequest,
     userId: string,
     files: IncomingFile[] = [],
+    /** 생성 트랜잭션 안에서 실행할 후처리(예: 미팅 항목 연결). 던지면 티켓 생성도 함께 되돌린다. */
+    afterCreate?: (r: RepoDeps, t: TicketRow) => void,
   ): TicketDetail {
     const project = this.core.resolveProject(projectRef);
     this.core.assertWritable(project);
@@ -358,6 +365,7 @@ export class TicketService {
           toValue: 'open/none/-',
           userId,
         });
+        afterCreate?.(r, t);
         this.core.registerJob(r, t);
         return t;
       });
