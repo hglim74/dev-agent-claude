@@ -89,6 +89,7 @@ import type {
 import type { LimitCoordinator } from '../engine/limit-wait.js';
 import { detectLimit } from '../engine/limit-detect.js';
 import { readAiOutput } from '../engine/output-contract.js';
+import { makeSetupRunner } from '../engine/setup-runner.js';
 import type { ModuleLogger } from '../logging/index.js';
 import { portRangeOfSlot } from '../queue/test-ports.js';
 import {
@@ -363,13 +364,14 @@ export class IssueFlow {
    * 먼저 시작한 준비를 함께 기다려 "브랜치가 이미 있음"으로 실패하지 않는다(19 4.1절).
    */
   private ensureWorktree(
+    ctx: JobContext | null,
     ticket: TicketRow,
     project: ProjectRow,
     eff: EffectiveSettings,
   ): Promise<{ ok: true; path: string } | { ok: false; message: string }> {
     const running = this.wtInflight.get(ticket.id);
     if (running) return running;
-    const p = this.ensureWorktreeOnce(ticket, project, eff).finally(() =>
+    const p = this.ensureWorktreeOnce(ctx, ticket, project, eff).finally(() =>
       this.wtInflight.delete(ticket.id),
     );
     this.wtInflight.set(ticket.id, p);
@@ -377,6 +379,7 @@ export class IssueFlow {
   }
 
   private async ensureWorktreeOnce(
+    ctx: JobContext | null,
     ticket: TicketRow,
     project: ProjectRow,
     eff: EffectiveSettings,
@@ -384,10 +387,10 @@ export class IssueFlow {
     const parent = ticket.parentId ? getTicket(this.repo, ticket.parentId) : undefined;
     // 19 3절: 새 하위 티켓은 자기 브랜치·worktree 없이 메인 티켓의 worktree를 그대로 쓴다.
     if (parent && ticket.type === 'subtask' && !isLegacySubtask(this.repo, ticket)) {
-      return this.ensureWorktree(parent, project, eff);
+      return this.ensureWorktree(ctx, parent, project, eff);
     }
     if (parent) {
-      const pr = await this.ensureWorktree(parent, project, eff);
+      const pr = await this.ensureWorktree(ctx, parent, project, eff);
       if (!pr.ok) return pr;
     }
     const res = await createTicketWorktree(this.o.gitCtx, {
@@ -400,6 +403,13 @@ export class IssueFlow {
       defaultBranch: String(eff.values['git.defaultBranch'] ?? 'main'),
       ...(parent ? { parentKey: parent.key } : {}),
       copyFiles: (eff.values['worktreeCopyFiles'] as string[] | undefined) ?? [],
+      runSetup: makeSetupRunner({
+        spawner: this.o.spawner,
+        command: eff.values['setupCommand'],
+        timeoutMs: this.timeoutMs(eff),
+        env: buildClaudeEnv({ base: process.env, claudeEnv: {}, portSlot: ctx?.portSlot ?? null }),
+        ctx,
+      }),
     });
     return res.ok ? { ok: true, path: res.worktreePath } : { ok: false, message: res.message };
   }
@@ -580,7 +590,7 @@ export class IssueFlow {
     const readOnly = READ_ONLY_KINDS.includes(kind);
     let cwd = project.folderPath;
     if (!readOnly) {
-      const wt = await this.ensureWorktree(ticket, project, eff);
+      const wt = await this.ensureWorktree(ctx, ticket, project, eff);
       if (!wt.ok) return this.fail(`worktree 준비 실패: ${wt.message}`);
       cwd = wt.path;
       const stashFail = await this.stashLeftoverForSubtask(ticket, kind, cwd);
@@ -1048,7 +1058,7 @@ export class IssueFlow {
     const project = ticket ? getProject(repo, ticket.projectId) : undefined;
     if (!ticket || !project) return this.fail('티켓 또는 프로젝트를 찾을 수 없음');
     const eff = this.settings(project, ticket);
-    const wt = await this.ensureWorktree(ticket, project, eff);
+    const wt = await this.ensureWorktree(ctx, ticket, project, eff);
     if (!wt.ok) return this.fail(`worktree 준비 실패: ${wt.message}`);
     const git = this.o.gitCtx.git;
     const defaultBranch = String(eff.values['git.defaultBranch'] ?? 'main');
@@ -1399,7 +1409,7 @@ export class IssueFlow {
     const project = child ? getProject(repo, child.projectId) : undefined;
     if (!child || !parent || !project) return this.fail('티켓 또는 프로젝트를 찾을 수 없음');
     const eff = this.settings(project, child);
-    const parentWt = await this.ensureWorktree(parent, project, eff);
+    const parentWt = await this.ensureWorktree(ctx, parent, project, eff);
     if (!parentWt.ok) return this.fail(`상위 worktree 준비 실패: ${parentWt.message}`);
     const childBranch = getTicketBranch(repo, child.id);
     if (!childBranch) return this.fail('하위 브랜치 기록이 없음');

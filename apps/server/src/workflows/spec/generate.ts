@@ -10,6 +10,8 @@ import {
   type SpecPlanDocument,
 } from '@devserver/shared';
 import type { AiAdapter } from '../../adapters/ai/claude-adapter.js';
+import { buildClaudeEnv } from '../../adapters/ai/build-claude-args.js';
+import type { Spawner } from '../../adapters/process/spawn.js';
 import { loadEffectiveSettings, snapshotEffective } from '../../config/index.js';
 import type { EffectiveSettings } from '../../config/merge.js';
 import {
@@ -57,6 +59,7 @@ import type {
 import type { LimitCoordinator } from '../../engine/limit-wait.js';
 import { detectLimit } from '../../engine/limit-detect.js';
 import { readAiOutput, type ContractError } from '../../engine/output-contract.js';
+import { makeSetupRunner } from '../../engine/setup-runner.js';
 import { assignPersona } from '../../engine/persona/assign.js';
 import { decideNext } from '../../engine/retry.js';
 import type { ModuleLogger } from '../../logging/index.js';
@@ -90,6 +93,8 @@ export interface SpecFlowOptions {
   core: TicketCore;
   ai: AiAdapter;
   gitCtx: GitContext;
+  /** 새 worktree의 `setupCommand` 실행용. 없으면 setup을 건너뛴다 */
+  spawner?: Spawner;
   dataRoot: string;
   homeDir: string;
   log: ModuleLogger;
@@ -225,6 +230,7 @@ export class SpecFlow {
   }
 
   private async ensureWorktree(
+    ctx: JobContext,
     ticket: TicketRow,
     project: ProjectRow,
     eff: EffectiveSettings,
@@ -238,6 +244,17 @@ export class SpecFlow {
       ticketId: ticket.id,
       defaultBranch: String(eff.values['git.defaultBranch'] ?? 'main'),
       copyFiles: (eff.values['worktreeCopyFiles'] as string[] | undefined) ?? [],
+      ...(this.o.spawner
+        ? {
+            runSetup: makeSetupRunner({
+              spawner: this.o.spawner,
+              command: eff.values['setupCommand'],
+              timeoutMs: Math.max(1, Number(eff.values['commandTimeoutMinutes'] ?? 30)) * 60_000,
+              env: buildClaudeEnv({ base: process.env, claudeEnv: {}, portSlot: ctx.portSlot }),
+              ctx,
+            }),
+          }
+        : {}),
     });
     return res.ok ? { ok: true, path: res.worktreePath } : { ok: false, message: res.message };
   }
@@ -730,7 +747,7 @@ export class SpecFlow {
       if (!moved) return this.fail('작업 배정 전이가 거부됨');
     }
     const eff = this.settings(project, ticket);
-    const wt = await this.ensureWorktree(ticket, project, eff);
+    const wt = await this.ensureWorktree(ctx, ticket, project, eff);
     if (!wt.ok) return this.fail(`worktree 준비 실패: ${wt.message}`);
     const cwd = wt.path;
     let consumeAnswer = true;
@@ -877,7 +894,7 @@ export class SpecFlow {
       this.pending.set(job.id, { kind: 'reviewed', skipped: true, impacts: [] });
       return { status: 'succeeded' };
     }
-    const wt = await this.ensureWorktree(ticket, project, eff);
+    const wt = await this.ensureWorktree(ctx, ticket, project, eff);
     if (!wt.ok) return this.fail(`worktree 준비 실패: ${wt.message}`);
     const cwd = wt.path;
     const impacts: unknown[] = [];

@@ -443,6 +443,63 @@ describe('이슈 처리 흐름(05 5절) [FR-WF-1·2·7·10~14]', { timeout: 60_0
       ).toBe(true);
     });
   });
+
+  it('새 worktree를 만들면 setupCommand를 한 번 실행한 뒤 검증한다(09 4.1절 6번)', async () => {
+    await withEnv(async (e) => {
+      const setupLog = path.join(e.root, 'setup.log');
+      const marker = path.join(e.root, 'deps-ready');
+      const project = { scope: 'project' as const, projectId: e.projectId };
+      setSetting(e.repo, project, 'setupCommand', `pwd >> '${setupLog}' && touch '${marker}'`);
+      setSetting(e.repo, project, 'verifyCommand', `test -f src/a.txt && test -f '${marker}'`);
+      e.scenario([
+        { match: { jobKind: 'analyze' }, result: e.out('analyze', analysis('no_change')) },
+        { match: { jobKind: 'impl_plan' }, result: e.out('plan', plan) },
+        {
+          match: { jobKind: 'implement' },
+          writeFiles: { 'src/a.txt': 'a\n' },
+          result: e.out('impl1', impl),
+        },
+      ]);
+      const t = e.mkTicket();
+      await e.until(
+        () =>
+          listSubtasks(e.repo, t.id).some((s) =>
+            listJobsByTicket(e.repo, s.id).some(
+              (j) => j.kind === 'implement' && j.state === 'succeeded',
+            ),
+          ),
+        '첫 하위 티켓 구현 run',
+      );
+      const wt = getTicketBranch(e.repo, t.id)?.worktreePath as string;
+      expect(fs.readFileSync(setupLog, 'utf8').trim().split('\n')).toEqual([fs.realpathSync(wt)]);
+    });
+  });
+
+  it('setupCommand가 실패하면 만든 worktree를 되돌리고 구현을 실패로 판정한다', async () => {
+    await withEnv(async (e) => {
+      const project = { scope: 'project' as const, projectId: e.projectId };
+      setSetting(e.repo, project, 'maxRetries', 0);
+      setSetting(e.repo, project, 'setupCommand', 'echo 의존성 설치 실패 >&2; exit 3');
+      e.scenario([
+        { match: { jobKind: 'analyze' }, result: e.out('analyze', analysis('no_change')) },
+        { match: { jobKind: 'impl_plan' }, result: e.out('plan', plan) },
+      ]);
+      const t = e.mkTicket();
+      await e.until(
+        () =>
+          listSubtasks(e.repo, t.id).some((s) =>
+            listJobsByTicket(e.repo, s.id).some(
+              (j) => j.kind === 'implement' && j.state === 'failed',
+            ),
+          ),
+        '하위 티켓 구현 실패',
+      );
+      expect(e.callKinds()).not.toContain('implement');
+      expect(getTicketBranch(e.repo, t.id)).toBeUndefined();
+      expect(fs.existsSync(path.join(e.root, 'data', 'worktrees', 'shop', t.key))).toBe(false);
+      expect(git(e.dir, 'branch', '--format=%(refname:short)')).not.toContain(`ticket/${t.key}`);
+    });
+  });
 });
 
 // Step 45: 하위 티켓 병렬·`merge_sub`(TS-PAR, ERR-PAR-1, ACC-AGT-1).

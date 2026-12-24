@@ -353,6 +353,7 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
             core,
             ai: o.ai,
             gitCtx: { git, mutex: new ProjectGitMutex(), paused: new PausedWorktrees(), repo },
+            spawner,
             dataRoot: env.DATA_ROOT,
             homeDir,
             log: serverLog.module('workflows'),

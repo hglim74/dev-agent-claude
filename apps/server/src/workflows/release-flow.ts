@@ -63,6 +63,7 @@ import {
   resolveDefaultBasePoint,
   type GitContext,
 } from '../engine/git/index.js';
+import { makeSetupRunner } from '../engine/setup-runner.js';
 import {
   applyLockfileVersion,
   applyVersionText,
@@ -640,6 +641,7 @@ export class ReleaseFlow {
   }
 
   private async ensureWorktree(
+    ctx: JobContext,
     ticket: TicketRow,
     project: ProjectRow,
     eff: EffectiveSettings,
@@ -653,6 +655,18 @@ export class ReleaseFlow {
       ticketId: ticket.id,
       defaultBranch: String(eff.values['git.defaultBranch'] ?? 'main'),
       copyFiles: (eff.values['worktreeCopyFiles'] as string[] | undefined) ?? [],
+      // 10 9절: setupCommand에는 서명 값을 주지 않는다.
+      runSetup: makeSetupRunner({
+        spawner: this.o.spawner,
+        command: eff.values['setupCommand'],
+        timeoutMs: this.timeoutMs(eff),
+        env: buildDeployEnv({
+          base: this.o.baseEnv ?? process.env,
+          portSlot: ctx.portSlot,
+          signing: null,
+        }),
+        ctx,
+      }),
     });
     return res.ok ? { ok: true, path: res.worktreePath } : { ok: false, message: res.message };
   }
@@ -705,7 +719,7 @@ export class ReleaseFlow {
       return this.fail(`사전 점검 실패:\n${problems.map((p) => `- ${p}`).join('\n')}`);
     }
     const eff = this.settings(project, ticket);
-    const wt = await this.ensureWorktree(ticket, project, eff);
+    const wt = await this.ensureWorktree(ctx, ticket, project, eff);
     if (!wt.ok) return this.fail(`worktree 준비 실패: ${wt.message}`);
     const git = this.o.gitCtx.git;
     const cwd = wt.path;
@@ -809,7 +823,7 @@ export class ReleaseFlow {
     if (!rel.tagName || !rel.tagCommitSha) return this.fail('버전 태그가 없습니다');
     const config = parseConfig(rel.configJson);
     const eff = this.settings(project, ticket);
-    const wt = await this.ensureWorktree(ticket, project, eff);
+    const wt = await this.ensureWorktree(ctx, ticket, project, eff);
     if (!wt.ok) return this.fail(`worktree 준비 실패: ${wt.message}`);
     const cwd = wt.path;
     const git = this.o.gitCtx.git;
@@ -938,7 +952,7 @@ export class ReleaseFlow {
     if (!rel.tagName || !rel.tagCommitSha) return this.fail('버전 태그가 없습니다');
     const config = parseConfig(rel.configJson);
     const eff = this.settings(project, ticket);
-    const wt = await this.ensureWorktree(ticket, project, eff);
+    const wt = await this.ensureWorktree(ctx, ticket, project, eff);
     if (!wt.ok) return this.fail(`worktree 준비 실패: ${wt.message}`);
     const cwd = wt.path;
     // PIN-1: 시험 직전 HEAD = 태그 = T, 깨끗한 worktree
@@ -1176,7 +1190,7 @@ export class ReleaseFlow {
       return this.fail(denied);
     }
     const eff = this.settings(project, ticket);
-    const wt = await this.ensureWorktree(ticket, project, eff);
+    const wt = await this.ensureWorktree(ctx, ticket, project, eff);
     if (!wt.ok) return this.fail(`worktree 준비 실패: ${wt.message}`);
     const git = this.o.gitCtx.git;
     // PIN-4: 로컬 태그 = T, `ticket/<키>`가 T를 포함
