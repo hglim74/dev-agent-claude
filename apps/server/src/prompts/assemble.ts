@@ -1,4 +1,9 @@
-import type { AiJobKind, Persona } from '@devserver/shared';
+import {
+  MEETING_PERSONAS,
+  type AiJobKind,
+  type MeetingRole,
+  type Persona,
+} from '@devserver/shared';
 import { loadPersonaInstruction, personaLabel } from './personas.js';
 import { renderTemplate } from './render.js';
 import {
@@ -10,6 +15,9 @@ import {
   INCIDENT_IMPL_PLAN_EXTRA,
   INCIDENT_INPUT_WARNING,
   KIND_BODIES,
+  MEETING_HEADER_TEMPLATE,
+  MEETING_REPLY_OUTPUT_GUIDE,
+  MEETING_TRIGGER_TEMPLATE,
   OUTPUT_GUIDE,
   PROJECT_ROLE_TEMPLATE,
   RESUME_PORT_LINE,
@@ -188,4 +196,65 @@ export function assembleResumePrompt(input: ResumePromptInput): string {
     portEnd: input.portEnd,
   });
   return `${body.replace(/\n{3,}/g, '\n\n').trimEnd()}\n${port}\n`;
+}
+
+export interface MeetingReplyPromptInput {
+  projectName: string;
+  roomKey: string;
+  roomTitle: string;
+  role: MeetingRole;
+  /** `personas.meeting_*.instructions`. 빈 값이면 블록 생략 */
+  projectPersonaInstruction?: string | null;
+  /** 안건·프로젝트 요약·티켓 요약·관련 spec 발췌·대화 이력(23 5.1절). 호출자가 한도 안으로 줄여 만든 문자열 */
+  context: string;
+  /** 맥락을 줄였으면 true */
+  trimmed?: boolean;
+  /** 같은 관리자 발언에 대한 앞선 역할의 최신 응답. 비어 있으면 블록 생략 */
+  priorReplies?: readonly { role: MeetingRole; status: string; body?: string | null }[];
+  trigger: { seq: number; body: string };
+  /** 페르소나 지시문 디렉터리(시험용) */
+  personaDir?: string;
+}
+
+/** `meeting_reply` 프롬프트(08 13.3절): 머리말 + 역할 + 프로젝트 역할 지침 + 미팅 맥락 + 앞선 역할 응답 + 출력 지침. */
+export function assembleMeetingReplyPrompt(input: MeetingReplyPromptInput): string {
+  const persona = MEETING_PERSONAS[input.role];
+  const parts: string[] = [];
+  parts.push(
+    renderTemplate(MEETING_HEADER_TEMPLATE, {
+      projectName: input.projectName,
+      roomKey: input.roomKey,
+      roomTitle: input.roomTitle,
+    }),
+  );
+  parts.push(
+    renderTemplate(ROLE_TEMPLATE, {
+      personaName: `미팅 ${persona.label}`,
+      personaInstruction: loadPersonaInstruction(persona.id, input.personaDir),
+    }),
+  );
+  const extra = input.projectPersonaInstruction?.trim();
+  if (extra)
+    parts.push(renderTemplate(PROJECT_ROLE_TEMPLATE, { projectPersonaInstruction: extra }));
+
+  const trimmedLine = input.trimmed ? '(맥락 일부 생략)\n' : '';
+  parts.push(
+    `[미팅 맥락]\n${trimmedLine}${input.context}\n\n${renderTemplate(MEETING_TRIGGER_TEMPLATE, {
+      triggerSeq: input.trigger.seq,
+      triggerBody: input.trigger.body,
+    })}`,
+  );
+
+  const prior = input.priorReplies ?? [];
+  if (prior.length > 0) {
+    const lines = prior.map((r) => {
+      const label = MEETING_PERSONAS[r.role].label;
+      // 받은 텍스트가 없는 응답은 본문 없이 "응답 없음"으로 전달한다(08 13.2절)
+      const body = r.body?.trim() ? r.body : '응답 없음';
+      return `${label}(${r.role}, ${r.status}):\n${body}`;
+    });
+    parts.push(`[앞선 역할 응답]\n${lines.join('\n\n')}`);
+  }
+  parts.push(`[출력 지침]\n${MEETING_REPLY_OUTPUT_GUIDE}`);
+  return `${parts.join('\n\n')}\n`;
 }
