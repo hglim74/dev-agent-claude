@@ -25,6 +25,7 @@ export const API_ERROR_STATUS = {
   reauth_required: 403,
   reauth_failed: 403,
   not_editable: 403,
+  forbidden: 403,
   not_found: 404,
   file_missing: 404,
   commit_not_found: 404,

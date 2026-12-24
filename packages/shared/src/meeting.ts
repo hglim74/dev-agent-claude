@@ -208,3 +208,12 @@ export interface ApproveItemsResponse {
   skippedCount: number;
   failedCount: number;
 }
+
+/** 티켓 상세의 "미팅 출처"(04 2.7절): 미팅 키·정리본 버전·항목 번호와 링크 대상 ID */
+export interface TicketMeetingSource {
+  meetingId: string;
+  meetingKey: string;
+  summaryVersion: number;
+  itemNo: number;
+  itemId: string;
+}

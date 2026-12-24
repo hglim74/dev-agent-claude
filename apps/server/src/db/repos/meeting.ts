@@ -433,3 +433,41 @@ export function recordActionItemError(
     .returning()
     .get();
 }
+
+/** 티켓 → 미팅 출처 조회(04 2.7절). 미팅 항목으로 만든 티켓이 아니면 undefined */
+export function getTicketMeetingSource(
+  deps: RepoDeps,
+  ticketId: string,
+):
+  | {
+      meetingId: string;
+      meetingKey: string;
+      summaryVersion: number;
+      itemNo: number;
+      itemId: string;
+    }
+  | undefined {
+  return deps.db
+    .select({
+      meetingId: meetingRooms.id,
+      meetingKey: meetingRooms.key,
+      summaryVersion: meetingSummaries.version,
+      itemNo: meetingActionItems.itemNo,
+      itemId: meetingActionItems.id,
+    })
+    .from(meetingActionItems)
+    .innerJoin(meetingRooms, eq(meetingRooms.id, meetingActionItems.roomId))
+    .innerJoin(meetingSummaries, eq(meetingSummaries.id, meetingActionItems.summaryId))
+    .where(eq(meetingActionItems.ticketId, ticketId))
+    .get();
+}
+
+/** 방의 가장 최근 정리본(없으면 undefined) */
+export function getLatestMeetingSummary(deps: RepoDeps, roomId: string) {
+  return deps.db
+    .select()
+    .from(meetingSummaries)
+    .where(eq(meetingSummaries.roomId, roomId))
+    .orderBy(desc(meetingSummaries.version))
+    .get();
+}

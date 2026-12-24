@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
+import { eq } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   MEETING_LIMITS,
@@ -7,7 +8,10 @@ import {
   MEETING_ROLES,
   MeetingReplyOutputSchema,
   MeetingSummaryOutputSchema,
+  validateMeetingItemInput,
   type MeetingActionItem,
+  type MeetingItemInput,
+  type MeetingItemTicketType,
   type MeetingMessage,
   type MeetingRole,
   type MeetingRoom,
@@ -28,6 +32,10 @@ import {
   getMeetingMessage,
   getMeetingRoom,
   getMeetingRun,
+  getActionItem,
+  getLatestMeetingSummary,
+  linkActionItemToTicket,
+  recordActionItemError,
   getMessageOfRun,
   getProject,
   listActionItems,
@@ -46,6 +54,7 @@ import {
   type ProjectRow,
   type RepoDeps,
 } from '../db/repos/index.js';
+import { meetingSummaries } from '../db/schema/index.js';
 import { detectLimit } from '../engine/limit-detect.js';
 import { classifyEnvError, type EnvErrorInfo } from '../engine/env-errors.js';
 import { judgeRun, type JudgeResult } from '../engine/judge.js';
@@ -57,6 +66,7 @@ import { missingMeetingPersonaFiles } from '../prompts/personas.js';
 import { MEETING_HEADER_TEMPLATE } from '../prompts/templates.js';
 import { renderTemplate } from '../prompts/render.js';
 import { svcError } from './errors.js';
+import type { TicketService } from './ticket-service.js';
 
 // 23 미팅룸·08 13절: 방 생성, 관리자 발언 저장 → `meeting_reply` run 등록 → 역할 응답·정리 결과 저장 → 이벤트 발행.
 // - run은 `meeting_runs`에 쌓이고(jobs가 아님, 08 13.1절) 같은 방은 한 번에 1개씩 순차로 실행한다(13.4절).
@@ -104,9 +114,26 @@ export interface MeetingServiceOptions {
   /** 사용량 한도 감지(08 8.1절). 운영에서는 `limit_events` 기록을 잇는다 */
   onLimitReached?: (info: { projectId: string; runId: string; sourceText: string | null }) => void;
   personaDir?: string;
+  /** action item 확정으로 티켓을 만들 때 쓰는 기존 티켓 서비스(없으면 확정을 거부한다) */
+  tickets?: TicketService;
   /** false면 발언 저장 후 자동으로 실행하지 않는다(`runRoom`을 직접 부른다). 기본 true */
   autoStart?: boolean;
 }
+
+/** 확정 요청자. 관리자 웹 세션만 `admin`이고 AI·그 밖의 경로는 확정할 수 없다(23 7.1절) */
+export interface ConfirmActor {
+  kind: 'admin' | 'user' | 'ai' | 'system';
+  userId: string | null;
+}
+
+export interface ConfirmItemResult {
+  itemId: string;
+  ticketId: string;
+  ticketKey: string;
+}
+
+type ActionPriority = MeetingActionItemRow['suggestedPriority'];
+const CONFIRM_DESCRIPTION_MAX = 50_000;
 
 export interface PostMessageInput {
   body: string;
@@ -290,6 +317,212 @@ export class MeetingService {
       return dto;
     } catch (err) {
       throw this.mapRepoError(err);
+    }
+  }
+
+  // ---- action item 확정 ----
+
+  /**
+   * 관리자가 action item을 확정해 티켓을 만든다(23 7절·04 2.7절). 기존 `TicketService.create`를 그대로 쓰고,
+   * 항목 연결은 같은 트랜잭션에서 한다(연결 실패 시 티켓도 만들어지지 않아 고아 티켓이 없다).
+   */
+  confirmActionItem(
+    itemId: string,
+    actor: ConfirmActor,
+    edit: Omit<MeetingItemInput, 'itemId'> = {},
+  ): ConfirmItemResult {
+    if (actor.kind !== 'admin' || !actor.userId) {
+      this.o.log.warn(
+        'meeting.confirm_denied',
+        '관리자가 아닌 경로의 action item 확정을 거부했습니다.',
+        {
+          itemId,
+          actorKind: actor.kind,
+        },
+      );
+      throw svcError('forbidden', 'action item은 관리자만 확정할 수 있습니다.');
+    }
+    const userId = actor.userId;
+    const tickets = this.o.tickets;
+    if (!tickets) throw svcError('state_conflict', '티켓 서비스가 연결되어 있지 않습니다.');
+    const item = getActionItem(this.o.repo, itemId);
+    if (!item) throw svcError('not_found', 'action item을 찾을 수 없습니다.');
+    const room = getMeetingRoom(this.o.repo, item.roomId);
+    if (!room) throw svcError('not_found', '미팅룸을 찾을 수 없습니다.');
+    if (item.state === 'linked' || item.ticketId) {
+      throw svcError('already_linked', '이미 티켓에 연결된 항목입니다.');
+    }
+    if (item.state !== 'candidate') {
+      throw svcError('state_conflict', '제외된 항목은 먼저 복원해야 확정할 수 있습니다.');
+    }
+    const issues = validateMeetingItemInput({ itemId, ...edit });
+    if (issues.length > 0) {
+      throw svcError('validation_failed', 'action item 값이 올바르지 않습니다.', {
+        details: issues,
+      });
+    }
+    const title = (edit.title ?? item.title).trim();
+    const type = (edit.type ?? item.suggestedType ?? 'enhancement') as MeetingItemTicketType;
+    const priority = (edit.priority ?? item.suggestedPriority) as ActionPriority;
+    const summary = getLatestMeetingSummary(this.o.repo, room.id);
+    const version = this.summaryVersionOf(item.summaryId) ?? summary?.version ?? 1;
+    const description = this.buildTicketDescription(
+      room,
+      item,
+      edit.description ?? item.description,
+      version,
+    );
+    const approved = { title, description: edit.description ?? item.description, type, priority };
+    let created: { id: string; key: string };
+    try {
+      const detail = tickets.create(
+        room.projectId,
+        {
+          type,
+          title,
+          description,
+          priority,
+          labels: [],
+          dependsOn: [],
+          relates: [],
+          stopAfterPlan: false,
+          alwaysApproveSpec: false,
+        },
+        userId,
+        [],
+        (r, t) => {
+          const linked = linkActionItemToTicket(r, {
+            itemId,
+            ticketId: t.id,
+            approved,
+            linkedBy: userId,
+          });
+          if (!linked.ok) {
+            throw svcError(
+              linked.reason === 'already_linked' ? 'already_linked' : 'state_conflict',
+              linked.reason === 'already_linked'
+                ? '이미 티켓에 연결된 항목입니다.'
+                : '확정할 수 없는 항목입니다.',
+            );
+          }
+          tickets.core.systemComment(r, t.id, `미팅 ${room.key}에서 생성`, 'note', {
+            event: 'meeting_created',
+            meetingKey: room.key,
+            summaryVersion: version,
+            itemNo: item.itemNo,
+          });
+        },
+      );
+      created = { id: detail.id, key: detail.key };
+    } catch (err) {
+      // 생성 실패는 항목에 사유를 남기고 candidate로 둔다(23 MTG-F9). 이미 연결된 경우는 기록하지 않는다.
+      const code = err instanceof Error && 'code' in err ? (err as { code: string }).code : '';
+      if (code !== 'already_linked' && code !== 'forbidden') {
+        this.o.log.error('meeting.confirm_failed', '티켓 생성에 실패했습니다.', { err, itemId });
+        try {
+          recordActionItemError(
+            this.o.repo,
+            itemId,
+            err instanceof Error ? err.message.slice(0, 500) : '티켓 생성 실패',
+          );
+        } catch (e2) {
+          this.o.log.error(
+            'meeting.confirm_error_record_failed',
+            '실패 사유를 기록하지 못했습니다.',
+            {
+              err: e2,
+              itemId,
+            },
+          );
+        }
+      }
+      throw err;
+    }
+    this.announceTicketCreated(room, created.key);
+    return { itemId, ticketId: created.id, ticketKey: created.key };
+  }
+
+  private summaryVersionOf(summaryId: string): number | null {
+    const row = this.o.repo.db
+      .select({ version: meetingSummaries.version })
+      .from(meetingSummaries)
+      .where(eq(meetingSummaries.id, summaryId))
+      .get();
+    return row?.version ?? null;
+  }
+
+  /** 설명 초안: 항목 설명 → 결정사항 → 미결 쟁점 → 근거 발언 → 출처 줄. 50,000자를 넘으면 앞쪽 근거부터 줄인다 */
+  private buildTicketDescription(
+    room: MeetingRoomRow,
+    item: MeetingActionItemRow,
+    body: string,
+    version: number,
+  ): string {
+    const footer = `\n\n---\n미팅 ${room.key} · v${version} · 항목 ${item.itemNo}`;
+    const summaryRow = this.o.repo.db
+      .select()
+      .from(meetingSummaries)
+      .where(eq(meetingSummaries.id, item.summaryId))
+      .get();
+    const lines = (json: string | undefined): string[] => {
+      if (!json) return [];
+      try {
+        return (JSON.parse(json) as { text?: unknown }[])
+          .map((d) => (typeof d.text === 'string' ? `- ${d.text}` : ''))
+          .filter(Boolean);
+      } catch {
+        return [];
+      }
+    };
+    const decisions = lines(summaryRow?.decisionsJson);
+    const open = lines(summaryRow?.openIssuesJson);
+    let evidence: (number | string)[] = [];
+    try {
+      evidence = (JSON.parse(item.evidenceJson) as unknown[]).filter(
+        (n): n is number | string => typeof n === 'number' || typeof n === 'string',
+      );
+    } catch {
+      evidence = [];
+    }
+    const sections = [
+      decisions.length > 0 ? `## 관련 결정사항\n${decisions.join('\n')}` : '',
+      open.length > 0 ? `## 관련 미결 쟁점\n${open.join('\n')}` : '',
+      evidence.length > 0
+        ? `## 근거 발언\n${evidence.map((n) => `- ${room.key} #${n}`).join('\n')}`
+        : '',
+    ].filter(Boolean);
+    const join = (b: string, secs: string[]): string =>
+      `${[b, ...secs].filter((x) => x !== '').join('\n\n')}${footer}`;
+    let text = join(body, sections);
+    // 넘치면 근거 발언 → 미결 쟁점 → 결정사항 순으로 버리고, 그래도 넘으면 항목 설명을 자른다.
+    for (
+      let drop = 1;
+      [...text].length > CONFIRM_DESCRIPTION_MAX && drop <= sections.length;
+      drop++
+    ) {
+      text = join(body, sections.slice(0, sections.length - drop));
+    }
+    if ([...text].length > CONFIRM_DESCRIPTION_MAX) {
+      const room2 = CONFIRM_DESCRIPTION_MAX - [...footer].length - '\n(잘림)'.length;
+      text = `${[...body].slice(0, Math.max(0, room2)).join('')}\n(잘림)${footer}`;
+    }
+    return text;
+  }
+
+  /** 미팅룸에 "SHOP-31 생성" 시스템 발언을 남긴다. 실패해도 이미 만든 티켓은 유지한다 */
+  private announceTicketCreated(room: MeetingRoomRow, ticketKey: string): void {
+    try {
+      const msg = appendMeetingMessage(this.o.repo, {
+        roomId: room.id,
+        speaker: 'system',
+        body: `${ticketKey} 생성`,
+      });
+      this.publishMessage('meeting.message.created', msg);
+    } catch (err) {
+      this.o.log.warn('meeting.confirm_announce_failed', '시스템 발언을 남기지 못했습니다.', {
+        err,
+        roomId: room.id,
+      });
     }
   }
 
