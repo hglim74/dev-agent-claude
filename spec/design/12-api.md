@@ -950,7 +950,7 @@ Idempotency-Key: 0d9c5e1a-...
 | 메서드·경로 | 권한 | 요청 → 응답 | 주요 오류 |
 |---|---|---|---|
 | `GET /projects/{project}/meetings/{meeting}/items/{item}` | 관리자 | → `MeetingActionItem`(연결 티켓의 현재 상태 포함) | — |
-| `POST /projects/{project}/meetings/{meeting}/items/preview` | 관리자 | 승인 확인 화면용. `{items: [ItemInput]}` → `{items: [{itemId, ok, ticketDraft: {type, title, description, priority} \| null, errors: [{path, message}], warnings: [{code: 'duplicate_title', ticketKey, message}], linkedTicketKey}]}`. 아무것도 쓰지 않는다. `ticketDraft.description`은 항목 설명·관련 결정사항·관련 미결 쟁점·근거 발언 링크·미팅 연결 문구를 합친 초안(23 7.2절) | `404 not_found`(방에 없는 `itemId`) |
+| `POST /projects/{project}/meetings/{meeting}/items/preview` | 관리자 | 승인 확인 화면용. `{items: [ItemInput]}` → `{items: [{itemId, ok, ticketDraft: {type, title, description, priority} \| null, errors: [{path, message}], warnings: [{code: 'duplicate_title', ticketKey, message}], linkedTicketKey}]}`. 아무것도 쓰지 않는다. `ticketDraft.description`은 항목 설명·관련 결정사항·관련 미결 쟁점·근거 발언 링크·미팅 출처 문구를 합친 초안(23 7.2절) | `404 not_found`(방에 없는 `itemId`) |
 | `POST /projects/{project}/meetings/{meeting}/items/approve` ⓘ | 관리자 | "티켓 만들기". `{items: [ItemInput](1~10개)}` → `200 {results: [ItemResult], createdCount, skippedCount, failedCount}`. 항목마다 별도 트랜잭션이며 한 항목의 실패가 다른 항목에 영향을 주지 않는다(MTG-F3·F9) | `400 validation_failed`(선택 0개 등), `404 not_found`, `409 project_not_active`·`project_read_only`(MTG-F10) |
 | `POST /projects/{project}/meetings/{meeting}/items/{item}/dismiss` | 관리자 | "제외"(거부). → `MeetingActionItem`(`dismissed`). 이미 `dismissed`면 `200`으로 같은 값을 돌려준다 | `409 meeting_item_linked` |
 | `POST /projects/{project}/meetings/{meeting}/items/{item}/restore` | 관리자 | 제외 되돌리기(MTG-G6). → `MeetingActionItem`(`candidate`). 이미 `candidate`면 `200` | `409 meeting_item_linked` |
