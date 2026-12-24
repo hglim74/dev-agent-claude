@@ -360,6 +360,7 @@ task/
 ```bash
 npm ci                       # 의존성 설치(Node 22 이상)
 npm run verify               # lint + typecheck + 단위 시험 + 통합 시험(모든 변경의 기본 검증)
+npm test                     # 단위 시험 + 통합 시험(서버가 이 저장소 티켓을 머지할 때 쓰는 testCommand)
 npm run build                # shared → server → web 운영 빌드(서버 dist에는 test/ 코드가 들어가지 않음)
 npm run test:e2e             # Playwright E2E(가짜 claude·gh·Play 서버, 실제 외부 호출 없음)
 npm run seed:load [DB경로]   # 기준 부하 데이터(프로젝트 50·티켓 10,000·코멘트 200,000·run 20,000)를 새 DB 파일에 생성

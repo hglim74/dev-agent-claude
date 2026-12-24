@@ -15,6 +15,7 @@
     "lint": "eslint . && prettier --check .",
     "format": "prettier --write .",
     "typecheck": "tsc --noEmit -p apps/server && tsc --noEmit -p apps/web && tsc --noEmit -p packages/shared && tsc --noEmit -p apps/web/e2e",
+    "test": "npm run test:unit && npm run test:int",
     "test:unit": "vitest run --project unit --passWithNoTests",
     "test:int": "vitest run --project int --passWithNoTests",
     "test:e2e": "npm run test:e2e -w apps/web",
