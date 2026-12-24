@@ -142,9 +142,37 @@ export function judgeRun(i: JudgeInput): JudgeResult {
   return { verdict: 'succeeded', reason: '성공', consumesRetry: false };
 }
 
+// bash: `x: command not found`, dash(`sh -c`, npm 스크립트): `sh: 1: x: not found`
 const MISSING_CMD_RE =
-  /(?:^|\n)[^\n]*?([\w./+-]+): (?:command not found|No such file or directory)/;
+  /(?:^|\n)[^\n]*?([\w./+-]+): (?:command not found|not found|No such file or directory)/;
 const NO_EXEC_RE = /(?:^|\n)[^\n]*?([\w./+-]+): Permission denied/;
+/** 보통 프로젝트 의존성(`node_modules/.bin`)으로 설치되는 도구 */
+const LOCAL_DEP_TOOLS = new Set([
+  'eslint',
+  'prettier',
+  'tsc',
+  'vitest',
+  'jest',
+  'vite',
+  'next',
+  'playwright',
+  'tsx',
+  'ts-node',
+  'mocha',
+  'webpack',
+  'rollup',
+  'esbuild',
+  'turbo',
+  'nx',
+]);
+/** npm 스크립트 실행 머리줄(`> pkg@1.0.0 lint`) */
+const NPM_SCRIPT_RE = /(?:^|\n)> [^\n]*@[^\n]* /;
+
+/** 없는 명령이 서버 도구가 아니라 설치되지 않은 프로젝트 의존성으로 보이는가 */
+function looksLikeMissingDeps(cmd: string | undefined, tail: string): boolean {
+  if (cmd && LOCAL_DEP_TOOLS.has(cmd.slice(cmd.lastIndexOf('/') + 1))) return true;
+  return tail.includes('node_modules') || NPM_SCRIPT_RE.test(tail);
+}
 
 /**
  * 검증 명령을 실행조차 못 했는가(bash의 127 명령 없음·126 실행 불가). 아니면 null.
@@ -153,7 +181,10 @@ const NO_EXEC_RE = /(?:^|\n)[^\n]*?([\w./+-]+): Permission denied/;
 export function verifyUnavailableReason(exitCode: number | null, tail: string): string | null {
   if (exitCode === 127) {
     const cmd = MISSING_CMD_RE.exec(tail)?.[1];
-    return `검증 명령을 실행할 수 없음: ${cmd ?? '명령'}을(를) 찾을 수 없습니다(종료 코드 127). 서버 PATH에 도구를 설치한 뒤 재시도하세요.`;
+    const head = `검증 명령을 실행할 수 없음: ${cmd ?? '명령'}을(를) 찾을 수 없습니다(종료 코드 127).`;
+    return looksLikeMissingDeps(cmd, tail)
+      ? `${head} 프로젝트 의존성이 설치되지 않았을 수 있습니다. 프로젝트 설정의 setupCommand(예: npm ci)를 확인하거나 worktree에서 의존성을 설치한 뒤 재시도하세요.`
+      : `${head} 서버 PATH에 도구를 설치한 뒤 재시도하세요.`;
   }
   if (exitCode === 126) {
     const cmd = NO_EXEC_RE.exec(tail)?.[1];

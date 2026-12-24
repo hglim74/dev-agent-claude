@@ -18,6 +18,7 @@ import {
   isAlwaysOutOfScope,
   judgeRun,
   shouldRunVerify,
+  verifyUnavailableReason,
   type JudgeInput,
 } from './judge.js';
 import {
@@ -357,6 +358,27 @@ describe('판정(08 7.1)', () => {
     expect(
       judgeRun(ji({ verify: { ran: true, exitCode: 1, tail: 'command not found' } })).code,
     ).toBe('verify');
+  });
+  it('127 안내: dash 형식을 읽고, 프로젝트 의존성 도구면 setupCommand를 안내한다', () => {
+    // 운영 사례: worktree에 node_modules가 없어 npm 스크립트의 eslint가 dash에서 not found
+    const npmLint =
+      '\n> devserver@0.0.0 lint\n> eslint . && prettier --check .\n\nsh: 1: eslint: not found\n';
+    const deps = verifyUnavailableReason(127, npmLint) as string;
+    expect(deps).toContain('eslint을(를) 찾을 수 없습니다');
+    expect(deps).toContain('setupCommand');
+    expect(deps).not.toContain('서버 PATH');
+    expect(verifyUnavailableReason(127, 'sh: 1: tsc: not found\n')).toContain('setupCommand');
+    expect(
+      verifyUnavailableReason(
+        127,
+        'bash: line 1: node_modules/.bin/vitest: No such file or directory',
+      ),
+    ).toContain('setupCommand');
+    // 서버 도구는 기존 안내 그대로
+    const host = verifyUnavailableReason(127, 'sh: 1: flutter: not found\n') as string;
+    expect(host).toContain('flutter을(를) 찾을 수 없습니다');
+    expect(host).toContain('서버 PATH');
+    expect(host).not.toContain('setupCommand');
   });
   it('implement data: noChangeReason null은 없음과 같고, data 자체가 없으면 형식 오류', () => {
     const read = (data: unknown) =>
