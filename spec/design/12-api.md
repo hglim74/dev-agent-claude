@@ -1,6 +1,6 @@
 # 12. REST API 및 실시간 이벤트 설계
 
-이 문서는 프론트엔드(PWA)와 백엔드가 병행 개발할 수 있는 API 계약을 정의한다. 용어와 ID는 `spec/01-overview.md`, 프로세스 구조는 `spec/02-architecture.md`, 기능은 `spec/requirements/03-projects.md`~`06-spec-docs.md`(`FR-PRJ`·`FR-TKT`·`FR-WF`·`FR-SPEC`), 필드·상태 값은 `spec/design/07-data-model.md`, 실행·Git·배포는 `spec/design/08-agent-engine.md`~`10-release-deploy.md`, 인증·보안(`SEC-N`)은 `spec/operations/11-security.md`, 페르소나는 `spec/design/18-agent-personas.md`, 병렬·자원은 `spec/design/19-scheduling-resources.md`, 디스크 정리는 `spec/operations/20-disk-cleanup.md`, 자가 장애·운영 반영은 `spec/operations/21-self-healing.md`를 따른다.
+이 문서는 프론트엔드(PWA)와 백엔드가 병행 개발할 수 있는 API 계약을 정의한다. 용어와 ID는 `spec/01-overview.md`, 프로세스 구조는 `spec/02-architecture.md`, 기능은 `spec/requirements/03-projects.md`~`06-spec-docs.md`(`FR-PRJ`·`FR-TKT`·`FR-WF`·`FR-SPEC`), 미팅룸은 `spec/requirements/23-meeting-rooms.md`(`FR-MTG`), 필드·상태 값은 `spec/design/07-data-model.md`, 실행·Git·배포는 `spec/design/08-agent-engine.md`~`10-release-deploy.md`, 인증·보안(`SEC-N`)은 `spec/operations/11-security.md`, 페르소나는 `spec/design/18-agent-personas.md`, 병렬·자원은 `spec/design/19-scheduling-resources.md`, 디스크 정리는 `spec/operations/20-disk-cleanup.md`, 자가 장애·운영 반영은 `spec/operations/21-self-healing.md`를 따른다.
 
 화면 배치(Step 13), 로그 보존 기간·서버 로그(Step 14)는 각 담당 문서가 정의한다. 요청·응답의 원본 정의는 `packages/shared/src/`의 Zod 스키마 1벌이며 서버 검증과 웹의 타입이 함께 쓴다. 이 문서와 스키마는 같은 commit에서 바꾼다.
 
@@ -16,7 +16,7 @@
 | ID·시각 | ID는 ULID 문자열. 시각은 UTC epoch **밀리초 정수**(`createdAt`). 표시 시간대 변환은 클라이언트가 한다. |
 | 값 없음 | 필드를 생략하지 않고 `null`로 보낸다. |
 | 경로 변수 | `{project}`는 프로젝트 ID 또는 `slug`, `{ticket}`은 티켓 ID 또는 티켓키(대소문자 무시). `slug`·티켓키는 `slugReleased=1`인 프로젝트를 제외하고 찾는다. 그 밖의 `{id}`는 ID |
-| 장시간 작업 | AI·Git·빌드·배포를 시작하는 요청은 `202`와 `{ "jobId": "...", "ticketId": "..." }`를 즉시 반환하고 결과는 이벤트(10절)로 알린다. 작업(`jobs`)을 만들지 않는 즉시 처리는 `200`·`201`·`204`. 티켓이 없는 시스템 작업(디스크 정리)은 `202`와 `{ "cleanupRunId": "..." }`를 반환한다(11.5절). |
+| 장시간 작업 | AI·Git·빌드·배포를 시작하는 요청은 `202`와 `{ "jobId": "...", "ticketId": "..." }`를 즉시 반환하고 결과는 이벤트(10절)로 알린다. 작업(`jobs`)을 만들지 않는 즉시 처리는 `200`·`201`·`204`. 미팅 run(08 13절)은 `jobs`가 아니므로 발언 전송·"다시 응답"은 저장한 발언을 `201`로, 정리 요청은 `202 {"meetingRunId": "...", "roomId": "..."}`로 돌려준다(11.7절). 티켓이 없는 시스템 작업(디스크 정리)은 `202`와 `{ "cleanupRunId": "..." }`를 반환한다(11.5절). |
 
 ### 1.2 인증과 권한
 
@@ -70,13 +70,13 @@
 - 목록은 커서 방식이다: `?limit=50&cursor=<불투명 문자열>` → `{ "items": [...], "nextCursor": "..." | null }`. `limit` 기본 50(04 8.2절), 최대 200. 범위 밖은 `400`.
 - 커서는 정렬 키와 ID를 담으며 같은 필터·정렬에서만 유효하다. 다르면 `400 invalid_cursor`.
 - 전체 건수는 필요한 곳(티켓 목록, 알림)에서만 `totalCount`로 함께 준다.
-- 개수가 제한된 목록(설정, 마법사 단계, 하위 티켓 100개 이하, spec 트리, 세션)은 페이지 없이 `{ "items": [...] }`다.
+- 개수가 제한된 목록(설정, 마법사 단계, 하위 티켓 100개 이하, spec 트리, 세션, 프로젝트의 미팅룸 100개 이하, 방의 정리본 버전 20개 이하)은 페이지 없이 `{ "items": [...] }`다.
 
 ### 1.5 동시 수정 제어
 
 | 방식 | 대상 | 규칙 |
 |---|---|---|
-| `ETag`·`If-Match` | 프로젝트·티켓·코멘트의 `PATCH`·`DELETE`, 설정 `PATCH`, 릴리즈 입력 `PATCH`, 하위 티켓 순서 `PUT` | 단건 `GET`이 `ETag`를 준다. 프로젝트·티켓·릴리즈는 `"<updatedAt>"`, 코멘트는 `"<editedAt 또는 createdAt>"`, 설정은 해당 계층 행들의 SHA-256. 서버는 `updatedAt`을 항상 직전 값보다 크게 기록한다. 헤더가 없으면 `428 precondition_required`, 다르면 `412 version_conflict` + `current`. 목록 항목에도 같은 값을 `etag` 필드로 담는다. |
+| `ETag`·`If-Match` | 프로젝트·티켓·코멘트·미팅룸의 `PATCH`·`DELETE`, 설정 `PATCH`, 릴리즈 입력 `PATCH`, 하위 티켓 순서 `PUT` | 단건 `GET`이 `ETag`를 준다. 프로젝트·티켓·릴리즈·미팅룸은 `"<updatedAt>"`, 코멘트는 `"<editedAt 또는 createdAt>"`, 설정은 해당 계층 행들의 SHA-256. 서버는 `updatedAt`을 항상 직전 값보다 크게 기록한다. 헤더가 없으면 `428 precondition_required`, 다르면 `412 version_conflict` + `current`. 목록 항목에도 같은 값을 `etag` 필드로 담는다. |
 | 상태 확인 | 티켓 동작(5.3절) | 본문 `expected: { status, waitingFor, holdReason }`가 현재 값과 다르면 `409 state_conflict` |
 | 대상 확인(SEC-34) | 승인(운영 반영 포함), 삭제, 브랜치 삭제, 출시 조절, 현재 내용 승인, 빌드 파일 확인, 정리 후보 승인, 등급 변경 | 확인한 대상(`slug`, commit·blob 해시, 버전, SHA-256, 비율, 반영의 `C`·`M`, 정리 후보의 크기·수정 시각·inode, 현재 등급)을 본문에 담는다. 현재 값과 다르면 `409 stale_target` |
 | 첫 처리만 유효 | 답변, 승인·반려 | DB 조건부 갱신(07 3.5절). 늦은 답변은 6절, 처리된 승인은 `409 already_decided` |
@@ -160,6 +160,11 @@ interface Ticket extends TicketSummary {
   changeFiles: string[] | null;                // subtask. 참고용 기록(착수 판정에 쓰지 않음, 19 3.1절)
   incident: IncidentInfo | null;               // 자가 장애 티켓만
   allowedActions: TicketAction[];              // 5.3절. 화면은 이 목록의 버튼만 활성화
+  meeting: TicketMeetingLink | null;           // 미팅 action item에서 만든 티켓만(11.7절). 일반 티켓은 null
+}
+interface TicketMeetingLink {                  // 07 3.12절의 meeting_action_items.ticket_id로 조회
+  roomId: string; key: string; title: string;  // 미팅 키(예: SHOP-M1)
+  summaryVersion: number; itemNo: number; itemId: string;
 }
 interface ResourcePause {                      // jobs.pause_*(07 3.6절)
   cause: 'memory' | 'memory_emergency' | 'load' | 'disk';
@@ -598,7 +603,7 @@ POST /api/v1/projects/shop-app/releases
 
 ### 10.1 상태 이벤트 `GET /events`
 
-질의: `projectId`, `ticketId`(선택. 없으면 전체), `lastEventId`(최초 연결용, 재연결은 `Last-Event-ID` 헤더가 우선). `ticketId` 필터는 그 티켓과 하위 티켓의 이벤트를 포함한다.
+질의: `projectId`, `ticketId`(선택. 없으면 전체), `meetingId`(미팅 이벤트용, 11.8절), `lastEventId`(최초 연결용, 재연결은 `Last-Event-ID` 헤더가 우선). `ticketId` 필터는 그 티켓과 하위 티켓의 이벤트를 포함한다.
 
 ```text
 id: 48213
@@ -626,6 +631,7 @@ data:  "data":{"ticket":{...TicketSummary},"changed":["status","waitingFor"],"tr
 | `cleanup.updated` | 정리 회차 시작·종료, 항목 상태 변경, 후보 스캔 완료 | `{run: CleanupRun}` | 정리 화면의 현황·후보·이력 재조회 |
 | `incident.updated` | 장애 기록(생성·병합·보류) | `{fingerprint, disposition, ticketId}`. 같은 지문은 10초에 1건 | 장애 목록 재조회 |
 | `apply.updated` | `applyState` 전이, 반영 단계 진행 | `{ticketId, applyState, update: SelfUpdate \| null}` | 반영 표시·이력 갱신 |
+| `meeting.room.updated`, `meeting.message.*`, `meeting.run.updated`, `meeting.summary.created`, `meeting.item.updated` | 미팅룸·발언·미팅 run·정리본·action item 변경 | 11.8절 | 미팅룸 화면 갱신(`meeting.message.delta`는 저장하지 않는 실시간 조각) |
 | `reset` | 재전송 불가(10.2절) | `{reason:'expired'\|'unknown_id'}` | 열린 화면의 데이터를 REST로 전부 다시 조회 |
 
 자원 측정 표본(5초)은 이벤트로 보내지 않는다. 자원 화면이 열려 있는 동안 클라이언트가 `GET /system/resources`를 5초마다 조회한다(11.4절). 운영 반영의 서버 재시작 중에는 연결이 끊기며 10.2절대로 재연결한다.
@@ -810,6 +816,258 @@ interface SelfUpdate {                         // self_updates. 서버 내부 �
 - **롤백**은 점검·관찰 실패 때 업데이트 프로세스가 자동으로 하며(21 8.3절) 수동 롤백 API는 없다. 결과는 `applyState=rolled_back`, `SelfUpdate.result`, 코멘트로 확인한다. 머지한 코드를 되돌리려면 8.3절의 `POST /tickets/{ticket}/revert`("되돌리기 티켓 만들기")를 쓰고, 서버가 멈춘 뒤의 롤백은 15 8.2절의 호스트 명령으로 한다.
 - 설정(`selfHeal.*`, 자동 반영 다시 켜기 포함)은 4.4절이다.
 
+### 11.7 미팅룸 (FR-MTG-1~7)
+
+요구는 `spec/requirements/23-meeting-rooms.md`, 저장은 07 3.12절, 실행은 08 13절이다. 모든 경로의 권한은 `관리자`다. AI 3역할은 이 API를 호출하지 않는다(1.2절). 승인은 웹 버튼으로만 처리하며(23 7.1절) 재인증은 요구하지 않는다(티켓은 일반 요청 티켓이고 운영 반영·릴리즈가 아니다).
+
+**경로 규칙**: 방은 항상 프로젝트 아래에 둔다. `{meeting}`은 미팅 ID 또는 미팅 키(`SHOP-M1`, 대소문자 무시)이며 `{project}`의 방이 아니면 `404 not_found`다(MTG-E6, 다른 프로젝트 방의 존재를 알려 주지 않는다). `deleted` 프로젝트의 방은 `404`다. `archived` 프로젝트는 조회만 되고 쓰기는 `409 project_read_only`, `setup` 프로젝트의 쓰기는 `409 project_not_active`다(MTG-A7). 비로그인·세션 만료·2단계 인증 미완료는 방 존재와 관계없이 `401 unauthenticated`이고 본문에 방 정보를 담지 않는다(MTG-E4, SEC-2).
+
+#### 스키마
+
+```ts
+type MeetingRole = 'dev' | 'planner' | 'qa';
+interface MeetingRoom {                        // 07 meeting_rooms
+  id: string; projectId: string; key: string; number: number; title: string; agenda: string;
+  status: 'open' | 'closed'; draining: boolean;  // draining: closed인데 진행 중 응답이 끝나기를 기다리는 중(MTG-H12)
+  messageCount: number;                        // 발언 수(상한 500). system 발언 포함
+  lastMessageAt: number | null; latestSummaryVersion: number | null;
+  candidateCount: number;                      // 최신 정리본의 candidate 항목 수
+  linkedCount: number;                         // 방 전체의 linked 항목 수(목록의 "후보 N개 / 연결 M개")
+  busy: boolean;                               // queued·running인 미팅 run이 있음
+  pendingMessageCount: number;                 // 응답 대기 중인 관리자 발언 수(상한 3)
+  createdBy: string | null; createdAt: number; updatedAt: number; closedAt: number | null; etag: string;
+}
+interface MeetingMessage {                     // 07 meeting_messages. 응답 중에는 body가 도착한 만큼만 찬다
+  id: string; roomId: string; seq: number; speaker: 'admin' | MeetingRole | 'system';
+  body: string;                                // AI의 pending·failed는 ''. Markdown
+  status: 'pending' | 'streaming' | 'done' | 'partial' | 'failed';
+  stopReason: 'error' | 'timeout' | 'canceled' | 'interrupted' | 'resource' | 'environment' | null;
+                                               // partial·failed만. 화면은 "응답이 중단됨(사유)"를 표시
+  truncated: boolean; contextTrimmed: boolean; // "(길이 제한으로 생략)", "맥락 일부 생략"
+  mentions: MeetingRole[] | null;              // admin만. 호출 역할(고정 순서 planner → dev → qa). 전체 호출은 3개
+  triggerMessageId: string | null; attemptNo: number;   // AI만. 다시 응답마다 +1
+  runId: string | null; waitReason: 'slot' | 'resource' | 'limit' | null;   // pending AI 발언의 대기 사유(23 9.3절)
+  waitingSinceAt: number | null;               // 대기 시작(queuedAt). 10분 초과 안내의 기준
+  retryable: boolean; retriesLeft: number | null;   // AI의 partial·failed 최신 시도만 true. retriesLeft = 3 − (attemptNo − 1)
+  cancelable: boolean;                         // AI의 pending만 true(대기 응답 취소, 23 9.3절)
+  meta: Record<string, unknown> | null;        // system: {ticketKeys?: string[], itemIds?: string[]}. AI: {notFoundRefs?: string[]}(예: "SHOP-99")
+  createdAt: number; completedAt: number | null;
+}
+interface MeetingRun {                         // 07 meeting_runs. 티켓 Run과 별개 목록(23 4.4절)
+  id: string; roomId: string; projectId: string; purpose: 'reply' | 'summary'; role: MeetingRole | null;
+  triggerMessageId: string | null;
+  status: 'queued' | 'running' | 'ok' | 'failed' | 'timeout' | 'canceled' | 'interrupted';
+  waitReason: 'slot' | 'resource' | 'limit' | null;       // queued만
+  interruptReason: 'stop' | 'cancel' | 'server' | 'environment' | 'resource' | null;
+  model: string | null; exitCode: number | null;
+  usage: { inputTokens: number | null; outputTokens: number | null } | null; costUsd: number | null;
+  failureSummary: string | null; logExpired: boolean;
+  queuedAt: number; startedAt: number | null; endedAt: number | null;
+}
+interface MeetingSummary {                     // 07 meeting_summaries(성공한 정리만)
+  id: string; roomId: string; version: number; coveredSeq: number; stale: boolean;  // stale: 방의 마지막 seq > coveredSeq
+  decisions: { text: string; evidence: EvidenceRef[] }[];                            // 0개면 "결정 없음"
+  openIssues: { text: string; roles: MeetingRole[]; evidence: EvidenceRef[] }[];
+  items: MeetingActionItem[];                  // 이 버전의 항목(0~10개). 0개면 "후보 없음"
+  carriedItems: MeetingActionItem[];           // 이전 버전에서 linked가 된 항목("연결됨" 이월, 23 6.2절). 복사가 아니라 조회 시 모음
+  runId: string | null; createdBy: string | null; createdAt: number;
+}
+interface EvidenceRef { messageId: string; seq: number; }
+interface MeetingActionItem {                  // 07 meeting_action_items
+  id: string; roomId: string; summaryId: string; summaryVersion: number; itemNo: number;   // 1~10
+  title: string; description: string;          // 정리본 원본. 편집해도 바뀌지 않는다(MTG-F2)
+  suggestedType: 'new_dev' | 'enhancement' | 'issue' | null;   // null = 관리자가 고름. release는 없다
+  suggestedPriority: Priority;
+  state: 'candidate' | 'linked' | 'dismissed';  // 작업 설명의 proposed·approved·rejected·ticket_created에 대응(07 3.13절)
+  evidence: EvidenceRef[]; sourceMessageId: string | null;
+  ticket: { id: string; key: string; title: string; status: TicketStatus; waitingFor: WaitingFor;
+            holdReason: HoldReason | null } | null;   // linked만. 현재 상태(canceled·done이어도 링크 유지)
+  approved: { title: string; description: string; type: 'new_dev' | 'enhancement' | 'issue'; priority: Priority } | null;
+  linkedAt: number | null; linkedBy: string | null; dismissedAt: number | null;
+  lastError: string | null;                    // 마지막 티켓 생성 실패 사유(MTG-F9)
+  createdAt: number; updatedAt: number;
+}
+```
+
+`MeetingMessage.body`는 비밀값을 가린 뒤 저장한 값이다(SEC-32). `retryable`·`cancelable`·`draining`은 서버가 계산하며 화면은 이 값으로 버튼을 켠다.
+
+#### 미팅룸 (FR-MTG-1)
+
+| 메서드·경로 | 권한 | 요청 → 응답 | 주요 오류 |
+|---|---|---|---|
+| `GET /projects/{project}/meetings?status=open\|all` | 관리자 | → `{items: MeetingRoom[], limits: {openRooms: {count, max}, totalRooms: {count, max}}}`. 기본 `open`, `all`은 "종료 포함". 마지막 발언·생성 최신순, 페이지 없음. 방이 없으면 `items: []`(MTG-A8, 오류 아님) | — |
+| `POST /projects/{project}/meetings` ⓘ | 관리자 | `{title?(1~60자), agenda?(0~2,000자)}` → `201 MeetingRoom`. `title`이 없거나 `null`이면 `회의 YYYY-MM-DD HH:mm`(프로젝트 시간대)을 넣는다. 문자열이면 앞뒤 공백 제거 후 1~60자여야 한다. 미팅 키·시스템 발언 "미팅룸 생성"(`seq` 1)을 한 트랜잭션에 만든다(MTG-A1). 안건은 발언이 아니다 | `409 project_not_active`, `422 meeting_limit`(`open` 10·전체 100) |
+| `GET /projects/{project}/meetings/{meeting}` | 관리자 | → `MeetingRoom` + `ETag` | — |
+| `PATCH /projects/{project}/meetings/{meeting}` | 관리자 | `{title}` → `MeetingRoom`. 이름만 바꾼다(종료된 방도 가능, 키 불변, `updatedAt` 갱신, MTG-A6) | `400 immutable_field`(`agenda`, `key`), `412`·`428` |
+| `POST /projects/{project}/meetings/{meeting}/close` ⓘ | 관리자 | → `200 MeetingRoom`. 즉시 `closed`이며 진행 중 응답은 끝까지 저장하고(`draining=true`, 끝나면 `false`) 대기 중 응답은 `canceled`로 닫는다(MTG-H12) | `409 invalid_meeting_status`(이미 `closed`) |
+| `POST /projects/{project}/meetings/{meeting}/reopen` ⓘ | 관리자 | → `200 MeetingRoom` | `409 invalid_meeting_status`(이미 `open`), `422 meeting_limit`(MTG-A5) |
+
+방은 삭제하지 않으므로 `DELETE`가 없다(23 3.1절). `PATCH`의 `If-Match`는 방의 `ETag`다. 생성·이름 변경·종료·재개는 `audit_logs`에 남긴다(`targetType='meeting_room'`).
+
+#### 발언과 AI 응답 (FR-MTG-2·3)
+
+| 메서드·경로 | 권한 | 요청 → 응답 | 주요 오류 |
+|---|---|---|---|
+| `GET /projects/{project}/meetings/{meeting}/messages?order=desc\|asc&limit&cursor&afterSeq` | 관리자 | → `{items: MeetingMessage[], nextCursor}`. 기본 `order=desc`(최신부터, 6절과 같음)·`limit` 50(최대 200). `afterSeq`는 `order=asc`에서만 쓰며 그 `seq`보다 큰 발언을 돌려준다(재연결 뒤 누락 보충, 10.2절). 종료된 방·`archived` 프로젝트도 조회된다 | `400 invalid_cursor`, `400 validation_failed`(`afterSeq`와 `order=desc` 동시 사용) |
+| `GET /projects/{project}/meetings/{meeting}/messages/{message}` | 관리자 | → `MeetingMessage`. 스트리밍 중이던 발언의 현재 본문 | — |
+| `POST /projects/{project}/meetings/{meeting}/messages` ⓘ | 관리자 | `{body(1~4,000자)}` → `201 {message, replies, queued}`. `message`는 저장한 관리자 발언, `replies`는 호출 역할 수만큼 `pending`으로 만든 AI 발언(고정 순서 `planner` → `dev` → `qa`, 멘션만이면 그 역할만), `queued`는 방에서 응답이 진행·대기 중이라 이 발언의 응답을 뒤로 미룬 경우 `true`(그때 `message.status='pending'`이고 `replies`는 `[]`, 23 4.1절) | `409 meeting_closed`, `422 meeting_limit`(발언 500·대기 3), `400 validation_failed`(빈 발언·4,000자 초과) |
+| `POST /projects/{project}/meetings/{meeting}/messages/{message}/retry` ⓘ | 관리자 | AI 발언의 "다시 응답". → `201 {message}`(같은 `triggerMessageId`·역할, `attemptNo`+1의 새 `pending` 발언). 이전 발언은 지우지 않는다 | `409 meeting_closed`, `409 message_not_retryable`, `422 meeting_retry_limit`(역할당 3회, "새 발언으로 다시 요청하세요") |
+| `POST /projects/{project}/meetings/{meeting}/messages/{message}/cancel` ⓘ | 관리자 | 대기 중(`pending`) AI 응답 취소 → `200 MeetingMessage`(`failed`·`stopReason='canceled'`). 같은 발언의 뒤 역할은 계속한다(23 9.2절) | `409 message_not_cancelable` |
+
+- **멘션**: 서버가 `body`에서 `@dev`·`@planner`·`@qa`를 찾아 `mentions`를 정한다(허용 밖 멘션은 일반 텍스트, 같은 역할은 1회, 멘션이 없거나 허용 밖뿐이면 전체 호출, 23 4.3절). 클라이언트는 `mentions`를 보내지 않는다.
+- **빈 발언·길이**: 앞뒤 공백 제거 후 판정한다. 비어 있으면 `400 validation_failed`, `details: [{path: 'body', message: '내용을 입력하세요'}]`이고 발언·미팅 run은 0건이다(MTG-E1). 4,000자를 넘으면 자르지 않고 같은 코드로 거부하며 `details: [{path: 'body', message: '4,001자입니다. 상한은 4,000자입니다.', actual: 4001, max: 4000}]`를 준다(MTG-E2). 글자 수는 유니코드 문자(코드 포인트) 기준이다. `details`의 `actual`·`max`는 필요한 곳에서만 더하는 선택 필드다.
+- **닫힌 방**: `closed` 방의 발언·`retry`·`summaries` 요청은 `409 meeting_closed`("종료된 미팅룸입니다. 재개하세요")이며 아무것도 저장하지 않는다(MTG-E5). 입력 보존은 클라이언트가 한다.
+- **한도**: `422 meeting_limit`의 `details[0]`은 `{path: 'openRooms'|'totalRooms'|'messages'|'pending', message, actual, max}`이고 `message`가 "열린 방이 10개입니다. 하나를 종료하세요"·"정리본을 만들고 새 방을 여세요"처럼 어느 상한인지 밝힌다(MTG-E8).
+- **응답은 비동기다**. 요청은 저장까지만 끝내고 AI 응답은 10.1절의 `meeting.message.*` 이벤트로 받는다. 같은 방은 응답을 한 번에 1개씩 순차 실행하고(08 13.4절) 슬롯·자원이 없으면 AI 발언이 `pending`(`waitReason`)으로 남는다(MTG-H8). 5초 이내 반영 기준은 FR-TKT-7과 같다.
+- 프로젝트 맥락(23 5절)은 서버가 응답마다 조립하므로 API가 없다. 줄였으면 `contextTrimmed`, 발언의 티켓키·문서 경로를 찾지 못했으면 `meta.notFoundRefs`로 알린다(MTG-C2·C3).
+
+```json
+POST /api/v1/projects/shop-app/meetings/SHOP-M1/messages
+Idempotency-Key: 0d9c5e1a-...
+{ "body": "@qa @dev 로그인 잠금 기능의 위험을 비교해줘" }
+201 { "message": { "seq": 4, "speaker": "admin", "status": "done", "mentions": ["dev", "qa"], ... },
+      "replies": [ { "seq": 5, "speaker": "dev", "status": "pending", "body": "", "waitReason": null, ... },
+                   { "seq": 6, "speaker": "qa",  "status": "pending", "body": "", "waitReason": null, ... } ],
+      "queued": false }
+```
+
+`replies`의 `seq`는 호출 순서대로 미리 정해진다(발언은 시간순 표시, 23 4.1절). 응답이 실패해도 `seq`는 유지된다.
+
+#### 정리본 (FR-MTG-4)
+
+| 메서드·경로 | 권한 | 요청 → 응답 | 주요 오류 |
+|---|---|---|---|
+| `POST /projects/{project}/meetings/{meeting}/summaries` ⓘ | 관리자 | "정리하기"·"다시 정리" → `202 {meetingRunId, roomId}`. 정리 run 1건(제한 180초)을 등록한다. 결과는 `meeting.summary.created`·`meeting.run.updated` 이벤트로 받는다. 횟수 상한은 없고 정리본이 20개를 넘으면 가장 오래된 미사용 버전이 삭제된다(23 6.2절) | `409 meeting_closed`, `422 nothing_to_summarize`("정리할 발언이 없습니다", 관리자 발언 0건, MTG-D2), `409 summary_in_progress` |
+| `GET /projects/{project}/meetings/{meeting}/summaries` | 관리자 | → `{items: [{id, version, coveredSeq, stale, itemCount, candidateCount, linkedCount, createdAt}]}`(최신순, 20개 이하) | — |
+| `GET /projects/{project}/meetings/{meeting}/summaries/{version}` | 관리자 | → `MeetingSummary`. `{version}`은 정수 또는 `latest`. 종료된 방의 마지막 정리본도 조회된다(MTG-D6) | `404 not_found`(정리본 없음) |
+
+정리가 `timeout`·`failed`로 끝나면 새 버전이 생기지 않고 이전 버전은 영향받지 않는다. 실패는 `meeting.run.updated`의 `status`와 `failureSummary`로 알리며 "다시 정리"는 같은 `POST`다(MTG-D7). 방당 `queued`·`running`인 정리 run은 1개이며 이미 있으면 `409 summary_in_progress`다. 결정사항·미결 쟁점은 편집하지 않는다(편집 대상은 action item뿐, 23 7.1절).
+
+#### action item의 편집·승인·제외와 티켓 생성 (FR-MTG-5·6)
+
+항목 제목·설명·유형·우선순위의 **편집은 서버에 저장하지 않는다**(07 3.12절, 23 7.1절 2항). 편집값은 미리보기·승인 요청에 실어 보내며 승인할 때만 `approved`로 남고 정리본 원본(`title`·`description`)은 바뀌지 않는다(MTG-F2). 항목에 `PATCH`는 없다.
+
+| 메서드·경로 | 권한 | 요청 → 응답 | 주요 오류 |
+|---|---|---|---|
+| `GET /projects/{project}/meetings/{meeting}/items/{item}` | 관리자 | → `MeetingActionItem`(연결 티켓의 현재 상태 포함) | — |
+| `POST /projects/{project}/meetings/{meeting}/items/preview` | 관리자 | 승인 확인 화면용. `{items: [ItemInput]}` → `{items: [{itemId, ok, ticketDraft: {type, title, description, priority} \| null, errors: [{path, message}], warnings: [{code: 'duplicate_title', ticketKey, message}], linkedTicketKey}]}`. 아무것도 쓰지 않는다. `ticketDraft.description`은 항목 설명·관련 결정사항·관련 미결 쟁점·근거 발언 링크·미팅 연결 문구를 합친 초안(23 7.2절) | `404 not_found`(방에 없는 `itemId`) |
+| `POST /projects/{project}/meetings/{meeting}/items/approve` ⓘ | 관리자 | "티켓 만들기". `{items: [ItemInput](1~10개)}` → `200 {results: [ItemResult], createdCount, skippedCount, failedCount}`. 항목마다 별도 트랜잭션이며 한 항목의 실패가 다른 항목에 영향을 주지 않는다(MTG-F3·F9) | `400 validation_failed`(선택 0개 등), `404 not_found`, `409 project_not_active`·`project_read_only`(MTG-F10) |
+| `POST /projects/{project}/meetings/{meeting}/items/{item}/dismiss` | 관리자 | "제외"(거부). → `MeetingActionItem`(`dismissed`). 이미 `dismissed`면 `200`으로 같은 값을 돌려준다 | `409 meeting_item_linked` |
+| `POST /projects/{project}/meetings/{meeting}/items/{item}/restore` | 관리자 | 제외 되돌리기(MTG-G6). → `MeetingActionItem`(`candidate`). 이미 `candidate`면 `200` | `409 meeting_item_linked` |
+
+```ts
+interface ItemInput {                          // preview·approve 공통
+  itemId: string;
+  title?: string; description?: string;        // 편집값. 생략하면 정리본 원본. title 1~120자, description 0~50,000자(04 2.2절)
+  type?: 'new_dev' | 'enhancement' | 'issue';  // 생략하면 suggestedType, 그것도 null이면 enhancement(23 7.2절)
+  priority?: Priority;                         // 생략하면 suggestedPriority
+  confirmDuplicateTitle?: boolean;             // 같은 제목 경고를 확인했음(approve만, 기본 false)
+}
+interface ItemResult {
+  itemId: string;
+  result: 'created' | 'already_linked' | 'needs_confirmation' | 'invalid' | 'not_candidate' | 'failed';
+  item: MeetingActionItem;                     // 처리 뒤의 최신 값
+  ticket: TicketSummary | null;                // created·already_linked만
+  errors: { path: string; message: string }[]; // invalid(예: type='release' → path 'type')
+  duplicateOf: TicketRef | null;               // needs_confirmation: 같은 제목의 연결 티켓
+  error: { code: string; message: string } | null;   // already_linked는 meeting_item_linked, failed는 ticket_create_failed
+}
+```
+
+`result`의 처리는 다음과 같다. 요청 안의 항목은 위에서부터 판정한다.
+
+| `result` | 조건 | 처리 | 근거 |
+|---|---|---|---|
+| `already_linked` | 항목이 이미 `linked` | 티켓을 만들지 않고 `ticket`에 기존 티켓을 담는다. `error.code='meeting_item_linked'`, `message`는 "이미 SHOP-31에 연결됨" | MTG-G1 |
+| `not_candidate` | 항목이 `dismissed` | 만들지 않는다. 먼저 `restore`한다 | MTG-G6 |
+| `invalid` | 값 검증 실패(제목 비어 있음·121자, `type='release'`·허용 밖 값 등) | 그 항목만 거부. 다른 항목은 계속 | MTG-F3·F8 |
+| `needs_confirmation` | 같은 방의 `linked` 항목에 같은 제목(원본 `title` 또는 `approved.title`, 앞뒤 공백 제거·대소문자 무시)이 있고 `confirmDuplicateTitle`이 아님 | 만들지 않고 `duplicateOf`를 준다. 클라이언트가 확인 대화상자를 띄운 뒤 `confirmDuplicateTitle=true`로 그 항목만 다시 보낸다. 차단이 아니라 경고다 | MTG-G7 |
+| `created` | 위에 해당하지 않음 | 아래 "한 항목의 생성"을 수행한다 | MTG-F1 |
+| `failed` | 생성 중 오류(DB 오류 등) | 그 항목의 트랜잭션을 롤백하고 항목은 `candidate`로 남으며 `lastError`를 쓴다. 고아 티켓은 없다. 남은 항목만 다시 `approve`한다 | MTG-F9 |
+
+**한 항목의 생성**(한 트랜잭션, 07 SY-11): ① `meeting_action_items`를 `WHERE state='candidate'`로 조건부 갱신(0행이면 롤백하고 `already_linked`로 판정) ② `POST /projects/{project}/tickets`(5.2절)와 같은 생성 흐름으로 티켓 삽입(`origin='admin'`, `createdBy`는 승인한 관리자, 유형별 시작 상태에서 일반 흐름을 따르며 상태 전이·승인 절차를 건너뛰지 않는다. 티켓 설명 끝에 미팅 키·정리본 버전·항목 번호·방 링크를 붙인다) ③ 항목에 `ticket_id`·`approved`·`linkedAt`·`linkedBy` 기록 ④ 티켓 타임라인의 `system` 코멘트 "미팅 SHOP-M1에서 생성"(`kind='note'`) ⑤ 미팅룸 시스템 발언 "SHOP-31 생성"(`meta.ticketKeys`) ⑥ `ticket_events`·`events`(`ticket.created`, `meeting.message.created`, `meeting.item.updated`). 이후 `GET /tickets/{ticket}`의 `meeting`이 채워진다(MTG-F5·F6).
+
+- **멱등성**: 이중 클릭·재전송은 `Idempotency-Key`(1.6절)가 저장한 응답을 돌려주며(MTG-G3), **키가 달라도** 두 탭이 같은 항목을 동시에 승인하면 조건부 갱신과 `ticket_id` 유일 제약으로 티켓은 1개이고 늦은 쪽은 `already_linked`다(MTG-G2). 항목 ID가 멱등 기준이다.
+- 실패한 항목을 다시 승인할 때는 **새 `Idempotency-Key`**를 쓴다. `failed`가 담긴 `200` 응답도 24시간 저장되므로 같은 키로 재전송하면 같은 결과가 재생된다.
+- 선택은 항목 ID 기준이며 `closed` 방의 미연결 항목도 승인할 수 있다(23 3.1절). 연결 해제 API는 없다. 잘못 만든 티켓은 5.3절 `cancel`로 취소하며 링크는 유지된다(MTG-G5).
+- 연결 티켓이 바뀌면 `meeting.item.updated`가 5초 이내에 나가므로 항목의 `ticket.status`·`waitingFor`가 별도 조회 없이 갱신된다(MTG-G4). 취소된 티켓의 항목은 `linked`로 남고 같은 항목으로 다시 만들 수 없다.
+
+```json
+POST /api/v1/projects/shop-app/meetings/SHOP-M1/items/approve
+Idempotency-Key: 7b3e0c42-...
+{ "items": [ { "itemId": "01JA9...", "title": "OTP 로그인 추가", "type": "enhancement" },
+             { "itemId": "01JA9..." } ] }
+200 { "results": [ { "itemId": "01JA9...", "result": "created", "ticket": { "key": "SHOP-31", ... },
+                     "item": { "state": "linked", ... }, "errors": [], "duplicateOf": null, "error": null },
+                   { "itemId": "01JA9...", "result": "already_linked", "ticket": { "key": "SHOP-29", ... },
+                     "error": { "code": "meeting_item_linked", "message": "이미 SHOP-29에 연결됨" }, ... } ],
+      "createdCount": 1, "skippedCount": 1, "failedCount": 0 }
+```
+
+#### 미팅 run 조회 (FR-MTG-2·7)
+
+| 메서드·경로 | 권한 | 요청 → 응답 | 주요 오류 |
+|---|---|---|---|
+| `GET /projects/{project}/meeting-runs?meetingId&purpose&status&from&to` | 관리자 | → `MeetingRun` 페이지(최신순). 티켓 `Run`(11.1절)과 별도 목록이며 티켓 진행률·재시도에 들어가지 않는다(MTG-B9) | — |
+| `GET /meeting-runs/{id}/log?file=prompt\|args\|stream\|stderr\|result` | 관리자 | 원본 파일 내려받기(08 13.5절) | `410 log_expired` |
+
+#### 비동기로 끝나는 오류의 전달
+
+AI 실패·대기·중단은 HTTP 오류가 아니다. 요청은 성공(`201`·`202`)하고 아래 값으로 전달한다(`MTG-E3`·`E7`·`E9`·`E10`).
+
+| 상황 | 전달 | 화면 동작 |
+|---|---|---|
+| AI 실패·시간 초과(MTG-E3, H5~H7) | 발언 `status=partial`(받은 텍스트 있음, 본문 보존) 또는 `failed`(없음), `stopReason`=`error`·`timeout`, `retryable=true` | "응답이 중단됨(사유)" + "다시 응답". 다른 역할은 계속 응답 |
+| 자원·한도 대기(MTG-E7, H8) | 발언 `status=pending`, `waitReason`=`slot`·`resource`·`limit`, `waitingSinceAt`. 10분을 넘으면 시스템 발언 "대기가 길어지고 있습니다" 1회 | 대기 사유 표시, 자동 시작. `cancelable=true`면 취소 |
+| 실행 환경 오류(MTG-E9) | `stopReason='environment'`, 시스템 발언 "AI 실행 환경 점검 필요" 1건. 관리자 발언은 보존 | 재시도 없음. 실행 환경 알림은 기존 규칙(11.2절) |
+| 서버 재시작·자원 정지(MTG-E10) | `stopReason='interrupted'`·`'resource'`, 받은 텍스트 보존 | 자동 재시도 없음. "다시 응답" |
+
+### 11.8 미팅룸 실시간 이벤트
+
+이벤트는 10.1절의 `GET /events` 스트림에 실린다(별도 연결 없음). 미팅 이벤트의 `ticketId`는 `null`이며 `roomId`는 `data`에 있다. 질의 `meetingId`(ID 또는 미팅 키)를 더하면 그 방의 이벤트만, `projectId`만 주면 그 프로젝트의 `meeting.delta`를 뺀 모든 미팅 이벤트를 받는다. `ticketId` 필터에는 미팅 이벤트가 나가지 않는다.
+
+| `event` | 발생 | `data` | 클라이언트 처리 |
+|---|---|---|---|
+| `meeting.room.updated` | 방 생성·이름 변경·종료·재개, 발언·후보·연결 수 변화, `draining` 종료 | `{room: MeetingRoom}` | 목록·머리글 교체 |
+| `meeting.message.created` | 관리자·시스템 발언 저장, AI 발언 `pending` 생성(다시 응답 포함) | `{message: MeetingMessage}` | 타임라인 맨 아래에 삽입("입력 중"·대기 표시) |
+| `meeting.message.updated` | AI 발언의 `pending` → `streaming`, `waitReason` 변화, 대기 발언의 `pending` → `done`, 대기 응답 취소 | `{message: MeetingMessage}` | 교체 |
+| `meeting.message.delta` | AI 응답 도착분(최대 250ms 모음) | `{roomId, messageId, seq, offset, text}`. `offset`은 이 조각이 시작하는 본문 글자 위치 | 본문에 이어 붙인다. `offset`이 현재 길이와 다르면 조각을 버리고 `GET …/messages/{message}`로 다시 읽는다 |
+| `meeting.message.completed` | AI 응답의 종료(`done`·`partial`·`failed`) | `{message: MeetingMessage}`(전체 본문, `stopReason`·`truncated`·`contextTrimmed`) | 스트리밍 본문을 이 값으로 교체하고 "다시 응답" 버튼 갱신 |
+| `meeting.run.updated` | 미팅 run 등록·시작·종료·대기 사유 변화 | `{run: MeetingRun}` | 실행 상태·정리 진행 표시, 정리 실패 안내 |
+| `meeting.summary.created` | 정리 성공(새 버전) | `{summary: MeetingSummary}` | 정리본 패널 교체, `stale` 해제 |
+| `meeting.item.updated` | 항목의 제외·복원·티켓 연결, 연결 티켓의 상태·`waitingFor` 변화 | `{item: MeetingActionItem}` | 항목 행 교체(연결 티켓 상태 5초 이내 반영) |
+
+- `meeting.message.delta`는 `events` 테이블에 쓰지 않고 `id` 줄도 없이 연결된 클라이언트에만 보낸다(10.3절 로그 스트림과 같은 이유로 양이 많다). 따라서 `Last-Event-ID` 재전송 대상이 아니며, 끊겼다 이어진 클라이언트는 `streaming`·`pending`인 발언을 `GET …/messages/{message}`로 다시 읽고 `afterSeq`로 놓친 발언을 보충한다. 본문은 응답을 받는 동안 DB에 갱신되므로(07 SY-11) 재조회한 값이 이어지는 `offset`의 기준이다.
+- 나머지 `meeting.*`는 상태를 바꾼 트랜잭션에서 `events`에 함께 쓰고(SY-1·SY-11) commit 후 1초 이내에 보낸다. `meeting.message.created`에서 `meeting.message.completed`까지 발언은 `seq` 순서 그대로 표시한다.
+- 연결 티켓이 바뀔 때의 `meeting.item.updated`는 그 티켓의 전이 트랜잭션이 함께 쓴다. 티켓 이벤트(`ticket.updated`)는 그대로 나간다.
+- 이벤트에도 비밀값 마스킹을 적용한다(SEC-32).
+
+### 11.9 미팅룸 대응 (FR-MTG ↔ 경로·오류)
+
+| FR | 경로 | 요청·응답 | 오류 | 수용 기준 |
+|---|---|---|---|---|
+| FR-MTG-1 | 11.7 미팅룸의 `GET`·`POST`·`PATCH …/meetings`, `…/close`, `…/reopen` | `MeetingRoom`, `limits` | `422 meeting_limit`, `409 invalid_meeting_status`, `400 immutable_field`, `409 project_not_active`·`project_read_only`, `412`·`428` | MTG-A1~A8 |
+| FR-MTG-2 | `GET`·`POST …/messages`, `…/messages/{message}/retry`·`cancel`, `GET …/meeting-runs`, `meeting.message.*` | `MeetingMessage`(`mentions`, `status`, `waitReason`), `MeetingRun` | `400 validation_failed`(빈 발언·4,000자), `409 meeting_closed`, `422 meeting_limit`(500·3), `422 meeting_retry_limit`, `409 message_not_retryable`·`message_not_cancelable` | MTG-B1~B10, H1~H12 |
+| FR-MTG-3 | API 없음(서버가 조립). 결과는 `contextTrimmed`·`meta.notFoundRefs` | `MeetingMessage` | — | MTG-C1~C5 |
+| FR-MTG-4 | `POST`·`GET …/summaries`, `…/summaries/{version}`, `meeting.summary.created` | `MeetingSummary`(`decisions`·`openIssues`·`items`·`carriedItems`) | `422 nothing_to_summarize`, `409 meeting_closed`, `409 summary_in_progress` | MTG-D1~D7 |
+| FR-MTG-5 | `POST …/items/preview`, `POST …/items/approve`, `…/items/{item}/dismiss`·`restore` | `ItemInput` → `ItemResult`, `Ticket.meeting` | `invalid`·`failed`(`ticket_create_failed`), `400 validation_failed`, `409 project_not_active` | MTG-F1~F10 |
+| FR-MTG-6 | `approve`의 `already_linked`·`needs_confirmation`, `GET …/items/{item}`, `meeting.item.updated` | `ItemResult.error`, `duplicateOf`, `MeetingActionItem.ticket` | `409 meeting_item_linked`, `Idempotency-Key`(1.6절) | MTG-G1~G7 |
+| FR-MTG-7 | 위 모든 경로. 비동기 오류는 `MeetingMessage.stopReason`·`waitReason` | 공통 오류 형식(1.3절) | `401 unauthenticated`, `404 not_found`(타 프로젝트 방), `409 meeting_closed`, `400 validation_failed`, `422 meeting_limit` | MTG-E1~E10, H1~H12 |
+
+미팅룸의 새 오류 코드는 다음과 같다. 공통 오류(1.3절)와 `Idempotency-Key`·`If-Match` 오류(1.5·1.6절)는 그대로 쓴다.
+
+| HTTP | `code` | 상황 |
+|---|---|---|
+| 409 | `meeting_closed` | `closed` 방에 발언·다시 응답·정리 요청(MTG-E5) |
+| 409 | `invalid_meeting_status` | 이미 `closed`인 방 종료, 이미 `open`인 방 재개. `current`에 `{status}` |
+| 409 | `meeting_item_linked` | 이미 티켓에 연결된 항목의 제외·복원, `approve` 항목 결과의 `error.code`(MTG-G1) |
+| 409 | `message_not_retryable` | AI 발언이 `partial`·`failed`가 아니거나 최신 시도가 아님 |
+| 409 | `message_not_cancelable` | `pending`이 아닌 AI 발언 취소 |
+| 409 | `summary_in_progress` | 방에 이미 `queued`·`running`인 정리 run이 있음 |
+| 422 | `meeting_limit` | 방 수(열린 10·전체 100)·발언 500·대기 발언 3 초과(MTG-E8) |
+| 422 | `meeting_retry_limit` | 같은 발언·역할의 다시 응답 3회 초과(MTG-H9) |
+| 422 | `nothing_to_summarize` | 관리자 발언이 없는 방의 정리(MTG-D2) |
+
 ## 12. 기능 요구사항 대응표
 
 사용자 조작이나 화면 조회가 있는 `FR-*`와 대응 절·경로다.
@@ -845,6 +1103,13 @@ interface SelfUpdate {                         // self_updates. 서버 내부 �
 | FR-SCH-3·6·7·12 | 5.2(`dependsOn`·`changeFiles`), 4.4 `resources.*`·`maxConcurrent*`, 11.4, `queue.blockedBy` |
 | FR-CLN-1·4·7·8 | 11.5, 4.4 `cleanup.*` |
 | FR-HEAL-1·2·5~9 | 4.1, 7절, 11.6, 4.4 `selfHeal.*` |
+| FR-MTG-1 | 11.7 `…/meetings`(`GET`·`POST`·`PATCH`), `…/close`·`reopen` |
+| FR-MTG-2 | 11.7 `…/messages`·`retry`·`cancel`, `…/meeting-runs`, 11.8 `meeting.message.*` |
+| FR-MTG-3 | API 없음(서버가 맥락 조립). `contextTrimmed`·`meta.notFoundRefs` |
+| FR-MTG-4 | 11.7 `…/summaries` |
+| FR-MTG-5 | 11.7 `…/items/preview`·`approve`·`dismiss`·`restore`, `Ticket.meeting`(2절) |
+| FR-MTG-6 | 11.7 `approve`의 `already_linked`·`needs_confirmation`, 11.8 `meeting.item.updated` |
+| FR-MTG-7 | 11.7·11.9 오류 코드, `MeetingMessage.stopReason`·`waitReason` |
 
 18~21의 사용자 조작별 엔드포인트(권한·주요 오류는 각 절의 표):
 
@@ -861,5 +1126,9 @@ interface SelfUpdate {                         // self_updates. 서버 내부 �
 | 등급 변경, `selfHeal.*` 변경 | `…/incident/grade`, `PATCH /settings` | 재인증 |
 | 반영 승인 / 거부 | `POST /approvals/{id}/approve`·`reject` (7) | 재인증 / 관리자 |
 | 반영 결과·롤백 확인, 되돌리기 티켓 | `GET /self-updates`, `…/apply`, `…/revert` | 관리자 |
+| 미팅룸 생성·이름 변경·종료·재개 | `/projects/{project}/meetings/*` (11.7) | 관리자 |
+| 발언 전송, 다시 응답, 대기 응답 취소 | `…/messages`, `…/retry`, `…/cancel` (11.7) | 관리자 |
+| 정리하기·다시 정리 | `POST …/summaries` (11.7) | 관리자 |
+| action item 편집 확인·티켓 만들기·제외·복원 | `…/items/preview`·`approve`·`dismiss`·`restore` (11.7) | 관리자 |
 
 다음은 서버가 자동으로 수행해 호출 API가 없다: FR-SPEC-1·6, FR-ENG-2~4·6~9·13, FR-GIT-1~8·10·15, FR-REL-2·3·5·7·9·12, FR-AGT-2~4·6~8·10, FR-SCH-1·2·4·5·8~11, FR-CLN-2·3·5·6·9, FR-HEAL-3·4·10.
