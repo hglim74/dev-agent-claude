@@ -64,6 +64,7 @@ import {
   type GitContext,
 } from '../engine/git/index.js';
 import { makeSetupRunner } from '../engine/setup-runner.js';
+import { clipFailureSummary } from './failure-text.js';
 import {
   applyLockfileVersion,
   applyVersionText,
@@ -1006,7 +1007,7 @@ export class ReleaseFlow {
         this.core.systemComment(
           r,
           ticket.id,
-          `출시 관리 작업이 실패했습니다: ${(result.summary ?? '').slice(0, 1500)}`,
+          `출시 관리 작업이 실패했습니다: ${clipFailureSummary(result.summary ?? '')}`,
           'error',
         ),
       );
@@ -1025,7 +1026,7 @@ export class ReleaseFlow {
             ticketId: ticket.id,
             author: 'system',
             kind: 'error',
-            body: `실패 원인: ${result.summary.slice(0, 1500)}`,
+            body: `실패 원인: ${clipFailureSummary(result.summary)}`,
             source: 'server',
           });
         }

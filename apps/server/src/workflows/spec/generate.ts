@@ -60,6 +60,7 @@ import type { LimitCoordinator } from '../../engine/limit-wait.js';
 import { detectLimit } from '../../engine/limit-detect.js';
 import { readAiOutput, type ContractError } from '../../engine/output-contract.js';
 import { makeSetupRunner } from '../../engine/setup-runner.js';
+import { clipFailureSummary } from '../failure-text.js';
 import { assignPersona } from '../../engine/persona/assign.js';
 import { decideNext } from '../../engine/retry.js';
 import type { ModuleLogger } from '../../logging/index.js';
@@ -963,7 +964,7 @@ export class SpecFlow {
               ticketId: ticket.id,
               author: 'system',
               kind: 'error',
-              body: `실패 원인: ${result.summary.slice(0, 1500)}`,
+              body: `실패 원인: ${clipFailureSummary(result.summary)}`,
               source: 'server',
             });
           }
