@@ -20,3 +20,4 @@ export * from './wizard.js';
 export * from './ops-queries.js';
 export * from './selfheal.js';
 export * from './releases.js';
+export * from './meeting.js';
