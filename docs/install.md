@@ -47,6 +47,8 @@
 
 설치 뒤 신규 개발을 시작하는 방법은 `docs/usage.md`를 본다.
 
+미팅룸은 별도 설치·설정이 필요 없다. 서버가 시작할 때 마이그레이션 `0002_meeting_rooms`를 자동 적용하므로 기존 설치는 `current`를 새 버전으로 바꾸고 서버를 다시 시작하면 된다. 미팅룸 사용법은 `docs/usage.md`의 "미팅룸으로 회의하기"를 본다.
+
 ## 백업·복구 (14 7절)
 
 - DB: UTC 0·6·12·18시, SQLite online backup. 첨부·산출물·git bundle: 매일 18:00 UTC. 위치 `backup.dir`(기본 `<dataRoot>/backups/`).
