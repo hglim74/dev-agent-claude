@@ -17,6 +17,7 @@ import {
   checkKindSpecific,
   isAlwaysOutOfScope,
   judgeRun,
+  reasonWithContract,
   shouldRunVerify,
   type JudgeInput,
 } from './judge.js';
@@ -306,6 +307,15 @@ describe('판정(08 7.1)', () => {
       resultText: '없음',
     });
     expect(judgeRun(ji({ output: bad }))).toMatchObject({ code: 'contract' });
+  });
+  it('형식 오류는 reasonWithContract가 data.path: 메시지를 덧붙인다', () => {
+    const j = {
+      code: 'contract' as const,
+      reason: 'AI 결과 형식 오류',
+      contractErrors: [{ path: 'data.items[0].title', message: '필수' }],
+    };
+    expect(reasonWithContract(j)).toBe('AI 결과 형식 오류: data.items[0].title: 필수');
+    expect(reasonWithContract({ ...j, code: 'verify' as never })).toBe('AI 결과 형식 오류');
   });
   it('needs_decision: ask/pause는 질문, auto는 실패', () => {
     const q = readAiOutput('implement', {

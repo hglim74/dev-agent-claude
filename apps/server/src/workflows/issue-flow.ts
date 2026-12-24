@@ -77,7 +77,13 @@ import {
 import { hasOrigin, operationInProgress } from '../engine/git/util.js';
 import { assignPersona } from '../engine/persona/index.js';
 import { decideNext, type RetryDecision } from '../engine/retry.js';
-import { checkKindSpecific, judgeRun, shouldRunVerify, type JudgeResult } from '../engine/judge.js';
+import {
+  checkKindSpecific,
+  judgeRun,
+  reasonWithContract,
+  shouldRunVerify,
+  type JudgeResult,
+} from '../engine/judge.js';
 import { classifyEnvError } from '../engine/env-errors.js';
 import type {
   ExecutorMap,
@@ -971,7 +977,7 @@ export class IssueFlow {
             verifyExitCode: verify.ran ? verify.exitCode : null,
             turns: s.turns,
             costUsd: s.costUsd,
-            failureSummary: judged.reason,
+            failureSummary: reasonWithContract(judged),
           });
           if (judged.code === 'contract' && !formatRetried && judged.contractErrors) {
             formatRetried = true;
@@ -990,7 +996,7 @@ export class IssueFlow {
           });
           touchAiSession(repo, sessionId, { resumable: false });
           return this.fail(
-            `${judged.reason}${verifyTail ? `\n${verifyTail}` : ''}`,
+            `${reasonWithContract(judged)}${verifyTail ? `\n${verifyTail}` : ''}`,
             next.action === 'retry',
           );
         }

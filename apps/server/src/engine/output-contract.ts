@@ -43,6 +43,17 @@ export function extractRawResult(summary: StreamSummary): RawResult {
   }
 }
 
+/**
+ * 계약 오류를 "path: message"로 이어 한 줄로 만든다(failureSummary·코멘트용).
+ * 길이가 maxLen을 넘으면 `…`로 끝나도록 잘라 전체 길이를 maxLen 이하로 맞추고, 빈 목록이면 ''.
+ */
+export function summarizeContractErrors(errors: ContractError[], maxLen = 500): string {
+  const text = errors.map((e) => `${e.path}: ${e.message}`).join('; ');
+  if (text.length <= maxLen) return text;
+  if (maxLen <= 0) return '';
+  return `${text.slice(0, maxLen - 1)}…`;
+}
+
 export interface ContractContext {
   /** `spec_doc`: 계획 항목의 경로·작업·검증 기준 수 */
   docPath?: string;

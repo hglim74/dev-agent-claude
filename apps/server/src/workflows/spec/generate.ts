@@ -45,7 +45,12 @@ import {
   parseStatusZ,
   type GitContext,
 } from '../../engine/git/index.js';
-import { checkKindSpecific, judgeRun, type JudgeResult } from '../../engine/judge.js';
+import {
+  checkKindSpecific,
+  judgeRun,
+  reasonWithContract,
+  type JudgeResult,
+} from '../../engine/judge.js';
 import { classifyEnvError } from '../../engine/env-errors.js';
 import type {
   ExecutorMap,
@@ -619,7 +624,7 @@ export class SpecFlow {
             exitCode: res.exitCode,
             turns: s.turns,
             costUsd: s.costUsd,
-            failureSummary: judged.reason,
+            failureSummary: reasonWithContract(judged),
           });
           if (judged.code === 'contract' && !formatRetried && judged.contractErrors) {
             formatRetried = true;
@@ -636,7 +641,7 @@ export class SpecFlow {
           touchAiSession(repo, sessionId, { resumable: false });
           return {
             t: 'end',
-            result: this.fail(`${judged.reason} (run ${run.id})`, next.action === 'retry'),
+            result: this.fail(`${reasonWithContract(judged)} (run ${run.id})`, next.action === 'retry'),
           };
         }
         case 'succeeded': {

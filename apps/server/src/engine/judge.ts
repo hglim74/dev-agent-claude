@@ -1,7 +1,11 @@
 import type { AiJobKind } from '@devserver/shared';
 import type { AiOutcome } from '../adapters/ai/claude-adapter.js';
 import type { EnvErrorInfo } from './env-errors.js';
-import type { ContractError, ValidatedOutput } from './output-contract.js';
+import {
+  summarizeContractErrors,
+  type ContractError,
+  type ValidatedOutput,
+} from './output-contract.js';
 
 // 08 7.1·7.2절: 판정은 위에서부터 첫 일치로 정한다. 이 파일은 순수 함수만 둔다 —
 // 사실(종료 코드, 파일 변경, 검증 명령 결과 등)은 호출자가 모아 넘기고, 여기서는 순서와 분기만 결정한다.
@@ -22,6 +26,14 @@ export type FailureCode =
   | 'verify'
   | 'verify_unavailable'
   | 'commit';
+
+/** 형식 오류면 원인 뒤에 오류 경로("data.path: 메시지")를 덧붙인 문구를, 아니면 reason 그대로 돌려준다. */
+export function reasonWithContract(
+  judged: Pick<JudgeResult, 'code' | 'reason' | 'contractErrors'>,
+): string {
+  if (judged.code !== 'contract' || !judged.contractErrors?.length) return judged.reason;
+  return `${judged.reason}: ${summarizeContractErrors(judged.contractErrors)}`;
+}
 
 export interface JudgeResult {
   verdict: Verdict;
