@@ -170,6 +170,29 @@ describe('출력 계약', () => {
     expect(extractRawResult(sum({ resultText: '결정이 필요하다' })).ok).toBe(false);
     expect(extractRawResult(sum({ resultText: '```json\n{bad\n```' })).ok).toBe(false);
   });
+  it('structured_output과 본문 json 블록이 둘 다 있으면 structured_output을 쓰고, 내용이 비어 있어도 본문으로 넘어가지 않는다', () => {
+    const text = '```json\n{"b":2}\n```';
+    expect(extractRawResult(sum({ structuredOutput: { a: 1 }, resultText: text }))).toEqual({
+      ok: true,
+      source: 'structured_output',
+      raw: { a: 1 },
+    });
+    expect(extractRawResult(sum({ structuredOutput: {}, resultText: text }))).toMatchObject({
+      source: 'structured_output',
+    });
+    expect(extractRawResult(sum({ resultText: text }))).toEqual({
+      ok: true,
+      source: 'json_block',
+      raw: { b: 2 },
+    });
+  });
+  it('본문이 비었거나 json 블록이 없거나 해석할 수 없으면 오류 경로가 (root)다', () => {
+    for (const resultText of [null, '  ', '블록 없음', '```json\n{bad\n```']) {
+      const r = extractRawResult(sum({ resultText }));
+      expect(r.ok).toBe(false);
+      if (!r.ok) expect(r.errors[0]?.path).toBe('(root)');
+    }
+  });
   it('필드 누락·선택지 0개·형식 오류', () => {
     expect(validateAiOutput('claude_init', { outcome: 'completed' }).ok).toBe(false);
     const nd = validateAiOutput('implement', {

@@ -159,6 +159,39 @@ describe('StreamJsonParser', () => {
     });
   });
 
+  it('structured_output이 있으면 result 본문과 별개로 그대로 담는다', () => {
+    const p = new StreamJsonParser();
+    p.write(
+      JSON.stringify({
+        type: 'result',
+        subtype: 'success',
+        is_error: false,
+        result: '본문\n```json\n{"b":2}\n```',
+        structured_output: { a: 1 },
+      }) + '\n',
+    );
+    expect(p.end()).toMatchObject({
+      structuredOutput: { a: 1 },
+      resultText: '본문\n```json\n{"b":2}\n```',
+    });
+  });
+
+  it('structured_output이 없으면 null이고 result 본문의 json 블록은 본문에 그대로 남는다', () => {
+    const p = new StreamJsonParser();
+    p.write(
+      JSON.stringify({
+        type: 'result',
+        subtype: 'success',
+        is_error: false,
+        result: '본문\n```json\n{"b":2}\n```',
+      }) + '\n',
+    );
+    expect(p.end()).toMatchObject({
+      structuredOutput: null,
+      resultText: '본문\n```json\n{"b":2}\n```',
+    });
+  });
+
   it('result가 없으면 assistant 수가 턴 수', () => {
     const p = new StreamJsonParser();
     p.write(

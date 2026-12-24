@@ -299,6 +299,55 @@ describe('이슈 흐름 분기 보완', { timeout: 60_000 }, () => {
     });
   });
 
+  it('형식 오류가 소진되면 run.failureSummary와 error 코멘트에 오류 경로가 남고 첫 문구는 "AI 결과 형식 오류"다', async () => {
+    await withEnv(async (e) => {
+      setSetting(e.repo, { scope: 'project', projectId: e.projectId }, 'maxRetries', 0);
+      // data 필드가 빠진 결과 → 형식 오류(경로 `data`)
+      const text = `끝\n\`\`\`json\n${JSON.stringify({ outcome: 'completed', summary: '분석함' })}\n\`\`\``;
+      const bad = path.join(e.root, 'bad-path.jsonl');
+      fs.writeFileSync(
+        bad,
+        [
+          { type: 'system', subtype: 'init', session_id: '00000000-0000-4000-8000-000000000021' },
+          {
+            type: 'result',
+            subtype: 'success',
+            is_error: false,
+            result: text,
+            session_id: '00000000-0000-4000-8000-000000000021',
+            num_turns: 1,
+            total_cost_usd: 0,
+          },
+        ]
+          .map((l) => JSON.stringify(l))
+          .join('\n') + '\n',
+      );
+      e.scenario([
+        { match: { jobKind: 'analyze' }, result: bad },
+        { match: { jobKind: 'analyze' }, result: bad },
+        { match: { jobKind: 'analyze' }, result: bad },
+      ]);
+      const t = e.mkTicket();
+      await e.until(() => getTicket(e.repo, t.id)?.waitingFor === 'action', '실패 대기');
+
+      const summaries = (
+        e.s.db.sqlite
+          .prepare(
+            `SELECT r.failure_summary AS s FROM runs r JOIN jobs j ON j.id = r.job_id WHERE j.ticket_id = ? AND r.failure_summary IS NOT NULL`,
+          )
+          .all(t.id) as { s: string }[]
+      ).map((r) => r.s);
+      expect(summaries.length).toBeGreaterThan(0);
+      for (const s of summaries) {
+        expect(s.startsWith('AI 결과 형식 오류')).toBe(true);
+        expect(s).toMatch(/data\S*: /);
+      }
+      const errs = errorsOf(e, t.id).join('\n');
+      expect(errs).toContain('AI 결과 형식 오류');
+      expect(errs).toMatch(/AI 결과 형식 오류: .*data\S*: /);
+    });
+  });
+
   it('사용량 한도 도달은 한도 대기로 바뀐다', async () => {
     await withEnv(async (e) => {
       e.scenario([
