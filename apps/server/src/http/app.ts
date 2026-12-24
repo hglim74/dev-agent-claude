@@ -18,6 +18,8 @@ import { registerCleanupRoutes } from './routes/cleanup.js';
 import { registerIncidentRoutes, type IncidentRouteDeps } from './routes/incidents.js';
 import type { SelfHealRuntime } from '../selfheal/runtime.js';
 import type { SelfHealService } from '../selfheal/ticket-factory.js';
+import { registerMeetingRoutes } from './routes/meeting.js';
+import type { MeetingService } from '../workflows/meeting-service.js';
 import { registerNotificationRoutes } from './routes/notifications.js';
 import { registerRunRoutes } from './routes/runs.js';
 import { registerLogRoutes } from './routes/logs.js';
@@ -70,6 +72,8 @@ export interface AppDeps {
   milestone?: Milestone;
   /** 있으면 프로젝트·설정·비밀정보 API(12 4.1·4.4절)를 건다(`dataRoot` 필요) */
   projectApi?: ProjectApiOptions;
+  /** 있으면 미팅룸 API(12 미팅·23)를 건다(`dataRoot` 필요) */
+  meeting?: MeetingService;
   /** 있으면 디스크 정리 API(12 11.5절)를 건다 */
   cleanup?: CleanupRunner;
   /** 있으면 자가 장애 감지(DET-1·5)를 연결하고 자가 장애 API(12 11.6절)를 건다 */
@@ -245,6 +249,9 @@ export function buildApp(deps: AppDeps, routes?: RouteRegistrar): FastifyInstanc
               ? { applyReady: deps.selfHeal.assertApplyReady }
               : {}),
           });
+          if (deps.meeting) {
+            registerMeetingRoutes(api, { repo: deps.repo, bus: deps.bus, meeting: deps.meeting });
+          }
           if (deps.selfHeal) {
             registerIncidentRoutes(api, {
               repo: deps.repo,

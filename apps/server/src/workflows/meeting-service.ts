@@ -198,7 +198,7 @@ export function roomDto(row: MeetingRoomRow): MeetingRoom {
   };
 }
 
-function itemDto(row: MeetingActionItemRow): MeetingActionItem {
+export function itemDto(row: MeetingActionItemRow): MeetingActionItem {
   return {
     id: row.id,
     roomId: row.roomId,

@@ -26,6 +26,8 @@ import type { SseTimers } from './http/sse/channel.js';
 import { EventBus } from './events/bus.js';
 import { DbEventStore } from './events/store.js';
 import type { SecurityEvent } from './http/auth/service.js';
+import { MeetingService } from './workflows/meeting-service.js';
+import { TicketService } from './workflows/ticket-service.js';
 import { buildApp, type RouteRegistrar } from './http/app.js';
 import { createEventLoopLagProbe, createHealthCheck, type LagProbe } from './http/health.js';
 import { SystemProcessTable, type ProcessTable } from './adapters/host/process-table.js';
@@ -567,6 +569,24 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
     updater: (): UpdaterState => applyRef?.updaterState(updaterDir) ?? 'not_installed',
   });
   applyRef = applyService;
+  // 미팅룸(23): AI 실행기가 있을 때만 켠다. 확정 시 티켓은 기존 TicketService로 만든다.
+  const meetingService = o.ai
+    ? new MeetingService({
+        repo: { db: db.db, clock, ids },
+        bus,
+        ai: o.ai,
+        clock,
+        log: serverLog.module('workflows'),
+        logsRoot: path.join(env.DATA_ROOT, 'logs'),
+        masker,
+        tickets: new TicketService({
+          repo: { db: db.db, clock, ids },
+          bus,
+          dataRoot: env.DATA_ROOT,
+          ...(o.milestone ? { milestone: o.milestone } : {}),
+        }),
+      })
+    : null;
   const app = buildApp(
     {
       repo: { db: db.db, clock, ids },
@@ -580,6 +600,7 @@ export async function startServer(o: StartOptions): Promise<RunningServer> {
       clientIpHeader: env.CLIENT_IP_HEADER,
       dataRoot: env.DATA_ROOT,
       ...(releaseApi ? { release: releaseApi } : {}),
+      ...(meetingService ? { meeting: meetingService } : {}),
       ...(supervisor instanceof QueueSupervisor
         ? { explainJob: (id: string) => (supervisor as QueueSupervisor).explainJob(id) }
         : {}),

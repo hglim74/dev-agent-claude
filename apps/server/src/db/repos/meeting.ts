@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, lt, sql } from 'drizzle-orm';
 import {
   MEETING_LIMITS,
   type MeetingItemTicketType,
@@ -220,6 +220,27 @@ export function listMeetingMessages(
     .from(meetingMessages)
     .where(and(eq(meetingMessages.roomId, roomId), gt(meetingMessages.seq, opts.afterSeq ?? 0)))
     .orderBy(asc(meetingMessages.seq))
+    .limit(limit + 1)
+    .all();
+  const items = rows.slice(0, limit);
+  const last = items[items.length - 1];
+  return { items, nextAfterSeq: rows.length > limit && last ? last.seq : null };
+}
+
+/** seq 내림차순 쪽 조회(최신부터). `beforeSeq`보다 작은 발언 `limit`개. */
+export function listMeetingMessagesDesc(
+  deps: RepoDeps,
+  roomId: string,
+  opts: { beforeSeq?: number; limit?: number } = {},
+): MeetingMessagePage {
+  const limit = Math.min(Math.max(opts.limit ?? 50, 1), 200);
+  const conds = [eq(meetingMessages.roomId, roomId)];
+  if (opts.beforeSeq !== undefined) conds.push(lt(meetingMessages.seq, opts.beforeSeq));
+  const rows = deps.db
+    .select()
+    .from(meetingMessages)
+    .where(and(...conds))
+    .orderBy(desc(meetingMessages.seq))
     .limit(limit + 1)
     .all();
   const items = rows.slice(0, limit);

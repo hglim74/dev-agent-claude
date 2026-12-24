@@ -25,6 +25,7 @@ export interface EventStreamDeps {
 const querySchema = z.object({
   projectId: z.string().min(1).max(100).optional(),
   ticketId: z.string().min(1).max(100).optional(),
+  meetingId: z.string().min(1).max(100).optional(),
   lastEventId: z.string().max(40).optional(),
 });
 
@@ -68,6 +69,14 @@ class TicketScope {
   }
 }
 
+/** `meeting.*` 이벤트가 가리키는 방 ID. 알 수 없으면 null */
+function meetingRoomOf(e: AppEvent): string | null {
+  const data = e.data as Record<string, { roomId?: unknown; id?: unknown } | undefined> | null;
+  if (!data) return null;
+  const roomId = data.message?.roomId ?? data.run?.roomId ?? data.item?.roomId ?? data.room?.id;
+  return typeof roomId === 'string' ? roomId : null;
+}
+
 export function registerEventStream(api: FastifyInstance, d: EventStreamDeps): void {
   api.get('/events', async (request, reply) => {
     const q = parseWith(querySchema, request.query);
@@ -87,8 +96,11 @@ export function registerEventStream(api: FastifyInstance, d: EventStreamDeps): v
         : {}),
     });
 
+    const meetingId = q.meetingId;
     const scope = q.ticketId ? new TicketScope(d.repo, q.ticketId) : null;
     const accepts = (e: AppEvent): boolean => {
+      // 미팅 필터: 그 방의 `meeting.*` 이벤트만(방 ID는 이벤트 데이터의 message·room·run·item에서 읽는다)
+      if (meetingId) return e.type.startsWith('meeting.') && meetingRoomOf(e) === meetingId;
       if (scope) return scope.includes(e.ticketId ?? null);
       if (q.projectId) {
         // 프로젝트 필터: 그 프로젝트의 이벤트와, 어느 프로젝트에도 속하지 않는 전역 이벤트
