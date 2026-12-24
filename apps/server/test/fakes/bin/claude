@@ -134,27 +134,56 @@ if (!scenarioPath) {
   fail('fake claude: CLAUDE_FAKE_SCENARIO 미지정', 99);
 }
 const scenario = JSON.parse(fs.readFileSync(scenarioPath, 'utf8'));
-const used = new Set();
-if (logPath && fs.existsSync(logPath)) {
-  for (const line of fs.readFileSync(logPath, 'utf8').split('\n')) {
-    if (!line) continue;
-    const e = JSON.parse(line);
-    if (typeof e.callIndex === 'number') used.add(e.callIndex);
+const calls = scenario.calls ?? [];
+
+// 병렬 호출(동시 analyze 등)이 같은 항목을 고르거나 쓰는 중인 기록 줄을 읽지 않도록
+// "기록 읽기 → 항목 선택 → 기록 추가"를 잠금 파일로 묶는다.
+function withLogLock(fn) {
+  const lockPath = `${logPath ?? scenarioPath}.lock`;
+  const nap = new Int32Array(new SharedArrayBuffer(4));
+  let fd;
+  for (;;) {
+    try {
+      fd = fs.openSync(lockPath, 'wx');
+      break;
+    } catch (err) {
+      if (err.code !== 'EEXIST') throw err;
+      try {
+        // 잠근 프로세스가 죽어 남은 잠금은 10초 뒤 치운다.
+        if (Date.now() - fs.statSync(lockPath).mtimeMs > 10_000)
+          fs.rmSync(lockPath, { force: true });
+      } catch {}
+      Atomics.wait(nap, 0, 0, 5);
+    }
+  }
+  try {
+    return fn();
+  } finally {
+    fs.closeSync(fd);
+    fs.rmSync(lockPath, { force: true });
   }
 }
-const calls = scenario.calls ?? [];
-const idx = calls.findIndex(
-  (c, i) =>
-    !used.has(i) &&
-    (!c.match?.jobKind || c.match.jobKind === jobKind) &&
-    (!c.match?.promptIncludes || prompt.includes(c.match.promptIncludes)),
-);
-if (idx < 0) {
-  appendLog({ callIndex: null, error: 'no matching scenario call' });
-  fail(`fake claude: 일치하는 시나리오 항목이 없습니다 (jobKind=${jobKind})`, 99);
-}
+
+const idx = withLogLock(() => {
+  const used = new Set();
+  if (logPath && fs.existsSync(logPath)) {
+    for (const line of fs.readFileSync(logPath, 'utf8').split('\n')) {
+      if (!line) continue;
+      const e = JSON.parse(line);
+      if (typeof e.callIndex === 'number') used.add(e.callIndex);
+    }
+  }
+  const i = calls.findIndex(
+    (c, n) =>
+      !used.has(n) &&
+      (!c.match?.jobKind || c.match.jobKind === jobKind) &&
+      (!c.match?.promptIncludes || prompt.includes(c.match.promptIncludes)),
+  );
+  appendLog(i < 0 ? { callIndex: null, error: 'no matching scenario call' } : { callIndex: i });
+  return i;
+});
+if (idx < 0) fail(`fake claude: 일치하는 시나리오 항목이 없습니다 (jobKind=${jobKind})`, 99);
 const call = calls[idx];
-appendLog({ callIndex: idx });
 
 const dir = path.dirname(path.resolve(scenarioPath));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

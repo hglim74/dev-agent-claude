@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -137,6 +137,39 @@ describe('가짜 claude', () => {
     expect(runClaude(['-p'], { input, env }).status).toBe(0);
     expect(runClaude(['-p'], { input, env }).status).toBe(99); // 소진
     expect(runClaude(['-p'], { input: '작업 유형: analyze\n', env }).status).toBe(99); // 불일치
+  });
+
+  it('동시에 호출돼도 시나리오 항목을 하나씩 나눠 가진다(병렬 analyze)', async () => {
+    const dir = tmp('claude-parallel');
+    const n = 8;
+    const scenario = writeScenario(dir, {
+      calls: Array.from({ length: n }, () => ({
+        match: { jobKind: 'analyze' },
+        result: path.join(fixtures, 'stream.jsonl'),
+      })),
+    });
+    const log = path.join(dir, 'log.jsonl');
+    const env = { ...process.env, CLAUDE_FAKE_SCENARIO: scenario, CLAUDE_FAKE_LOG: log };
+    const codes = await Promise.all(
+      Array.from(
+        { length: n },
+        () =>
+          new Promise<number | null>((resolve) => {
+            const p = spawn('claude', ['-p'], { env, stdio: ['pipe', 'ignore', 'ignore'] });
+            p.stdin.end('작업 유형: analyze\n');
+            p.on('close', resolve);
+          }),
+      ),
+    );
+    expect(codes).toEqual(Array.from({ length: n }, () => 0));
+    const picked = fs
+      .readFileSync(log, 'utf8')
+      .trim()
+      .split('\n')
+      .map((l) => (JSON.parse(l) as { callIndex: number }).callIndex)
+      .sort((a, b) => a - b);
+    expect(picked).toEqual(Array.from({ length: n }, (_, i) => i));
+    expect(fs.existsSync(`${log}.lock`)).toBe(false);
   });
 
   it('시나리오 미지정이면 99, 무응답은 시간 초과', () => {
