@@ -16,6 +16,7 @@ import type { RepoDeps } from '../../db/repos/deps.js';
 import {
   findProjectBySlug,
   getActionItem,
+  getLatestMeetingSummary,
   getMeetingMessage,
   getMeetingRoom,
   getMeetingRoomByKey,
@@ -214,6 +215,41 @@ export function registerMeetingRoutes(api: FastifyInstance, d: MeetingRouteDeps)
       const r = room(activeProject(request.params.project), request.params.meeting);
       const run = d.meeting.requestSummary(r.id);
       return reply.code(202).send({ meetingRunId: run.id, roomId: r.id });
+    },
+  );
+
+  /** 정리본 조회. `{version}`은 정수 또는 `latest`. 없으면 404 */
+  api.get<{ Params: Ref & { version: string } }>(
+    '/projects/:project/meetings/:meeting/summaries/:version',
+    async (request) => {
+      const r = room(project(request.params.project), request.params.meeting);
+      const latest = getLatestMeetingSummary(d.repo, r.id);
+      if (!latest) throw notFound('정리본이 없습니다.');
+      if (
+        request.params.version !== 'latest' &&
+        Number(request.params.version) !== latest.version
+      ) {
+        throw notFound('정리본을 찾을 수 없습니다.');
+      }
+      const lines = (json: string): unknown[] => {
+        try {
+          const v: unknown = JSON.parse(json);
+          return Array.isArray(v) ? v : [];
+        } catch {
+          return [];
+        }
+      };
+      return {
+        id: latest.id,
+        roomId: r.id,
+        version: latest.version,
+        coveredSeq: latest.coveredSeq,
+        stale: r.lastSeq > latest.coveredSeq,
+        decisions: lines(latest.decisionsJson),
+        openIssues: lines(latest.openIssuesJson),
+        actionItems: listActionItems(d.repo, r.id, { summaryId: latest.id }).map(toItem),
+        createdAt: new Date(latest.createdAt).toISOString(),
+      };
     },
   );
 

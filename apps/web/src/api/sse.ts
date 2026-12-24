@@ -57,6 +57,13 @@ export const EVENT_TYPES = [
   'cleanup.updated',
   'incident.updated',
   'apply.updated',
+  'meeting.room.updated',
+  'meeting.message.created',
+  'meeting.message.updated',
+  'meeting.message.delta',
+  'meeting.run.updated',
+  'meeting.summary.created',
+  'meeting.item.updated',
 ] as const;
 
 function parse(data: string | undefined): Record<string, unknown> | null {

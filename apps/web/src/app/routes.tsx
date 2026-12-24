@@ -26,6 +26,7 @@ import { ApprovalPage } from '../pages/ApprovalPage';
 import { IncidentsPage } from '../pages/IncidentsPage';
 import { ApplyPage } from '../pages/ApplyPage';
 import { ReleaseCreatePage, ReleaseDetailPage, ReleaseListPage } from '../pages/ReleasePages';
+import { MeetingListPage, MeetingRoomPage } from '../pages/MeetingPages';
 import { SpecPage } from '../pages/SpecPage';
 import { SpecEditPage } from '../pages/SpecEditPage';
 import { SpecDiffPage, SpecHistoryPage } from '../pages/SpecHistoryPage';
@@ -105,6 +106,8 @@ export function AppRoutes(props: { createEventSource?: EventSourceFactory }): Re
         <Route path="/p/:p/releases" element={<ReleaseListPage />} />
         <Route path="/p/:p/releases/new" element={<ReleaseCreatePage />} />
         <Route path="/t/:t/release" element={<ReleaseDetailPage />} />
+        <Route path="/p/:p/meetings" element={<MeetingListPage />} />
+        <Route path="/p/:p/meetings/:id" element={<MeetingRoomPage />} />
         <Route path="*" element={<NotFoundPage />} />
       </Route>
     </Routes>
